@@ -69,6 +69,8 @@
           GOTOOLCHAIN = "local";
 
           shellHook = ''
+            # A GOROOT exported for another Go (e.g. /usr/local/go) would mix its compiler with this one.
+            unset GOROOT
             # Git hooks: installed once per clone, quietly; skipped when lefthook's are already there.
             if hooks=$(git rev-parse --git-path hooks 2>/dev/null) && ! grep -qs lefthook "$hooks/pre-push"; then
               lefthook install >/dev/null 2>&1 || true
