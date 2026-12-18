@@ -79,6 +79,23 @@ type Manifest struct {
 	Description string     `yaml:"description,omitempty"`
 	Defaults    Defaults   `yaml:"defaults,omitempty"`
 	Artifacts   []Artifact `yaml:"artifacts"`
+	// Lint tunes `loadout lint` for this store. Optional: absent means the
+	// built-in defaults, and builds that predate it simply ignore the key.
+	Lint *LintConfig `yaml:"lint,omitempty"`
+}
+
+// LintConfig is the manifest's optional `lint:` section. Rule names are
+// validated by the lint package (an unknown one is an error naming it).
+type LintConfig struct {
+	Disable  []string          `yaml:"disable,omitempty"`
+	Severity map[string]string `yaml:"severity,omitempty"`
+	Limits   LintLimits        `yaml:"limits,omitempty"`
+}
+
+// LintLimits overrides numeric thresholds; zero keeps the default.
+type LintLimits struct {
+	BodyLines      int `yaml:"bodyLines,omitempty"`
+	DescriptionMin int `yaml:"descriptionMin,omitempty"`
 }
 
 // TargetsFor resolves the effective targets of an artifact: the artifact's

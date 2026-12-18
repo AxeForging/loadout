@@ -1,0 +1,104 @@
+{
+  "artifacts": [
+    {
+      "id": "fresh",
+      "kind": "skill",
+      "origin": "local",
+      "findings": [
+        {
+          "rule": "description-todo",
+          "severity": "error",
+          "message": "description is still the scaffold's TODO text: say what it does and when to use it",
+          "file": "SKILL.md",
+          "line": 3,
+          "fixable": false
+        }
+      ]
+    },
+    {
+      "id": "go-fmt",
+      "kind": "skill",
+      "origin": "local",
+      "findings": [
+        {
+          "rule": "name-mismatch",
+          "severity": "error",
+          "message": "name \"gofmt\" differs from the skill folder \"go-fmt\"",
+          "file": "SKILL.md",
+          "line": 3,
+          "fixable": true
+        },
+        {
+          "rule": "description-no-trigger",
+          "severity": "warn",
+          "message": "description never says when to use the skill (a heuristic: it looks for \"when\", \"use this\", \"use for\", \"whenever\", \"before\", \"after\")",
+          "file": "SKILL.md",
+          "line": 2,
+          "fixable": false
+        },
+        {
+          "rule": "broken-reference",
+          "severity": "error",
+          "message": "guide.md is not in the skill folder",
+          "file": "SKILL.md",
+          "line": 8,
+          "fixable": false
+        },
+        {
+          "rule": "broken-reference",
+          "severity": "warn",
+          "message": "scripts/lint.sh looks like a file of this skill but is not here; if it describes your project's layout, ignore this",
+          "file": "SKILL.md",
+          "line": 8,
+          "fixable": false
+        },
+        {
+          "rule": "unreferenced-file",
+          "severity": "warn",
+          "message": "notes.txt is never mentioned (by SKILL.md or a file it mentions), so an agent will not find it",
+          "file": "notes.txt",
+          "line": 0,
+          "fixable": false
+        }
+      ]
+    },
+    {
+      "id": "my-tdd",
+      "kind": "skill",
+      "origin": "source:team",
+      "findings": [
+        {
+          "rule": "name-mismatch",
+          "severity": "error",
+          "message": "name \"my-tdd\" differs from the upstream name \"tdd\"",
+          "file": "SKILL.md",
+          "line": 2,
+          "fixable": false
+        }
+      ]
+    },
+    {
+      "id": "yaml-colon",
+      "kind": "skill",
+      "origin": "local",
+      "findings": [
+        {
+          "rule": "frontmatter-invalid",
+          "severity": "error",
+          "message": "frontmatter is not valid YAML at line 3: mapping value is not allowed in this context; the value of description holds \": \", which YAML reads as another key: put it in quotes (description: \"…\")",
+          "file": "SKILL.md",
+          "line": 3,
+          "fixable": false
+        }
+      ]
+    },
+    {
+      "id": "ship",
+      "kind": "command",
+      "origin": "local",
+      "findings": []
+    }
+  ],
+  "errors": 4,
+  "warnings": 3
+}

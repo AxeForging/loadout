@@ -56,6 +56,11 @@ func TestDraftSkill_RejectsInvalidOutput(t *testing.T) {
 		"wrong name":     "---\nname: other\ndescription: x\n---\nbody\n",
 		"no description": "---\nname: release-notes\n---\nbody\n",
 		"empty body":     "---\nname: release-notes\ndescription: x\n---\n",
+		// Lint errors the old string checks let through.
+		"todo description": "---\nname: release-notes\ndescription: TODO — fill in\n---\nbody\n",
+		"bad name format":  "---\nname: Release_Notes\ndescription: Draft release notes. Use when tagging.\n---\nbody\n",
+		"broken reference": "---\nname: release-notes\ndescription: Draft release notes. Use when tagging.\n---\nRun [the script](scripts/notes.sh).\n",
+		"invalid yaml":     "---\nname: release-notes\ndescription: [oops\n---\nbody\n",
 	}
 	for label, out := range cases {
 		if _, err := DraftSkill(context.Background(), stubRunner{out: out}, "release-notes", "x"); err == nil {

@@ -10,6 +10,7 @@ import (
 	"github.com/AxeForging/loadout/internal/adapter"
 	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/engine"
+	"github.com/AxeForging/loadout/internal/lint"
 	"github.com/AxeForging/loadout/internal/store"
 	"github.com/urfave/cli/v3"
 )
@@ -46,6 +47,18 @@ func doctorCmd() *cli.Command {
 				if w := domain.ReservedNameWarning(art.Kind, art.ID); w != "" {
 					note("artifact %q: %s", art.ID, w)
 				}
+			}
+			// One line for skills: the details are 'loadout lint's job.
+			// Only lint errors count as doctor problems; source-owned
+			// skills are not counted (they are fixed upstream).
+			if rep, _, err := lint.CheckStore(s); err != nil {
+				fail("skill lint: %v", err)
+			} else if n := rep.Errors + rep.Warnings; n == 0 {
+				ok("skills lint clean")
+			} else if rep.Errors > 0 {
+				fail("%d skill problems (run 'loadout lint')", n)
+			} else {
+				note("%d skill problems (run 'loadout lint')", n)
 			}
 
 			fmt.Println("Agents:")
