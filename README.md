@@ -202,7 +202,7 @@ Accepted source URLs — anything else is refused before git runs, whether it co
 | `http://` — loopback hosts only | `http://127.0.0.1:8080/skills.git` |
 | local repository — absolute path or `file:///` (`./repo` is made absolute by `source add`; never from a bundle) | `/home/me/skills`, `file:///home/me/skills` |
 
-Refused: `git://` (plain text, unauthenticated), `http://` to other hosts, `<transport>::` forms such as `ext::`/`fd::` (they run commands), and any URL, `--ref` or `--subdir` that starts with `-`, holds whitespace or control characters, or (for `--subdir`) leaves the repository. git itself only gets `https`, `ssh`, `http` and `file` transports (`GIT_ALLOW_PROTOCOL`).
+Refused: `git://` (plain text, unauthenticated), `http://` to other hosts, `<transport>::` forms such as `ext::`/`fd::` (they run commands), and any URL, `--ref` or `--subdir` that starts with `-`, holds whitespace or control characters, or (for `--subdir`) leaves the repository. git itself only gets `https`, `ssh`, `http` and `file` transports (`GIT_ALLOW_PROTOCOL`). A link inside an upstream skill is copied as content only when it points at a file inside that skill; a link to anything outside it (think `~/.ssh/id_rsa`) refuses the import.
 
 ### Updates never eat your edits — three-way classification
 

@@ -458,3 +458,36 @@ func TestPlanImport_RefusesHostileSourceEntries(t *testing.T) {
 		}
 	}
 }
+
+// TestApply_RefusesSkillLinkOutsideBundle: a directory bundle is untrusted too;
+// a skill file linking outside it must not be copied into the store.
+func TestApply_RefusesSkillLinkOutsideBundle(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "id_rsa")
+	if err := os.WriteFile(secret, []byte("PRIVATE KEY"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src := testStore(t, "team-kit")
+	if _, err := src.New(domain.KindSkill, "review"); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "exported")
+	if _, err := Export(src, dest, "loadout test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(dest, "skills", "review", "notes.md")); err != nil {
+		t.Fatal(err)
+	}
+	fresh := testStore(t, "mine")
+	plan, err := PlanImport(fresh, dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plan.Close()
+	_, err = Apply(fresh, plan, false)
+	if err == nil || !strings.Contains(err.Error(), "outside") {
+		t.Fatalf("Apply() should refuse the link, got %v", err)
+	}
+	if raw, readErr := os.ReadFile(filepath.Join(fresh.Root, "skills", "review", "notes.md")); readErr == nil {
+		t.Fatalf("store holds the linked file's content: %q", raw)
+	}
+}

@@ -117,12 +117,53 @@ func copyDir(src, dst string) error {
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
-		info, err := d.Info()
+		raw, mode, err := ReadTreeFile(src, path, d)
 		if err != nil {
 			return err
 		}
-		return copyFile(path, target, info.Mode())
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(target, raw, mode.Perm())
 	})
+}
+
+// ReadTreeFile reads a file met while walking root. Content copied from a
+// source clone or a bundle is untrusted: a link is followed only when it
+// resolves to a regular file inside root (an upstream "notes.md ->
+// ~/.ssh/id_rsa" must never land in the store), and anything that is not a
+// regular file (FIFOs, devices, links to directories) is refused.
+func ReadTreeFile(root, path string, d fs.DirEntry) ([]byte, fs.FileMode, error) {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return nil, 0, err
+	}
+	refuse := func(why string) ([]byte, fs.FileMode, error) {
+		return nil, 0, fmt.Errorf("refusing to copy %q from %s: %s", filepath.ToSlash(rel), root, why)
+	}
+	if d.Type()&fs.ModeSymlink != 0 {
+		realRoot, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return nil, 0, err
+		}
+		target, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return refuse("it is a broken link")
+		}
+		inside, err := filepath.Rel(realRoot, target)
+		if err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) || filepath.IsAbs(inside) {
+			return refuse("it is a link to a file outside the folder")
+		}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return refuse("not a regular file")
+	}
+	raw, err := os.ReadFile(path)
+	return raw, info.Mode(), err
 }
 
 func copyFile(src, dst string, mode fs.FileMode) error {

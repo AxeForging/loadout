@@ -334,7 +334,7 @@ func dirContent(dir string) (domain.Content, error) {
 		if err != nil {
 			return err
 		}
-		raw, err := os.ReadFile(path)
+		raw, _, err := store.ReadTreeFile(dir, path, d)
 		if err != nil {
 			return err
 		}

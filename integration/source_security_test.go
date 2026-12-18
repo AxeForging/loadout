@@ -173,3 +173,35 @@ func TestBundleImport_RefusesHostileSource(t *testing.T) {
 		})
 	}
 }
+
+// TestSourceAdd_SymlinkOutsideSkillNeverReachesAgentHome: an upstream skill
+// linking to a file outside the repo (think ~/.ssh/id_rsa) must not land in
+// the store or in an agent home.
+func TestSourceAdd_SymlinkOutsideSkillNeverReachesAgentHome(t *testing.T) {
+	e := newEnv(t)
+	e.mustRun("init")
+	secret := filepath.Join(t.TempDir(), "id_rsa")
+	if err := os.WriteFile(secret, []byte("PRIVATE KEY"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	upstream := makeUpstream2(t)
+	if err := os.Symlink(secret, filepath.Join(upstream, "alpha", "notes.md")); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, upstream, "add", "-A")
+	gitIn(t, upstream, "commit", "-m", "link")
+
+	out, err := e.run("", "source", "add", upstream, "--name", "team-skills")
+	if err == nil || !strings.Contains(out, "notes.md") || !strings.Contains(out, "outside") {
+		t.Fatalf("source add should refuse the link and name it: %v\n%s", err, out)
+	}
+	_, _ = e.run("y\n", "sync")
+	for _, p := range []string{
+		filepath.Join(storeRoot(e), "skills", "alpha", "notes.md"),
+		e.claude("skills", "alpha", "notes.md"),
+	} {
+		if raw, readErr := os.ReadFile(p); readErr == nil {
+			t.Fatalf("%s holds the linked file's content: %q", p, raw)
+		}
+	}
+}

@@ -197,3 +197,87 @@ func TestUpdate_NameEscapingCacheDoesNotDeleteOutside(t *testing.T) {
 		t.Fatalf("source remove deleted a directory outside the cache: %v", statErr)
 	}
 }
+
+// TestAdd_SymlinkOutsideSkillIsNotCopied: an upstream skill holding a link to
+// a file outside the clone (e.g. ~/.ssh/id_rsa) must not pull that file into
+// the store.
+func TestAdd_SymlinkOutsideSkillIsNotCopied(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "id_rsa")
+	if err := os.WriteFile(secret, []byte("PRIVATE KEY"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u := newUpstream(t)
+	u.writeSkill("review", "v1")
+	if err := os.Symlink(secret, filepath.Join(u.dir, "review", "notes.md")); err != nil {
+		t.Fatal(err)
+	}
+	u.commit("init")
+	m := newManager(t)
+
+	_, err := m.Add(context.Background(), "team", u.dir, "", "", nil)
+	if raw, readErr := os.ReadFile(filepath.Join(m.Store.Root, "skills", "review", "notes.md")); readErr == nil {
+		t.Fatalf("store holds the linked file's content: %q", raw)
+	}
+	if err == nil || !strings.Contains(err.Error(), "notes.md") || !strings.Contains(err.Error(), "outside") {
+		t.Fatalf("Add() should refuse the link and name it, got %v", err)
+	}
+}
+
+// TestUpdate_SymlinkOutsideSkillIsNotCopied covers the update path (hashing +
+// CopyTree of a changed skill).
+func TestUpdate_SymlinkOutsideSkillIsNotCopied(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "id_rsa")
+	if err := os.WriteFile(secret, []byte("PRIVATE KEY"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u := newUpstream(t)
+	u.writeSkill("review", "v1")
+	u.commit("init")
+	m := newManager(t)
+	if _, err := m.Add(context.Background(), "team", u.dir, "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	u.writeSkill("review", "v2")
+	if err := os.Symlink(secret, filepath.Join(u.dir, "review", "notes.md")); err != nil {
+		t.Fatal(err)
+	}
+	u.commit("add link")
+
+	plan, err := m.PlanUpdate(context.Background(), "team")
+	if err == nil {
+		err = m.ApplyUpdate(plan, false)
+	}
+	if raw, readErr := os.ReadFile(filepath.Join(m.Store.Root, "skills", "review", "notes.md")); readErr == nil {
+		t.Fatalf("store holds the linked file's content: %q", raw)
+	}
+	if err == nil || !strings.Contains(err.Error(), "outside") {
+		t.Fatalf("update should refuse the link, got %v", err)
+	}
+}
+
+func TestAdd_SymlinkInsideSkillIsCopiedAsContent(t *testing.T) {
+	u := newUpstream(t)
+	u.writeSkill("review", "v1")
+	if err := os.WriteFile(filepath.Join(u.dir, "review", "real.md"), []byte("shared notes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real.md", filepath.Join(u.dir, "review", "alias.md")); err != nil {
+		t.Fatal(err)
+	}
+	u.commit("init")
+	m := newManager(t)
+	if _, err := m.Add(context.Background(), "team", u.dir, "", "", nil); err != nil {
+		t.Fatalf("Add() error = %v", err)
+	}
+	path := filepath.Join(m.Store.Root, "skills", "review", "alias.md")
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		t.Fatal("store should hold a regular file, not a link")
+	}
+	if raw, _ := os.ReadFile(path); string(raw) != "shared notes" {
+		t.Fatalf("alias.md = %q", raw)
+	}
+}
