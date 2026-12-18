@@ -281,3 +281,60 @@ func TestAdd_SymlinkInsideSkillIsCopiedAsContent(t *testing.T) {
 		t.Fatalf("alias.md = %q", raw)
 	}
 }
+
+// A revision is typed by a person or read from a shared lock: option-like
+// values ("--output=<file>" made 'git log' write a file), control characters
+// and revision syntax are refused before git runs, and nothing is written.
+func TestPin_OptionLikeAndControlCharacterRevisionsAreRefused(t *testing.T) {
+	u := newUpstream(t)
+	u.writeSkill("review", "v1")
+	u.commit("init")
+	out := t.TempDir()
+	m := newManager(t)
+	mustAdd(t, m, u)
+	before := snapshotStore(t, m.Store.Root)
+
+	for _, rev := range []string{
+		"--output=" + filepath.Join(out, "written"),
+		"-p",
+		"--upload-pack=touch",
+		"v1\x1b[2J",
+		"v1\nmain",
+		"main\x00",
+		"HEAD@{1}",
+		"main..v1",
+	} {
+		_, err := m.PlanPin(context.Background(), "src", rev, false)
+		if err == nil || !strings.Contains(err.Error(), "refused revision") || !strings.Contains(err.Error(), `"src"`) {
+			t.Errorf("PlanPin(%q) = %v, want a refusal naming the source", rev, err)
+		}
+	}
+	if entries, _ := os.ReadDir(out); len(entries) != 0 {
+		t.Fatalf("git wrote %s from a revision", entries[0].Name())
+	}
+	assertStoreUnchanged(t, before, m.Store.Root)
+}
+
+// previous and heldAt come from the shared lock: a hostile value is refused
+// like a hostile commit, before it reaches git.
+func TestPin_HostilePreviousOrHeldAtInLockIsRefused(t *testing.T) {
+	u := newUpstream(t)
+	u.writeSkill("review", "v1")
+	commit := u.commit("init")
+	out := t.TempDir()
+	m := newManager(t)
+	written := "--output=" + filepath.Join(out, "written")
+	for _, ref := range []domain.SourceRef{
+		{Name: "src", URL: u.dir, Commit: commit, Previous: written},
+		{Name: "src", URL: u.dir, Commit: commit, Held: true, HeldAt: written},
+	} {
+		writeLock(t, m, ref)
+		_, err := m.PlanPin(context.Background(), "src", "", true)
+		assertRefusal(t, err, "src")
+		_, err = m.PlanUpdate(context.Background(), "src")
+		assertRefusal(t, err, "src")
+	}
+	if entries, _ := os.ReadDir(out); len(entries) != 0 {
+		t.Fatalf("git wrote %s from a lock field", entries[0].Name())
+	}
+}

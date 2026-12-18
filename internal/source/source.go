@@ -323,3 +323,22 @@ func DiscoverSkills(root, subdir string) ([]SkillDir, error) {
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
+
+// Unpin clears a source's hold without changing its content or pin; the next
+// update follows the tracked ref again. It reports whether the lock changed
+// (false when the source was not held).
+func (m *Manager) Unpin(name string) (bool, error) {
+	ref, refs, err := m.find(name)
+	if err != nil {
+		return false, err
+	}
+	if !ref.Held && ref.HeldAt == "" {
+		return false, nil
+	}
+	for i := range refs {
+		if refs[i].Name == name {
+			refs[i].Held, refs[i].HeldAt = false, ""
+		}
+	}
+	return true, m.saveLock(refs)
+}
