@@ -87,11 +87,11 @@
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
           packages = with pkgs; [
-            go golangci-lint gofumpt gotools
+            go golangci-lint gofumpt gotools govulncheck
             nodejs_24 (pnpm10 pkgs)
             lefthook (structlint pkgs) (dupehound pkgs) (gauntlet pkgs)
             gitleaks shellcheck actionlint
-            goreleaser git gh
+            goreleaser git gh coreutils # coreutils: `timeout` for the hooks on macOS
           ];
 
           # The Go above, never one downloaded because go.mod asks for a newer toolchain.

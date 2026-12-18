@@ -22,7 +22,7 @@ LDFLAGS := -s -w \
 
 GOOS_ARCH := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
-.PHONY: all build build-all build-web run test test-integration lint gauntlet fmt format tidy clean ci version tag
+.PHONY: all build build-all build-web run test test-integration lint vuln gauntlet fmt format tidy clean ci version tag
 
 all: build
 
@@ -59,6 +59,10 @@ test-integration:
 
 lint:
 	golangci-lint run --timeout=5m
+
+# Known vulnerabilities reachable from loadout's code (Go standard library included).
+vuln:
+	govulncheck ./...
 
 # The PR's quality-gate verdict (gofumpt, vet, golangci-lint, tests, build, structlint,
 # dupehound), scoped to changes since SINCE, as CI's gauntlet job runs it. Needs the
