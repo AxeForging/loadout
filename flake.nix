@@ -4,11 +4,24 @@
   description = "loadout development shell";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  # nixpkgs 26.11 (unstable) dropped Intel Macs; 26.05 still carries them (security fixes until
+  # the end of 2026). Used for x86_64-darwin only; drop both once that branch is gone.
+  inputs.nixpkgs-x86-darwin.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nixpkgs, nixpkgs-x86-darwin }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
-      forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      pkgsFor = system:
+        (if system == "x86_64-darwin" then nixpkgs-x86-darwin else nixpkgs).legacyPackages.${system};
+      forAll = f: nixpkgs.lib.genAttrs systems (system: f (pkgsFor system));
+      # 26.05's pnpm 10 has known CVEs: the Intel-Mac shell takes unstable's pnpm 10 release
+      # (the same platform-independent npm tarball every other system gets).
+      pnpm10 = pkgs:
+        if pkgs.stdenv.hostPlatform.system != "x86_64-darwin" then pkgs.pnpm_10
+        else pkgs.pnpm_10.overrideAttrs (old: {
+          inherit (nixpkgs.legacyPackages.aarch64-darwin.pnpm_10) version src;
+          meta = old.meta // { knownVulnerabilities = [ ]; };
+        });
 
       # AxeForging tools are not in nixpkgs: pinned release binaries, checked against the
       # SHA-256s each release publishes in checksums.txt. Static Go binaries, nothing to patch.
@@ -60,7 +73,7 @@
         default = pkgs.mkShell {
           packages = with pkgs; [
             go golangci-lint gofumpt gotools
-            nodejs_24 pnpm_10
+            nodejs_24 (pnpm10 pkgs)
             lefthook (structlint pkgs) (dupehound pkgs)
             goreleaser git gh
           ];
@@ -77,6 +90,11 @@
             fi
           '';
         };
+      });
+
+      # `nix flake check`: every system's shell evaluates, and this system's builds.
+      checks = nixpkgs.lib.genAttrs systems (system: {
+        shell = self.devShells.${system}.default;
       });
     };
 }
