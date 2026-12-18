@@ -57,6 +57,9 @@ func newCmd() *cli.Command {
 			if w := domain.ReservedNameWarning(a.Kind, a.ID); w != "" {
 				fmt.Printf("  ! %s\n", w)
 			}
+			if a.Kind == domain.KindSkill || a.Kind == domain.KindCommand {
+				fmt.Println("Its description is still TODO — 'loadout lint' flags it until you write one.")
+			}
 			fmt.Println("Edit it, then run 'loadout sync' to install it.")
 			return nil
 		},
