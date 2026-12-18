@@ -72,8 +72,8 @@ func assertSameStore(t *testing.T, e *env, before map[string]string, what string
 	}
 }
 
-// runSplit runs loadout keeping stdout and stderr apart, for --json.
-func (e *env) runSplit(args ...string) (string, string, error) {
+// runOutErr runs loadout keeping stdout and stderr apart, for --json.
+func (e *env) runOutErr(args ...string) (string, string, error) {
 	e.t.Helper()
 	cmd := exec.Command(binary(e.t), args...)
 	cmd.Env = append(os.Environ(),
@@ -190,7 +190,7 @@ func TestSourcePin_DeclinedConfirmationAndDryRunWriteNothing(t *testing.T) {
 	}
 	assertSameStore(t, e, before, "update --dry-run")
 
-	if _, _, err := e.runSplit("update", "--json"); err == nil {
+	if _, _, err := e.runOutErr("update", "--json"); err == nil {
 		t.Error("--json without --dry-run must be refused (it would write)")
 	}
 	assertSameStore(t, e, before, "update --json")
@@ -242,7 +242,7 @@ func TestJSON_StdoutHoldsOnlyTheDocument(t *testing.T) {
 		{[]string{"source", "pin", "team", "v1.1.0", "--dry-run", "--json"}, []string{"source", "from", "to", "target", "held", "added", "changed", "locallyEdited", "conflicts", "removed", "log"}},
 	}
 	for _, c := range cases {
-		stdout, stderr, err := e.runSplit(c.args...)
+		stdout, stderr, err := e.runOutErr(c.args...)
 		if err != nil {
 			t.Fatalf("%v: %v\n%s", c.args, err, stderr)
 		}
@@ -261,7 +261,7 @@ func TestJSON_StdoutHoldsOnlyTheDocument(t *testing.T) {
 		}
 	}
 
-	stdout, _, _ := e.runSplit("check", "--json")
+	stdout, _, _ := e.runOutErr("check", "--json")
 	var check struct {
 		Sources []struct {
 			Name     string `json:"name"`
@@ -288,7 +288,7 @@ func TestSourcePin_GoingBackBeforeASkillExistedIsReversible(t *testing.T) {
 	e.mustRun("init")
 	e.mustRun("source", "add", up, "--name", "team")
 
-	stdout, _, err := e.runSplit("source", "pin", "team", "v1.0.0", "--dry-run", "--json")
+	stdout, _, err := e.runOutErr("source", "pin", "team", "v1.0.0", "--dry-run", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}
