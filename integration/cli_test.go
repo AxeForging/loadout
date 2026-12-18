@@ -78,20 +78,26 @@ func (e *env) run(stdin string, args ...string) (string, error) {
 // in front of the real ones.
 func (e *env) runIn(dir, pathPrepend, stdin string, args ...string) (string, error) {
 	e.t.Helper()
+	cmd := e.command(dir, pathPrepend, args...)
+	cmd.Stdin = strings.NewReader(stdin)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// command prepares loadout to run in this env's temp HOME, from dir, with
+// pathPrepend (when set) in front of PATH.
+func (e *env) command(dir, pathPrepend string, args ...string) *exec.Cmd {
 	cmd := exec.Command(binary(e.t), args...)
 	cmd.Dir = dir
-	environ := append(os.Environ(),
+	cmd.Env = append(os.Environ(),
 		"HOME="+e.home,
 		"XDG_CONFIG_HOME="+filepath.Join(e.home, ".config"),
 		"XDG_DATA_HOME="+filepath.Join(e.home, ".local", "share"),
 	)
 	if pathPrepend != "" {
-		environ = append(environ, "PATH="+pathPrepend+string(os.PathListSeparator)+os.Getenv("PATH"))
+		cmd.Env = append(cmd.Env, "PATH="+pathPrepend+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
-	cmd.Env = environ
-	cmd.Stdin = strings.NewReader(stdin)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return cmd
 }
 
 func (e *env) mustRun(args ...string) string {

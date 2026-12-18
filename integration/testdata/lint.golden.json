@@ -1,0 +1,81 @@
+{
+  "artifacts": [
+    {
+      "id": "fresh",
+      "kind": "skill",
+      "origin": "local",
+      "findings": [
+        {
+          "rule": "description-todo",
+          "severity": "error",
+          "message": "description is still the scaffold's TODO text: say what it does and when to use it",
+          "file": "SKILL.md",
+          "line": 3,
+          "fixable": false
+        }
+      ]
+    },
+    {
+      "id": "go-fmt",
+      "kind": "skill",
+      "origin": "local",
+      "findings": [
+        {
+          "rule": "name-mismatch",
+          "severity": "error",
+          "message": "name \"gofmt\" differs from the skill folder \"go-fmt\"",
+          "file": "SKILL.md",
+          "line": 3,
+          "fixable": true
+        },
+        {
+          "rule": "description-no-trigger",
+          "severity": "warn",
+          "message": "description never says when to use the skill (a heuristic: it looks for \"when\", \"use this\", \"use for\", \"whenever\", \"before\", \"after\")",
+          "file": "SKILL.md",
+          "line": 2,
+          "fixable": false
+        },
+        {
+          "rule": "broken-reference",
+          "severity": "error",
+          "message": "guide.md is not in the skill folder",
+          "file": "SKILL.md",
+          "line": 8,
+          "fixable": false
+        },
+        {
+          "rule": "unreferenced-file",
+          "severity": "warn",
+          "message": "SKILL.md never mentions this file, so an agent will not find it",
+          "file": "notes.txt",
+          "line": 0,
+          "fixable": false
+        }
+      ]
+    },
+    {
+      "id": "my-tdd",
+      "kind": "skill",
+      "origin": "source:team",
+      "findings": [
+        {
+          "rule": "name-mismatch",
+          "severity": "error",
+          "message": "name \"my-tdd\" differs from the upstream name \"tdd\"",
+          "file": "SKILL.md",
+          "line": 2,
+          "fixable": false
+        }
+      ]
+    },
+    {
+      "id": "ship",
+      "kind": "command",
+      "origin": "local",
+      "findings": []
+    }
+  ],
+  "errors": 3,
+  "warnings": 2
+}

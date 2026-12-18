@@ -124,6 +124,8 @@ func TestDoctor_HealthyThenDetectsBrokenStoreAndBlocks(t *testing.T) {
 	e := newEnv(t)
 	e.mustRun("init")
 	e.mustRun("new", "skill", "demo")
+	// A real description: the scaffold's TODO is a lint error doctor counts.
+	writeTestFile(t, e.storePath("skills", "demo", "SKILL.md"), strings.Replace(cleanSkill, "%s", "demo", 1))
 	e.mustRun("new", "instruction", "style")
 	e.mustRun("sync", "--yes")
 

@@ -66,7 +66,7 @@ loadout sync                     # install into detected agents (asks first)
 | `loadout diff [artifact...]` | Unified diffs of what sync would change — or `loadout diff <skill> --upstream` to diff a sourced skill against its upstream repo |
 | `loadout sync [artifact...]` | Install/update artifacts in agent homes — always asks before writing (`--dry-run`, `--yes`, `--agent`, `--force`, `--project` for project-scoped MCP configs) |
 | `loadout install <agent>` | First-time full install into one agent (`--force`) |
-| `loadout restore [snapshot-id]` | List pre-write snapshots, or restore one (`--yes`) — recover files an overwrite replaced, including store files a `source-update` or `bundle-import` rewrote |
+| `loadout restore [snapshot-id]` | List pre-write snapshots, or restore one (`--yes`) — recover files an overwrite replaced, including store files a `source-update`, `bundle-import` or `lint-fix` rewrote |
 | `loadout new <kind> <name>` | Scaffold a `skill`, `instruction`, `command`, `hook` or `mcp` — or draft a skill with `--ai "description"` via your logged-in agent |
 | `loadout add <path>` | Adopt an existing native artifact (skill/hook/mcp dir, command/instruction file) into the store |
 | `loadout rm <artifact>...` | Remove artifacts: uninstall from every agent (files deleted, managed blocks stripped, merged JSON entries removed) and delete from the store — always asks first (`--dry-run`, `--yes`, `--force` for targets you edited since install, `--keep-store` to only uninstall) |
@@ -82,7 +82,8 @@ loadout sync                     # install into detected agents (asks first)
 | `loadout tui` (alias `dash`) | Interactive dashboard: drift matrix, store browser with preview, sources, diff view, gated sync |
 | `loadout serve` | Local web UI on `127.0.0.1:4600` — overview, store browser, drift matrix with diffs, sources, the Builder, bundle export/import |
 | `loadout agents` | List supported agents and whether they are installed |
-| `loadout doctor` | Verify the store, agent homes, managed-block markers and install state |
+| `loadout lint [artifact...]` | Check skills (and commands' frontmatter) before they reach an agent: stable rule IDs, `file:line`, exit 1 on errors (`--strict` on warnings too, `--json`, `--path <dir>` for a skills folder that is not a store, `--fix` for mechanical fixes after a diff and a prompt, `--include-upstream`) — see [Linting skills](#linting-skills) |
+| `loadout doctor` | Verify the store, agent homes, managed-block markers and install state; one line summarises `loadout lint` (only lint errors count as problems) |
 | `loadout version` | Print build version information |
 | `loadout completion <shell>` | Shell completion scripts (bash, zsh, fish) |
 
@@ -127,6 +128,59 @@ Instructions render into agents' global instruction files (e.g. `~/.claude/CLAUD
 ```
 
 Everything outside the markers is preserved byte-for-byte. Hooks and settings fragments deep-merge into `settings.json` instead of replacing it.
+
+## Linting skills
+
+A skill whose description never says when to use it, that links to a file that isn't there, or that still says `TODO` installs fine and then silently never gets picked up. `loadout lint` catches that before `sync` does:
+
+```bash
+loadout lint                       # every skill and command in the store
+loadout lint go-fmt --strict       # one skill; warnings fail too
+loadout lint --path ./skills       # a source repo's skills folder (CI), no store needed
+loadout lint --json                # stable document for editors and CI
+loadout lint --fix                 # mechanical fixes only: shows the diff, asks first (--yes skips)
+```
+
+```
+go-fmt (skill, local)
+  name-mismatch          error   name "gofmt" differs from the skill folder "go-fmt"  (SKILL.md:3)
+  description-no-trigger warn    description never says when to use the skill (a heuristic: …)  (SKILL.md:2)
+  broken-reference       error   guide.md is not in the skill folder  (SKILL.md:8)
+```
+
+| Rule | Severity | Fails when |
+|---|---|---|
+| `frontmatter-missing` | error | no `---` block, or it is not valid YAML |
+| `name-format` | error | `name` is missing or not 1–64 chars of `a-z0-9-` (no leading, trailing or doubled hyphen) |
+| `name-mismatch` | error | `name` differs from the folder / artifact ID (an aliased source skill: from its upstream name) |
+| `description-missing` | error | no description, or an empty one |
+| `description-todo` | error | the description still starts with the scaffold's `TODO` |
+| `description-length` | error / warn | over 1024 characters / under 40 |
+| `description-no-trigger` | warn | the description never says *when* ("when", "use this", "use for", "whenever", "before", "after") — a heuristic |
+| `body-empty` | error | nothing after the frontmatter |
+| `body-long` | warn | `SKILL.md` over 500 lines |
+| `broken-reference` | error | a relative link, or a backticked path under one of the skill's folders (or `scripts/`, `references/`, `assets/`, …), names a file that isn't there |
+| `unreferenced-file` | warn | a file `SKILL.md` never mentions, directly or through a markdown file it mentions (`evals/` is exempt) |
+| `secret-looking-file` | error | `.env*`, `credentials*`, `*.pem`, `*.key`, SSH private keys in the skill folder |
+| `duplicate-description` | warn | two skills with the same description (case and spacing ignored) |
+| `near-duplicate` | warn | two skills whose bodies share at least 80% of their words — a heuristic |
+| `reserved-name` | warn | the name shadows a built-in agent command |
+
+Commands get `frontmatter-missing`, `description-missing`, `description-todo`, `body-empty` and `reserved-name`.
+
+- Exit code: 1 when there is an error, 0 otherwise; `--strict` also fails on warnings.
+- `--json`: `{"artifacts":[{"id","kind","origin","findings":[{"rule","severity","message","file","line","fixable"}]}],"errors":N,"warnings":N}`. Every artifact checked is listed (an empty `findings` means clean); `line` is 0 and `file` may be empty when there is no position; `errors`/`warnings` count what counts toward the exit code.
+- Source-owned skills (origin `source:*`) are linted but their findings are marked `upstream`, don't count unless `--include-upstream`, and are never fixed — editing them would turn every later `loadout update` into a conflict. Fix them upstream.
+- `--fix` only does mechanical edits to `SKILL.md` (or the command file): `name` and `description` first in the frontmatter, `name` set to the artifact ID for `name-mismatch`, CRLF to LF, trailing whitespace removed, one final newline. It never rewrites prose. A pre-write snapshot is taken (`loadout restore` lists it as `lint-fix`).
+
+Tune it per store in `loadout.yaml` (an unknown rule name is an error):
+
+```yaml
+lint:
+  disable: [near-duplicate]
+  severity: { description-no-trigger: error }
+  limits: { bodyLines: 300, descriptionMin: 60 }
+```
 
 ## MCP servers — one definition, every agent
 
@@ -337,7 +391,7 @@ loadout wizard --preset web-app --ai        # deepens testing/conventions/toolch
 loadout agents                               # HEADLESS column shows what's available
 ```
 
-Reliability model: deterministic templates are always the base (offline, reproducible); AI output is validated (skills must pass the Agent Skills contract) and previewed behind the same confirmation gate as everything else. `--runner claude|codex|gemini` picks the agent explicitly.
+Reliability model: deterministic templates are always the base (offline, reproducible); AI output is validated (a drafted skill with any `loadout lint` error is rejected) and previewed behind the same confirmation gate as everything else. `--runner claude|codex|gemini` picks the agent explicitly.
 
 ## The web UI
 
