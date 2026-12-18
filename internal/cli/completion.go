@@ -109,6 +109,9 @@ complete -c loadout -n '__fish_use_subcommand' -a version     -d 'Print version 
 complete -c loadout -n '__fish_use_subcommand' -a completion  -d 'Generate shell completion scripts'
 complete -c loadout -n '__fish_seen_subcommand_from update' -l yes -d 'Apply without the confirmation prompt (never discards local edits)'
 complete -c loadout -n '__fish_seen_subcommand_from update' -l force-discard -d 'Also apply conflicting skills, discarding local edits'
+complete -c loadout -n '__fish_seen_subcommand_from update pin' -l dry-run -d 'Print the plan and write nothing'
+complete -c loadout -n '__fish_seen_subcommand_from update pin check status list versions' -l json -d 'Print a stable JSON document'
+complete -c loadout -n '__fish_seen_subcommand_from pin' -l previous -d 'Go back to the pin before the last update or pin'
 complete -c loadout -n '__fish_seen_subcommand_from diff' -l upstream -d 'Diff a sourced skill against its upstream'
-complete -c loadout -n '__fish_seen_subcommand_from source' -a 'add list remove import' -d 'Source subcommands'
+complete -c loadout -n '__fish_seen_subcommand_from source' -a 'add list remove import versions pin unpin' -d 'Source subcommands'
 `
