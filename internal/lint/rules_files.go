@@ -15,6 +15,9 @@ func checkRefs(p *parsed, _ Config, sev Severity) {
 		switch {
 		case r.outside:
 			checkOutside(p, r, sev)
+		case !exists(p.files, r.path) && r.guess:
+			p.add("broken-reference", Warn, r.line,
+				"%s looks like a file of this skill but is not here; if it describes your project's layout, ignore this", r.path)
 		case !exists(p.files, r.path):
 			p.add("broken-reference", sev, r.line, "%s is not in the skill folder", r.path)
 		}

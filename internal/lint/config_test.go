@@ -121,3 +121,25 @@ func TestConfig_FrontmatterInvalidIsAKnownRule(t *testing.T) {
 		t.Fatalf("disabling frontmatter-invalid must not move it to frontmatter-missing: %+v", got)
 	}
 }
+
+func TestConfig_SeverityOverrideAppliesToBothBrokenReferenceKinds(t *testing.T) {
+	cfg, err := NewConfig(manifestLint(t, "lint:\n  severity:\n    broken-reference: error\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guess := skill("a", md("a", goodDesc, "Run `scripts/missing.sh`.\n"))
+	if got := ruleHits(Run(one(guess), DefaultConfig()), "a", "broken-reference"); len(got) != 1 || got[0].Severity != Warn {
+		t.Fatalf("precondition: a guessed path is a warning by default, got %+v", got)
+	}
+	if got := ruleHits(Run(one(guess), cfg), "a", "broken-reference"); len(got) != 1 || got[0].Severity != Error {
+		t.Fatalf("override to error not applied to the guess: %+v", got)
+	}
+	cfg, err = NewConfig(manifestLint(t, "lint:\n  severity:\n    broken-reference: warn\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := skill("a", md("a", goodDesc, "Read [it](gone.md).\n"))
+	if got := ruleHits(Run(one(link), cfg), "a", "broken-reference"); len(got) != 1 || got[0].Severity != Warn {
+		t.Fatalf("override to warn not applied to the link: %+v", got)
+	}
+}

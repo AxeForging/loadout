@@ -12,6 +12,9 @@ type ref struct {
 	path    string // cleaned, relative to the skill folder
 	line    int
 	outside bool // climbs out of the skill folder with ..
+	// guess is true for a backticked path the conventional-folder
+	// heuristic picked: it may describe the user's project, not this skill.
+	guess bool
 }
 
 var (
@@ -52,7 +55,7 @@ func references(p *parsed) []ref {
 			continue
 		}
 		n := p.bodyLine + i
-		for _, m := range linkRe.FindAllStringSubmatch(line, -1) {
+		for _, m := range linkRe.FindAllStringSubmatch(blankCodeSpans(line), -1) {
 			if r, ok := linkRef(m[1], n); ok {
 				out = append(out, r)
 			}
@@ -94,10 +97,56 @@ func backtickRef(tok string, line int, dirs map[string]bool) (ref, bool) {
 		}
 	}
 	r, ok := cleanRef(tok, line)
+	r.guess = !explicit
 	if r.outside {
 		return ref{}, false // `../x` in prose: not judged
 	}
 	return r, ok
+}
+
+// blankCodeSpans replaces inline code spans (`x`, “x“) with spaces, so a
+// link written as an example in code is not taken for a link. A span opens
+// with a run of backticks and closes at the next run of the same length.
+func blankCodeSpans(line string) string {
+	b := []byte(line)
+	for i := 0; i < len(b); {
+		if b[i] != '`' {
+			i++
+			continue
+		}
+		n := run(b, i)
+		end := -1
+		for j := i + n; j < len(b); {
+			if b[j] != '`' {
+				j++
+				continue
+			}
+			m := run(b, j)
+			if m == n {
+				end = j + m
+				break
+			}
+			j += m
+		}
+		if end < 0 {
+			i += n // no closing run: the backticks are literal
+			continue
+		}
+		for k := i; k < end; k++ {
+			b[k] = ' '
+		}
+		i = end
+	}
+	return string(b)
+}
+
+// run is the length of the backtick run starting at i.
+func run(b []byte, i int) int {
+	n := 0
+	for i+n < len(b) && b[i+n] == '`' {
+		n++
+	}
+	return n
 }
 
 func cleanRef(target string, line int) (ref, bool) {

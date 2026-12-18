@@ -117,7 +117,7 @@ func TestValidateDraft_RejectsErrorsAcceptsWarnings(t *testing.T) {
 	bad := map[string]string{
 		"description-todo":    md("notes", "TODO", "body\n"),
 		"name-mismatch":       good("other"),
-		"broken-reference":    md("notes", goodDesc, "Run `scripts/go.sh`.\n"),
+		"broken-reference":    md("notes", goodDesc, "Run [the script](scripts/go.sh).\n"),
 		"body-empty":          md("notes", goodDesc, ""),
 		"frontmatter-missing": "# no frontmatter\n",
 		"frontmatter-invalid": md("notes", "Formats Go: fast. Use when editing Go.", "body\n"),

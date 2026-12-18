@@ -16,11 +16,15 @@ func TestRule_BrokenReference(t *testing.T) {
 		{name: "link to the parent folder itself", targets: one(skill("a", body("See [up](..)."))), hits: 1, sev: Error},
 		{name: "URLs, anchors and absolute paths are not judged", targets: one(skill("a", body("[a](https://x.io/a.md) [b](#steps) [c](/etc/hosts) [d](mailto:x@y.z)"))), hits: 0},
 		{name: "backticked path to an existing file", targets: one(skill("a", body("Run `scripts/run.sh`."), "scripts/run.sh", "x")), hits: 0},
-		{name: "backticked path to a missing file", targets: one(skill("a", body("Run `scripts/missing.sh`."))), hits: 1},
-		{name: "backticked ./ path to a missing file", targets: one(skill("a", body("Read `./notes.md`."))), hits: 1},
+		{name: "backticked path to a missing file is a guess: a warning", targets: one(skill("a", body("Run `scripts/missing.sh`."))), hits: 1, sev: Warn},
+		{name: "backticked path under a folder the skill has is still a guess", targets: one(skill("a", body("See `references/mcp.md`."), "references/api.md", "x")), hits: 1, sev: Warn},
+		{name: "backticked ./ path to a missing file is explicit: an error", targets: one(skill("a", body("Read `./notes.md`."))), hits: 1, sev: Error},
 		{name: "backticked word that is not a path", targets: one(skill("a", body("Call `os.Getenv` or `go test ./...` or `--force`."))), hits: 0},
 		{name: "backticked project path is not the skill's", targets: one(skill("a", body("Edit `src/main.go` and `README.md`."))), hits: 0},
 		{name: "links in fenced code are not links", targets: one(skill("a", body("```\n[x](missing.md) `scripts/missing.sh`\n```"))), hits: 0},
+		{name: "a link in an inline code span is an example", targets: one(skill("a", body("Write `[title](url)` for each page."))), hits: 0},
+		{name: "a link in a double-backtick span is an example", targets: one(skill("a", body("Write ``[a](b.md)`` or `` `[c](d.md)` ``."))), hits: 0},
+		{name: "a real link beside a code span is still checked", targets: one(skill("a", body("Use `[t](u)`, then read [the guide](gone.md)."))), hits: 1, sev: Error},
 		{name: "same missing path reported once", targets: one(skill("a", body("[x](gone.md) and [y](gone.md)"))), hits: 1},
 	})
 }
@@ -71,5 +75,13 @@ func TestRule_BrokenReference_SiblingSkills(t *testing.T) {
 	got := ruleHits(Run(one(skill("a", link("a", "../gateway-workers/SKILL.md"))), DefaultConfig()), "a", "broken-reference")
 	if len(got) != 1 || got[0].Message != "links to skill gateway-workers, which is not here" {
 		t.Fatalf("missing sibling: %+v", got)
+	}
+}
+
+func TestRule_BrokenReference_GuessSaysItIsAGuess(t *testing.T) {
+	got := ruleHits(Run(one(skill("a", md("a", goodDesc, "Keep config in `scripts/env.mk`.\n"))), DefaultConfig()), "a", "broken-reference")
+	want := "scripts/env.mk looks like a file of this skill but is not here; if it describes your project's layout, ignore this"
+	if len(got) != 1 || got[0].Message != want {
+		t.Fatalf("got %+v, want one finding %q", got, want)
 	}
 }

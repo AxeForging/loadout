@@ -106,7 +106,7 @@ func goldenStore(t *testing.T) *env {
 	e.mustRun("init")
 	e.mustRun("new", "skill", "fresh")
 	writeTestFile(t, e.storePath("skills", "go-fmt", "SKILL.md"),
-		"---\r\ndescription: Formats Go source files with gofumpt and goimports.\r\nname: gofmt\r\n---\r\n\r\n# Go fmt\r\n\r\nRun `scripts/fmt.sh`, then read [the guide](guide.md).   \r\n")
+		"---\r\ndescription: Formats Go source files with gofumpt and goimports.\r\nname: gofmt\r\n---\r\n\r\n# Go fmt\r\n\r\nRun `scripts/fmt.sh` and `scripts/lint.sh`, then read [the guide](guide.md).   \r\n")
 	writeTestFile(t, e.storePath("skills", "go-fmt", "scripts", "fmt.sh"), "gofumpt -w .\n")
 	writeTestFile(t, e.storePath("skills", "go-fmt", "notes.txt"), "scratch\n")
 	e.addStoreArtifact(domain.Artifact{ID: "go-fmt", Kind: domain.KindSkill, Path: "skills/go-fmt", Origin: "local"})
@@ -204,7 +204,7 @@ func TestLint_FixDeclinedWritesNothingAndNeverTouchesSourceSkills(t *testing.T) 
 		t.Fatalf("--fix --yes:\n%s", out)
 	}
 	fixed, _ := os.ReadFile(e.storePath("skills", "go-fmt", "SKILL.md"))
-	want := "---\nname: go-fmt\ndescription: Formats Go source files with gofumpt and goimports.\n---\n\n# Go fmt\n\nRun `scripts/fmt.sh`, then read [the guide](guide.md).   \n" // trailing spaces kept
+	want := "---\nname: go-fmt\ndescription: Formats Go source files with gofumpt and goimports.\n---\n\n# Go fmt\n\nRun `scripts/fmt.sh` and `scripts/lint.sh`, then read [the guide](guide.md).   \n" // trailing spaces kept
 	if string(fixed) != want {
 		t.Fatalf("fixed SKILL.md = %q\nwant %q", fixed, want)
 	}

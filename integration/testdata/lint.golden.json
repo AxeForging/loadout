@@ -45,6 +45,14 @@
           "fixable": false
         },
         {
+          "rule": "broken-reference",
+          "severity": "warn",
+          "message": "scripts/lint.sh looks like a file of this skill but is not here; if it describes your project's layout, ignore this",
+          "file": "SKILL.md",
+          "line": 8,
+          "fixable": false
+        },
+        {
           "rule": "unreferenced-file",
           "severity": "warn",
           "message": "notes.txt is never mentioned (by SKILL.md or a file it mentions), so an agent will not find it",
@@ -92,5 +100,5 @@
     }
   ],
   "errors": 4,
-  "warnings": 2
+  "warnings": 3
 }
