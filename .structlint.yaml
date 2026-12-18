@@ -9,6 +9,7 @@ dir_structure:
     - "dist/**"
     - "docs/**"
     - "web/**"
+    - "scripts/**"
   requiredPaths:
     - "cmd/loadout/main.go"
     - "internal/app/app.go"
