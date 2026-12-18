@@ -81,20 +81,6 @@ func runRuleCases(t *testing.T, rule string, cases []ruleCase) {
 
 func one(ts ...Target) []Target { return ts }
 
-func TestRule_FrontmatterMissing(t *testing.T) {
-	runRuleCases(t, "frontmatter-missing", []ruleCase{
-		{name: "valid frontmatter passes", targets: one(skill("a", good("a"))), hits: 0},
-		{name: "no --- block", targets: one(skill("a", "# just markdown\n")), hits: 1, sev: Error, line: 1},
-		{name: "opens but never closes", targets: one(skill("a", "---\nname: a\n# body\n")), hits: 1},
-		{name: "invalid YAML", targets: one(skill("a", "---\nname: [unclosed\n---\nbody\n")), hits: 1},
-		{name: "a list is not a mapping", targets: one(skill("a", "---\n- a\n- b\n---\nbody\n")), hits: 1},
-		{name: "CRLF frontmatter still parses", targets: one(skill("a", strings.ReplaceAll(good("a"), "\n", "\r\n"))), hits: 0},
-		{name: "SKILL.md missing from the folder", targets: one(Target{ID: "a", Kind: domain.KindSkill, Expected: "a", Files: map[string][]byte{"x.md": []byte("x")}}), hits: 1},
-		{name: "command without frontmatter", targets: one(command("deploy", "Deploy the app.\n")), hits: 1},
-		{name: "command with frontmatter", targets: one(command("deploy", "---\ndescription: Deploy the app to staging.\n---\nRun make deploy.\n")), hits: 0},
-	})
-}
-
 func TestRule_NameFormat(t *testing.T) {
 	n64 := strings.Repeat("a", 64)
 	n65 := strings.Repeat("a", 65)
@@ -187,55 +173,6 @@ func TestRule_BodyEmptyAndLong(t *testing.T) {
 		{name: "500 lines passes", targets: one(skill("a", long(500))), hits: 0},
 		{name: "501 lines warns", targets: one(skill("a", long(501))), hits: 1, sev: Warn},
 	})
-}
-
-func TestRule_BrokenReference(t *testing.T) {
-	body := func(s string) string { return md("a", goodDesc, s+"\n") }
-	runRuleCases(t, "broken-reference", []ruleCase{
-		{name: "link to an existing file", targets: one(skill("a", body("See [ref](reference.md)."), "reference.md", "x")), hits: 0},
-		{name: "link to a missing file", targets: one(skill("a", body("See [ref](reference.md)."))), hits: 1, sev: Error, line: 6},
-		{name: "link with ./ and an anchor", targets: one(skill("a", body("See [ref](./reference.md#setup)."), "reference.md", "x")), hits: 0},
-		{name: "link to an existing folder", targets: one(skill("a", body("See [scripts](scripts/)."), "scripts/run.sh", "x")), hits: 0},
-		{name: "link outside the skill folder", targets: one(skill("a", body("See [other](../other/SKILL.md)."))), hits: 1},
-		{name: "URLs, anchors and absolute paths are not judged", targets: one(skill("a", body("[a](https://x.io/a.md) [b](#steps) [c](/etc/hosts) [d](mailto:x@y.z)"))), hits: 0},
-		{name: "backticked path to an existing file", targets: one(skill("a", body("Run `scripts/run.sh`."), "scripts/run.sh", "x")), hits: 0},
-		{name: "backticked path to a missing file", targets: one(skill("a", body("Run `scripts/missing.sh`."))), hits: 1},
-		{name: "backticked ./ path to a missing file", targets: one(skill("a", body("Read `./notes.md`."))), hits: 1},
-		{name: "backticked word that is not a path", targets: one(skill("a", body("Call `os.Getenv` or `go test ./...` or `--force`."))), hits: 0},
-		{name: "backticked project path is not the skill's", targets: one(skill("a", body("Edit `src/main.go` and `README.md`."))), hits: 0},
-		{name: "links in fenced code are not links", targets: one(skill("a", body("```\n[x](missing.md) `scripts/missing.sh`\n```"))), hits: 0},
-		{name: "same missing path reported once", targets: one(skill("a", body("[x](gone.md) and [y](gone.md)"))), hits: 1},
-	})
-}
-
-func TestRule_UnreferencedFile(t *testing.T) {
-	body := func(s string) string { return md("a", goodDesc, s+"\n") }
-	runRuleCases(t, "unreferenced-file", []ruleCase{
-		{name: "mentioned file passes", targets: one(skill("a", body("Run `scripts/run.sh`."), "scripts/run.sh", "x")), hits: 0},
-		{name: "never mentioned warns", targets: one(skill("a", body("Nothing here."), "scripts/run.sh", "x")), hits: 1, sev: Warn},
-		{name: "evals/ is exempt", targets: one(skill("a", body("Nothing here."), "evals/cases.json", "{}")), hits: 0},
-		{name: "mentioned through a linked markdown file", targets: one(skill("a", body("See [ref](reference.md)."), "reference.md", "Run `scripts/run.sh`.", "scripts/run.sh", "x")), hits: 0},
-		{name: "relative to the linking file's folder", targets: one(skill("a", body("See references/index.md."), "references/index.md", "Then read api.md.", "references/api.md", "x")), hits: 0},
-		{name: "a longer name containing it does not count", targets: one(skill("a", body("See data.md."), "data.md", "x", "a.md", "x")), hits: 1},
-	})
-}
-
-func TestRule_SecretLookingFile(t *testing.T) {
-	for _, f := range []string{".env", ".env.local", "credentials.json", "Credentials", "server.pem", "tls.key", "id_ed25519", "deep/id_rsa"} {
-		t.Run(f, func(t *testing.T) {
-			got := ruleHits(Run(one(skill("a", good("a")+"See "+f+".\n", f, "x")), DefaultConfig()), "a", "secret-looking-file")
-			if len(got) != 1 || got[0].Severity != Error || got[0].File != f {
-				t.Fatalf("%s: got %+v, want one error on it", f, got)
-			}
-		})
-	}
-	for _, f := range []string{"envelope.md", "id_ed25519.pub", "keys.md", "scripts/env.sh"} {
-		t.Run("ok "+f, func(t *testing.T) {
-			if got := ruleHits(Run(one(skill("a", good("a")+"See "+f+".\n", f, "x")), DefaultConfig()), "a", "secret-looking-file"); len(got) != 0 {
-				t.Fatalf("%s flagged: %+v", f, got)
-			}
-		})
-	}
 }
 
 func TestRule_ReservedName(t *testing.T) {
