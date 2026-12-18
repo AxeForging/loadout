@@ -69,6 +69,9 @@ func references(p *parsed) []ref {
 	return out
 }
 
+// placeholderRe matches an all-capitals word such as URL or PATH_HERE.
+var placeholderRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
 // linkRef turns a markdown link target into a ref when it is relative.
 func linkRef(target string, line int) (ref, bool) {
 	if target == "" || strings.HasPrefix(target, "#") || strings.HasPrefix(target, "/") ||
@@ -81,14 +84,17 @@ func linkRef(target string, line int) (ref, bool) {
 	if u, err := url.PathUnescape(target); err == nil {
 		target = u
 	}
+	if placeholderRe.MatchString(target) {
+		return ref{}, false // [Title](URL) in a template: stands for a link, is not one
+	}
 	return cleanRef(target, line)
 }
 
 func backtickRef(tok string, line int, dirs map[string]bool) (ref, bool) {
 	explicit := strings.HasPrefix(tok, "./")
 	tok = strings.TrimPrefix(tok, "./")
-	if !pathTokRe.MatchString(tok) {
-		return ref{}, false
+	if !pathTokRe.MatchString(tok) || strings.Contains(tok, "...") || strings.Contains(tok, "*") {
+		return ref{}, false // `shared/...` and `scripts/*.sh` name a set of files, not one
 	}
 	if !explicit {
 		first, _, hasSlash := strings.Cut(tok, "/")

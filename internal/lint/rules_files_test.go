@@ -25,6 +25,8 @@ func TestRule_BrokenReference(t *testing.T) {
 		{name: "a link in an inline code span is an example", targets: one(skill("a", body("Write `[title](url)` for each page."))), hits: 0},
 		{name: "a link in a double-backtick span is an example", targets: one(skill("a", body("Write ``[a](b.md)`` or `` `[c](d.md)` ``."))), hits: 0},
 		{name: "a real link beside a code span is still checked", targets: one(skill("a", body("Use `[t](u)`, then read [the guide](gone.md)."))), hits: 1, sev: Error},
+		{name: "an all-capitals link target is a placeholder", targets: one(skill("a", body("> See also: [Title](URL) and [Name](PATH_HERE)."))), hits: 0},
+		{name: "a backticked pattern with an ellipsis or a wildcard names no file", targets: one(skill("a", body("Every `shared/...`, `scripts/*.sh` and `references/<topic>.md` path is relative."), "scripts/run.sh", "x", "shared/a.md", "x")), hits: 0},
 		{name: "same missing path reported once", targets: one(skill("a", body("[x](gone.md) and [y](gone.md)"))), hits: 1},
 	})
 }
