@@ -162,12 +162,13 @@ go-fmt (skill, local)
 | `broken-reference` | error | a relative link, or a backticked path under one of the skill's folders (or `scripts/`, `references/`, `assets/`, …), names a file that isn't there, or climbs out of the folder. A link to a sibling skill (`../other-skill/SKILL.md`) is fine when that skill is linted too (in the store, or beside it under `--path`), a warning when it isn't here |
 | `unreferenced-file` | warn | files nothing points an agent to: `SKILL.md` never mentions them, nor their folder, nor a markdown file it mentions (followed all the way), nor a script it mentions (one level; by path or base name). One finding per skill, naming the first few (`evals/` is exempt) |
 | `secret-looking-file` | error | `.env*`, `credentials*`, `*.pem`, `*.key`, SSH private keys in the skill folder |
-| `duplicate-description` | warn | two skills with the same description (case and spacing ignored) |
+| `duplicate-description` | warn | two skills with the same description (case and spacing ignored); an exact copy (same `SKILL.md`) is reported once, as "identical to …", not also as `near-duplicate` |
 | `near-duplicate` | warn | two skills whose bodies share at least 80% of their words — a heuristic |
 | `reserved-name` | warn | the name shadows a built-in agent command |
 
 Commands get `frontmatter-missing`, `description-missing`, `description-todo`, `body-empty` and `reserved-name`.
 
+- Under `--path`, two skills with the same folder name in different folders are each named by their path from the root (in the text, `id` and messages), so a finding names the other copy.
 - Exit code: 1 when there is an error, 0 otherwise; `--strict` also fails on warnings.
 - `--json`: `{"artifacts":[{"id","kind","origin","findings":[{"rule","severity","message","file","line","fixable"}]}],"errors":N,"warnings":N}`. Every artifact checked is listed (an empty `findings` means clean); `line` is 0 and `file` may be empty when there is no position; `errors`/`warnings` count what counts toward the exit code.
 - Source-owned skills (origin `source:*`) are linted but their findings are marked `upstream`, don't count unless `--include-upstream`, and are never fixed — editing them would turn every later `loadout update` into a conflict. Fix them upstream.

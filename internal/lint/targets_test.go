@@ -128,3 +128,37 @@ func TestValidateDraft_RejectsErrorsAcceptsWarnings(t *testing.T) {
 		}
 	}
 }
+
+func TestFromDir_SameFolderNameTwiceIsNamedByItsPath(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "synced", "one", "browser", "SKILL.md"), good("browser"))
+	writeFile(t, filepath.Join(dir, "synced", "two", "browser", "SKILL.md"), good("browser"))
+	writeFile(t, filepath.Join(dir, "solo", "SKILL.md"), md("solo", "Plays one tune alone. Use when the band is away.", "Play.\n"))
+
+	targets, err := FromDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, tg := range targets {
+		ids = append(ids, tg.ID+"="+tg.Expected)
+	}
+	if got := strings.Join(ids, ","); got != "solo=solo,synced/one/browser=browser,synced/two/browser=browser" {
+		t.Fatalf("ids = %s", got)
+	}
+
+	rep := Run(targets, DefaultConfig())
+	if fs := ruleHits(rep, "synced/one/browser", "name-mismatch"); len(fs) != 0 {
+		t.Errorf("a path ID must still compare the name with the folder: %+v", fs)
+	}
+	dups := ruleHits(rep, "synced/one/browser", "duplicate-description")
+	if len(dups) != 1 || dups[0].Message != "identical to synced/two/browser (same SKILL.md): an agent can't tell them apart, keep one" {
+		t.Fatalf("copy must name the other copy once: %+v", dups)
+	}
+	if fs := ruleHits(rep, "synced/one/browser", "near-duplicate"); len(fs) != 0 {
+		t.Errorf("an exact copy is reported once, not also as near-duplicate: %+v", fs)
+	}
+	if fs := ruleHits(rep, "synced/one/browser", "reserved-name"); len(fs) != 0 {
+		t.Errorf("unexpected reserved-name: %+v", fs)
+	}
+}

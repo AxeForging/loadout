@@ -101,7 +101,23 @@ func FromDir(dir string) ([]Target, error) {
 	if len(out) == 0 {
 		return nil, fmt.Errorf("no SKILL.md found in %s or the folders under it", dir)
 	}
+	pathIDsOnCollision(out)
 	return out, nil
+}
+
+// pathIDsOnCollision names skills that share a folder name (one copy per
+// sync bucket, say) by their path from the root, so a finding can tell the
+// copies apart. Expected stays the folder name.
+func pathIDsOnCollision(ts []Target) {
+	seen := map[string]int{}
+	for _, t := range ts {
+		seen[t.ID]++
+	}
+	for i := range ts {
+		if seen[ts[i].ID] > 1 {
+			ts[i].ID = ts[i].Path
+		}
+	}
 }
 
 // ValidateDraft lints a single SKILL.md (an AI draft about to become skill

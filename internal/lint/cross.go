@@ -28,15 +28,52 @@ func crossCheck(ps []*parsed, cfg Config) {
 			skills = append(skills, p)
 		}
 	}
+	copies := exactCopies(skills)
 	if cfg.Enabled("duplicate-description") {
-		duplicateDescriptions(skills)
+		for _, p := range skills {
+			if c := copies[p]; len(c) > 0 {
+				p.add("duplicate-description", Warn, 0, "identical to %s (same SKILL.md): an agent can't tell them apart, keep one", ids(c))
+			}
+		}
+		duplicateDescriptions(skills, copies)
 	}
 	if cfg.Enabled("near-duplicate") {
-		nearDuplicates(skills)
+		nearDuplicates(skills, copies)
 	}
 }
 
-func duplicateDescriptions(skills []*parsed) {
+// exactCopies maps each skill to the others whose SKILL.md is the same.
+// A copy is reported once, as such, not again by the rules below.
+func exactCopies(skills []*parsed) map[*parsed][]*parsed {
+	byText := map[string][]*parsed{}
+	for _, p := range skills {
+		if strings.TrimSpace(p.raw) != "" {
+			byText[p.raw] = append(byText[p.raw], p)
+		}
+	}
+	out := map[*parsed][]*parsed{}
+	for _, g := range byText {
+		for _, p := range g {
+			for _, q := range g {
+				if q != p {
+					out[p] = append(out[p], q)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func isCopy(copies map[*parsed][]*parsed, p, q *parsed) bool {
+	for _, c := range copies[p] {
+		if c == q {
+			return true
+		}
+	}
+	return false
+}
+
+func duplicateDescriptions(skills []*parsed, copies map[*parsed][]*parsed) {
 	groups := map[string][]*parsed{}
 	for _, p := range skills {
 		if d, ok := p.descText(); ok {
@@ -49,12 +86,20 @@ func duplicateDescriptions(skills []*parsed) {
 			continue
 		}
 		for _, p := range g {
-			p.add("duplicate-description", Warn, p.descLine, "same description as %s: an agent can't tell them apart", others(g, p))
+			var rest []*parsed
+			for _, q := range g {
+				if q != p && !isCopy(copies, p, q) {
+					rest = append(rest, q)
+				}
+			}
+			if len(rest) > 0 {
+				p.add("duplicate-description", Warn, p.descLine, "same description as %s: an agent can't tell them apart", ids(rest))
+			}
 		}
 	}
 }
 
-func nearDuplicates(skills []*parsed) {
+func nearDuplicates(skills []*parsed, copies map[*parsed][]*parsed) {
 	sets := make([]map[string]bool, len(skills))
 	for i, p := range skills {
 		sets[i] = map[string]bool{}
@@ -64,7 +109,7 @@ func nearDuplicates(skills []*parsed) {
 	}
 	for i := range skills {
 		for j := i + 1; j < len(skills); j++ {
-			if len(sets[i]) < minCompareWords || len(sets[j]) < minCompareWords {
+			if len(sets[i]) < minCompareWords || len(sets[j]) < minCompareWords || isCopy(copies, skills[i], skills[j]) {
 				continue
 			}
 			share := overlap(sets[i], sets[j])
@@ -89,13 +134,12 @@ func overlap(a, b map[string]bool) float64 {
 	return float64(shared) / float64(len(a)+len(b)-shared)
 }
 
-func others(g []*parsed, self *parsed) string {
-	var ids []string
-	for _, p := range g {
-		if p != self {
-			ids = append(ids, p.t.ID)
-		}
+// ids lists skills by ID, sorted.
+func ids(ps []*parsed) string {
+	out := make([]string, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, p.t.ID)
 	}
-	sort.Strings(ids)
-	return strings.Join(ids, ", ")
+	sort.Strings(out)
+	return strings.Join(out, ", ")
 }

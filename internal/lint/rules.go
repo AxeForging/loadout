@@ -1,6 +1,7 @@
 package lint
 
 import (
+	"path"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -100,7 +101,7 @@ func checkNameMismatch(p *parsed, _ Config, sev Severity) {
 		return
 	}
 	what := "the skill folder"
-	if p.t.Expected != p.t.ID {
+	if p.t.Expected != path.Base(p.t.ID) { // a --path copy's ID is its path
 		what = "the upstream name"
 	}
 	p.add("name-mismatch", sev, p.nameLine, "name %q differs from %s %q", p.name, what, p.t.Expected)
@@ -189,7 +190,7 @@ func checkReserved(p *parsed, _ Config, sev Severity) {
 	if kind != domain.KindSkill && kind != domain.KindCommand {
 		return
 	}
-	if w := domain.ReservedNameWarning(kind, p.t.ID); w != "" {
+	if w := domain.ReservedNameWarning(kind, path.Base(p.t.ID)); w != "" {
 		p.add("reserved-name", sev, 0, "%s", w)
 	}
 }

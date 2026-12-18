@@ -83,3 +83,27 @@ func TestReport_OnlyKeepsNamedArtifacts(t *testing.T) {
 		t.Fatalf("Only(b) = %+v", rep)
 	}
 }
+
+func TestCross_ExactCopyIsReportedOnceNamingTheOther(t *testing.T) {
+	body := prose("w", 40, "")
+	a := skill("a", md("x", goodDesc, body))
+	b := skill("b", md("x", goodDesc, body))
+	c := skill("c", md("c", goodDesc, prose("c", 40, ""))) // same description, own body
+	rep := Run(one(a, b, c), DefaultConfig())
+
+	dups := ruleHits(rep, "a", "duplicate-description")
+	var msgs []string
+	for _, f := range dups {
+		msgs = append(msgs, f.Message)
+	}
+	want := "identical to b (same SKILL.md): an agent can't tell them apart, keep one|same description as c: an agent can't tell them apart"
+	if got := strings.Join(msgs, "|"); got != want {
+		t.Fatalf("a's duplicate-description = %q\nwant %q", got, want)
+	}
+	if fs := ruleHits(rep, "a", "near-duplicate"); len(fs) != 0 {
+		t.Errorf("exact copies must not also be near-duplicates: %+v", fs)
+	}
+	if fs := ruleHits(rep, "c", "duplicate-description"); len(fs) != 1 || fs[0].Message != "same description as a, b: an agent can't tell them apart" {
+		t.Errorf("c: %+v", fs)
+	}
+}
