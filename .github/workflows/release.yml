@@ -20,14 +20,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.25'
-          cache: true
+      # Go and goreleaser come from the flake (flake.lock pins their versions).
+      - uses: ./.github/actions/nix-shell
 
       - name: Run tests
-        run: go test ./... -v
+        run: nix develop -c go test ./... -v
 
       - name: Determine version
         id: version
@@ -61,10 +58,14 @@ jobs:
           git push origin ${{ steps.tag.outputs.tag }}
 
       - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v6
-        with:
-          version: latest
+        run: |
           # Fall back to goreleaser's own changelog when AI notes are unavailable.
-          args: release --clean ${{ steps.notes.outcome == 'success' && steps.notes.outputs.release-notes != '' && format('--release-notes {0}', steps.notes.outputs.release-notes) || '' }}
+          args=(release --clean)
+          if [ "$NOTES_OUTCOME" = success ] && [ -n "$NOTES_FILE" ]; then
+            args+=(--release-notes "$NOTES_FILE")
+          fi
+          nix develop -c goreleaser "${args[@]}"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NOTES_OUTCOME: ${{ steps.notes.outcome }}
+          NOTES_FILE: ${{ steps.notes.outputs.release-notes }}

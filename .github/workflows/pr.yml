@@ -35,63 +35,34 @@ jobs:
           REVIEW_RULES: concise
           CONTEXT_FILES: go.mod,README.md,.structlint.yaml,Makefile
 
+  # gauntlet, lint and integration take every tool from the flake (flake.nix, flake.lock):
+  # the same `make` targets a contributor runs in `nix develop`.
   gauntlet:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.25'
-          cache: true
-
-      - name: Build candidate and install external quality gates
-        run: |
-          QUALITY_BIN="$RUNNER_TEMP/quality-bin"
-          mkdir -p "$QUALITY_BIN"
-          go build -o "$QUALITY_BIN/loadout" ./cmd/loadout
-          curl -fsSL https://raw.githubusercontent.com/AxeForging/structlint/main/install.sh | \
-            STRUCTLINT_VERSION=v0.6.0 STRUCTLINT_INSTALL_DIR="$QUALITY_BIN" sh
-          curl -fsSL https://raw.githubusercontent.com/AxeForging/dupehound/main/install.sh | \
-            DUPEHOUND_VERSION=v0.1.0 DUPEHOUND_INSTALL_DIR="$QUALITY_BIN" sh
-          echo "$QUALITY_BIN" >> "$GITHUB_PATH"
-      - uses: AxeForging/gauntlet@v0.1.0
-        with:
-          since: origin/${{ github.base_ref }}
+      - uses: ./.github/actions/nix-shell
+      - name: Quality gates on the PR's changes
+        run: nix develop -c make gauntlet SINCE="origin/${BASE_REF}" GAUNTLET_FLAGS="--format github"
+        env:
+          BASE_REF: ${{ github.base_ref }}
 
   lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.25'
-          cache: true
-
-      - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: v2.12.2
-          args: --timeout=5m
+      - uses: ./.github/actions/nix-shell
+      - name: Flake check (every system's shell evaluates)
+        run: nix flake check --all-systems --no-build
+      - name: golangci-lint
+        run: nix develop -c make lint
 
   integration:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.25'
-          cache: true
-
-      - name: Download dependencies
-        run: go mod download
-
-      - name: Run integration tests
-        run: cd integration && go test -v -tags integration -count=1 ./... -timeout 120s
+      - uses: ./.github/actions/nix-shell
+      - name: Integration tests
+        run: nix develop -c make test-integration
