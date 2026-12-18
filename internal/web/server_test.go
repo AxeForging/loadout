@@ -101,6 +101,19 @@ func TestAPI_SourcesAdd(t *testing.T) {
 		t.Fatalf("missing url = %d, want 400", rec.Code)
 	}
 
+	// Option-like and command-transport URLs are refused before git runs,
+	// with a one-line reason naming the source.
+	for _, url := range []string{"--upload-pack=id", "ext::sh -c id", "fd::3", "git://example.com/x.git"} {
+		rec, out := doJSON(t, h, "POST", "/api/sources/add", map[string]string{"name": "evil", "url": url})
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("sources/add %q = %d, want 400", url, rec.Code)
+		}
+		msg, _ := out["error"].(string)
+		if !strings.Contains(msg, `source "evil"`) || !strings.Contains(msg, "refused") {
+			t.Errorf("sources/add %q error = %q, want it to name the source and say refused", url, msg)
+		}
+	}
+
 	// Happy path: a real local repo is cloned, its skill imported, and pinned.
 	upstream := makeUpstream(t)
 	rec, out := doJSON(t, h, "POST", "/api/sources/add", map[string]string{"name": "team-skills", "url": upstream})

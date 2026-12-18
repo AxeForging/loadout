@@ -1,0 +1,194 @@
+package store
+
+import (
+	"fmt"
+	"net"
+	"net/url"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"unicode"
+
+	"github.com/AxeForging/loadout/internal/domain"
+)
+
+// SourceURLForms lists the source URL forms loadout hands to git. Everything
+// else is refused before git runs: a URL is data from a lock file a team or a
+// bundle shares, so it must never be read by git as an option ("-…") or pick
+// a transport that runs commands ("ext::", "fd::", other "<helper>::").
+const SourceURLForms = "https://host/path, ssh://[user@]host/path, [user@]host:path, http:// to loopback only, an absolute local path or file:///path"
+
+// scpLike matches git's scp-like syntax ([user@]host:path): no slash before
+// the colon, user and host never start with '-', path never starts with '-'
+// or ':' (the latter would make "<host>::" a remote-helper transport).
+var scpLike = regexp.MustCompile(`^(?:[A-Za-z0-9_][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9.-]*:[^:-]`)
+
+// helperTransport matches git's "<transport>::<address>" remote-helper form.
+var helperTransport = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*::`)
+
+var commitHash = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// ValidateSourceURL accepts only the forms in SourceURLForms. The error is
+// one line naming what was refused and the accepted forms.
+func ValidateSourceURL(raw string) error {
+	if raw == "" {
+		return fmt.Errorf("source URL is required")
+	}
+	if strings.HasPrefix(raw, "-") {
+		return refusedURL(raw, "starts with '-' (git would read it as an option)")
+	}
+	if why := unsafeText(raw); why != "" {
+		return refusedURL(raw, why)
+	}
+	if helperTransport.MatchString(raw) {
+		return refusedURL(raw, "the <transport>:: form runs a git remote helper")
+	}
+	if scheme, _, ok := strings.Cut(raw, "://"); ok {
+		return validateSchemeURL(raw, strings.ToLower(scheme))
+	}
+	if filepath.IsAbs(raw) {
+		return nil
+	}
+	if scpLike.MatchString(raw) {
+		return nil
+	}
+	return refusedURL(raw, "not an accepted URL form (use an absolute path for a local repository)")
+}
+
+func validateSchemeURL(raw, scheme string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return refusedURL(raw, "not a valid URL")
+	}
+	host := u.Hostname()
+	switch scheme {
+	case "https", "ssh":
+		if host == "" || strings.HasPrefix(host, "-") {
+			return refusedURL(raw, "missing or invalid host")
+		}
+		return nil
+	case "http":
+		if !isLoopback(host) {
+			return refusedURL(raw, "http:// is plain text; use https:// (http:// is accepted for loopback hosts only)")
+		}
+		return nil
+	case "file":
+		if (u.Host != "" && u.Host != "localhost") || !path.IsAbs(u.Path) {
+			return refusedURL(raw, "file:// needs an absolute path (file:///path)")
+		}
+		return nil
+	default:
+		return refusedURL(raw, scheme+":// is not an accepted transport")
+	}
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// IsLocalSourceURL reports whether a (valid) source URL names a repository on
+// this machine's disk.
+func IsLocalSourceURL(raw string) bool {
+	return filepath.IsAbs(raw) || strings.HasPrefix(strings.ToLower(raw), "file://")
+}
+
+func refusedURL(raw, why string) error {
+	return fmt.Errorf("refused URL %q: %s (accepted: %s)", raw, why, SourceURLForms)
+}
+
+// unsafeText names the first control or whitespace character in s, or "".
+func unsafeText(s string) string {
+	for _, r := range s {
+		switch {
+		case unicode.IsControl(r):
+			return "contains a control character"
+		case unicode.IsSpace(r):
+			return "contains whitespace"
+		}
+	}
+	return ""
+}
+
+// ValidateGitRef applies git check-ref-format's rules to a branch or tag name
+// (empty means the remote default branch), and refuses a leading '-'.
+func ValidateGitRef(ref string) error {
+	if ref == "" {
+		return nil
+	}
+	why := unsafeText(ref)
+	switch {
+	case why != "":
+	case strings.HasPrefix(ref, "-"):
+		why = "starts with '-'"
+	case ref == "@" || strings.Contains(ref, "@{"):
+		why = "contains '@{' or is '@'"
+	case strings.ContainsAny(ref, "~^:?*[\\"):
+		why = `contains one of ~ ^ : ? * [ \`
+	case strings.Contains(ref, ".."), strings.Contains(ref, "//"),
+		strings.HasPrefix(ref, "/"), strings.HasSuffix(ref, "/"), strings.HasSuffix(ref, "."):
+		why = "is not a valid branch or tag name"
+	default:
+		for _, part := range strings.Split(ref, "/") {
+			if strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+				why = "is not a valid branch or tag name"
+			}
+		}
+	}
+	if why != "" {
+		return fmt.Errorf("refused ref %q: %s", ref, why)
+	}
+	return nil
+}
+
+// ValidateSourceRef checks every field of a source entry before any of it
+// reaches git or the filesystem: the name (it names a cache directory), URL,
+// ref, pinned commit and subdir. Errors name the source.
+func ValidateSourceRef(r domain.SourceRef) error {
+	err := validateSourceFields(r)
+	if err != nil {
+		return fmt.Errorf("source %q: %w", r.Name, err)
+	}
+	return nil
+}
+
+func validateSourceFields(r domain.SourceRef) error {
+	if err := ValidateSourceURL(r.URL); err != nil {
+		return err
+	}
+	if err := ValidateName(r.Name); err != nil {
+		return fmt.Errorf("refused name: %w", err)
+	}
+	if err := ValidateGitRef(r.Ref); err != nil {
+		return err
+	}
+	if r.Commit != "" && !commitHash.MatchString(r.Commit) {
+		return fmt.Errorf("refused commit %q: not a full hex commit hash", r.Commit)
+	}
+	return validateSubdir(r.Subdir)
+}
+
+func validateSubdir(subdir string) error {
+	if subdir == "" {
+		return nil
+	}
+	why := unsafeText(subdir)
+	clean := path.Clean(filepath.ToSlash(subdir))
+	switch {
+	case why != "":
+	case strings.HasPrefix(subdir, "-"):
+		why = "starts with '-'"
+	case filepath.IsAbs(subdir) || path.IsAbs(clean):
+		why = "must be relative to the repository"
+	case clean == ".." || strings.HasPrefix(clean, "../"):
+		why = "leaves the repository"
+	}
+	if why != "" {
+		return fmt.Errorf("refused subdir %q: %s", subdir, why)
+	}
+	return nil
+}

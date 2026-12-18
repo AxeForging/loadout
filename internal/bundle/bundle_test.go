@@ -415,3 +415,46 @@ func TestUntarGz_RejectsPathTraversal(t *testing.T) {
 		t.Fatal("extraction incomplete")
 	}
 }
+
+func TestPlanImport_RefusesHostileSourceEntries(t *testing.T) {
+	for url, why := range map[string]string{
+		"ext::sh -c id":                  "whitespace",
+		"--upload-pack=id":               "starts with '-'",
+		"fd::3":                          "transport",
+		"/home/someone/private-skills":   "local path",
+		"file:///home/someone/skills":    "local path",
+		"git://github.com/acme/skills":   "git://",
+		"https://github.com/acme/skills": "",
+	} {
+		src := testStore(t, "team-kit")
+		lock := "sources:\n  - name: team\n    url: \"" + url + "\"\n    commit: \"\"\n"
+		if err := os.WriteFile(filepath.Join(src.Root, "sources.lock.yaml"), []byte(lock), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dest := filepath.Join(t.TempDir(), "exported")
+		if _, err := Export(src, dest, "loadout test"); err != nil {
+			t.Fatal(err)
+		}
+		fresh := testStore(t, "mine")
+		plan, err := PlanImport(fresh, dest)
+		if why == "" {
+			if err != nil {
+				t.Errorf("PlanImport(%q) = %v, want accepted", url, err)
+				continue
+			}
+			if len(plan.Sources) != 1 {
+				t.Errorf("valid source not planned: %+v", plan.Sources)
+			}
+			plan.Close()
+			continue
+		}
+		if err == nil {
+			plan.Close()
+			t.Errorf("PlanImport accepted source URL %q", url)
+			continue
+		}
+		if !strings.Contains(err.Error(), `source "team"`) || !strings.Contains(err.Error(), why) {
+			t.Errorf("PlanImport(%q) = %q, want it to name the source and say %q", url, err, why)
+		}
+	}
+}
