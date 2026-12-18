@@ -64,6 +64,11 @@ func (m *Manager) find(name string) (domain.SourceRef, []domain.SourceRef, error
 	}
 	for _, r := range refs {
 		if r.Name == name {
+			// The lock is shared data (store repo, bundles): check the entry
+			// before any of it reaches git or the cache directory.
+			if err := store.ValidateSourceRef(r); err != nil {
+				return domain.SourceRef{}, refs, err
+			}
 			return r, refs, nil
 		}
 	}
@@ -82,7 +87,7 @@ type AddResult struct {
 // maps an upstream skill name to the local name it should be imported under
 // (spec 008 R15) — the artifact keeps tracking the real upstream skill.
 func (m *Manager) Add(ctx context.Context, name, url, ref, subdir string, aliases map[string]string) (AddResult, error) {
-	if err := store.ValidateName(name); err != nil {
+	if err := store.ValidateSourceRef(domain.SourceRef{Name: name, URL: url, Ref: ref, Subdir: subdir}); err != nil {
 		return AddResult{}, err
 	}
 	if refs, err := m.Lock(); err != nil {
@@ -189,17 +194,22 @@ func (m *Manager) artifactsByUpstream(origin string) map[string]domain.Artifact 
 
 // Remove drops a source from the lock file. Imported artifacts stay unless
 // purge is true, in which case artifacts with this source's origin are
-// removed from the store as well.
+// removed from the store as well. It works on entries that fail validation
+// too, so a hostile entry can always be removed; its cache directory is only
+// deleted when the name is a valid one.
 func (m *Manager) Remove(name string, purge bool) ([]string, error) {
-	_, refs, err := m.find(name)
+	refs, err := m.Lock()
 	if err != nil {
 		return nil, err
 	}
-	kept := refs[:0]
+	kept := make([]domain.SourceRef, 0, len(refs))
 	for _, r := range refs {
 		if r.Name != name {
 			kept = append(kept, r)
 		}
+	}
+	if len(kept) == len(refs) {
+		return nil, fmt.Errorf("unknown source %q (see 'loadout source list')", name)
 	}
 	if err := m.saveLock(kept); err != nil {
 		return nil, err
@@ -225,7 +235,9 @@ func (m *Manager) Remove(name string, purge bool) ([]string, error) {
 		}
 	}
 	// Cache cleanup is best-effort; a stale clone is harmless.
-	_ = os.RemoveAll(filepath.Join(m.CacheDir, name))
+	if store.ValidateName(name) == nil {
+		_ = os.RemoveAll(filepath.Join(m.CacheDir, name))
+	}
 	return removed, nil
 }
 

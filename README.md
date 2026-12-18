@@ -192,6 +192,18 @@ loadout sync             # then rolls the store out to your agents (asks again)
 
 Pins live in `sources.lock.yaml` inside the store, so a shared store reproduces the exact same skill versions everywhere. Git operations shell out to your system `git` — private repos work through your existing SSH agent or credential helper, and loadout never stores credentials. Skills that disappear upstream are kept and relabeled `local`, never deleted.
 
+Accepted source URLs — anything else is refused before git runs, whether it comes from `source add`, the web UI, a shared `sources.lock.yaml` or a bundle:
+
+| Form | Example |
+|------|---------|
+| `https://` | `https://github.com/acme/team-skills.git` |
+| `ssh://` | `ssh://git@github.com/acme/team-skills.git` |
+| scp-like | `git@github.com:acme/team-skills.git` |
+| `http://` — loopback hosts only | `http://127.0.0.1:8080/skills.git` |
+| local repository — absolute path or `file:///` (`./repo` is made absolute by `source add`; never from a bundle) | `/home/me/skills`, `file:///home/me/skills` |
+
+Refused: `git://` (plain text, unauthenticated), `http://` to other hosts, `<transport>::` forms such as `ext::`/`fd::` (they run commands), and any URL, `--ref` or `--subdir` that starts with `-`, holds whitespace or control characters, or (for `--subdir`) leaves the repository. git itself only gets `https`, `ssh`, `http` and `file` transports (`GIT_ALLOW_PROTOCOL`). A link inside an upstream skill is copied as content only when it points at a file inside that skill; a link to anything outside it (think `~/.ssh/id_rsa`) refuses the import.
+
 ### Updates never eat your edits — three-way classification
 
 Every imported skill records the content hash it had at import time (`sourceHash` in the manifest). `loadout update` compares that baseline, your store copy, and the new upstream copy, and classifies each skill instead of blindly overwriting:

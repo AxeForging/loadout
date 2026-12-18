@@ -82,6 +82,15 @@ func sourceCmd() *cli.Command {
 					if url == "" {
 						return fmt.Errorf("usage: loadout source add <url>")
 					}
+					// A local repository is pinned by absolute path: a relative
+					// one would mean something else from every other directory.
+					if url == "." || url == ".." || strings.HasPrefix(url, "./") || strings.HasPrefix(url, "../") {
+						abs, err := filepath.Abs(url)
+						if err != nil {
+							return err
+						}
+						url = abs
+					}
 					name := cmd.String("name")
 					if name == "" {
 						name = strings.TrimSuffix(filepath.Base(url), ".git")

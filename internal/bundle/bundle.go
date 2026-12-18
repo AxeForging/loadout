@@ -261,9 +261,14 @@ func PlanImport(s *store.Store, src string) (*ImportPlan, error) {
 		known[r.Name] = true
 	}
 	for _, r := range bundleSources {
-		if !known[r.Name] {
-			plan.Sources = append(plan.Sources, r)
+		if known[r.Name] {
+			continue
 		}
+		if err := checkBundleSource(r); err != nil {
+			plan.Close()
+			return nil, fmt.Errorf("bundle not imported: %w", err)
+		}
+		plan.Sources = append(plan.Sources, r)
 	}
 
 	bundleProfileNames, err := wizard.ListProfiles(bundleStore)
@@ -520,6 +525,20 @@ func Apply(s *store.Store, p *ImportPlan, overwrite bool) ([]string, error) {
 	}
 
 	return applied, nil
+}
+
+// checkBundleSource refuses a bundle source entry before it can be merged
+// into the lock, where 'loadout check'/'update' would hand it to git. A
+// local path is refused too: it names a folder on the exporting machine, and
+// on this one it would read whatever repository sits at that path.
+func checkBundleSource(r domain.SourceRef) error {
+	if err := store.ValidateSourceRef(r); err != nil {
+		return err
+	}
+	if store.IsLocalSourceURL(r.URL) {
+		return fmt.Errorf("source %q: refused URL %q: a bundle can't register a local path (accepted from bundles: remote URLs only)", r.Name, r.URL)
+	}
+	return nil
 }
 
 // sourceLockReader reads sources.lock.yaml without importing the source

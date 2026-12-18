@@ -31,6 +31,10 @@ func (m *Manager) Check(ctx context.Context) ([]CheckResult, error) {
 	out := make([]CheckResult, 0, len(refs))
 	for _, r := range refs {
 		res := CheckResult{Name: r.Name, Pinned: r.Commit}
+		if res.Err = store.ValidateSourceRef(r); res.Err != nil {
+			out = append(out, res)
+			continue
+		}
 		res.Remote, res.Err = lsRemote(ctx, r.URL, r.Ref)
 		res.HasUpdate = res.Err == nil && res.Remote != r.Commit
 		out = append(out, res)
@@ -330,7 +334,7 @@ func dirContent(dir string) (domain.Content, error) {
 		if err != nil {
 			return err
 		}
-		raw, err := os.ReadFile(path)
+		raw, _, err := store.ReadTreeFile(dir, path, d)
 		if err != nil {
 			return err
 		}
@@ -359,13 +363,13 @@ func (m *Manager) hashAtCommit(ctx context.Context, cloneDir, commit string, sk 
 		return "", false
 	}
 	rel = filepath.ToSlash(rel)
-	list, err := git(ctx, cloneDir, "ls-tree", "-r", "--name-only", commit, "--", rel)
+	list, err := git(ctx, cloneDir, "ls-tree", "-r", "--name-only", "--end-of-options", commit, "--", rel)
 	if err != nil || list == "" {
 		return "", false
 	}
 	c := domain.Content{Files: map[string][]byte{}}
 	for _, p := range strings.Split(list, "\n") {
-		raw, err := gitRaw(ctx, cloneDir, "show", commit+":"+p)
+		raw, err := gitRaw(ctx, cloneDir, "show", "--end-of-options", commit+":"+p)
 		if err != nil {
 			return "", false
 		}
