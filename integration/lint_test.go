@@ -201,7 +201,7 @@ func TestLint_FixDeclinedWritesNothingAndNeverTouchesSourceSkills(t *testing.T) 
 		t.Fatalf("--fix --yes:\n%s", out)
 	}
 	fixed, _ := os.ReadFile(e.storePath("skills", "go-fmt", "SKILL.md"))
-	want := "---\nname: go-fmt\ndescription: Formats Go source files with gofumpt and goimports.\n---\n\n# Go fmt\n\nRun `scripts/fmt.sh`, then read [the guide](guide.md).\n"
+	want := "---\nname: go-fmt\ndescription: Formats Go source files with gofumpt and goimports.\n---\n\n# Go fmt\n\nRun `scripts/fmt.sh`, then read [the guide](guide.md).   \n" // trailing spaces kept
 	if string(fixed) != want {
 		t.Fatalf("fixed SKILL.md = %q\nwant %q", fixed, want)
 	}

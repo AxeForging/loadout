@@ -48,7 +48,7 @@ func runLintFix(cmd *cli.Command, targets []lint.Target, ids []string, cfg lint.
 			return err
 		}
 		if text == "" { // only line endings changed: difflib can't show it
-			text = "  (line endings and whitespace only)\n"
+			text = "  (line endings or the final newline only)\n"
 		}
 		fmt.Printf("── %s\n%s\n", f.ArtifactID, text)
 	}

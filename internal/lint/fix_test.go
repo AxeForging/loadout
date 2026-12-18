@@ -9,11 +9,11 @@ import (
 
 const proseBody = "\n# Notes\n\nKeep  this   spacing *exactly*.\n\n- a\n- b\n"
 
-func TestFixContent_KeyOrderCRLFWhitespaceAndFinalNewline(t *testing.T) {
+func TestFixContent_KeyOrderCRLFAndFinalNewline(t *testing.T) {
 	in := "---\r\ntags: [x]\r\n# keep me\r\ndescription: " + goodDesc + "   \r\nname: notes\r\n---\r\n" +
 		strings.ReplaceAll(proseBody, "\n", "\r\n") + "\r\n\r\n"
 	got := string(FixContent([]byte(in), ""))
-	want := "---\nname: notes\ndescription: " + goodDesc + "\ntags: [x]\n# keep me\n---\n" + proseBody
+	want := "---\nname: notes\ndescription: " + goodDesc + "   \ntags: [x]\n# keep me\n---\n" + proseBody
 	if got != want {
 		t.Fatalf("FixContent:\n%q\nwant\n%q", got, want)
 	}
@@ -26,6 +26,20 @@ func TestFixContent_LeavesProseByteForByte(t *testing.T) {
 	in := md("notes", goodDesc, "Keep   *this*  — exactly.\n\n```sh\nmake   test\n```\n[x](y.md)\n")
 	if got := string(FixContent([]byte(in), "")); got != in {
 		t.Fatalf("an already-clean file changed:\n%q\nwant\n%q", got, in)
+	}
+}
+
+// Trailing whitespace is meaning, not noise: two spaces end a markdown
+// line with a hard break, and a YAML block scalar keeps its lines' spaces.
+func TestFixContent_KeepsTrailingWhitespace(t *testing.T) {
+	in := "---\nname: notes\ndescription: |\n  Drafts release notes.  \n  Use when tagging.\t\n---\n\n" +
+		"First line  \nsecond line of the same paragraph.\n\n- item   \n"
+	if got := string(FixContent([]byte(in), "")); got != in {
+		t.Fatalf("--fix changed trailing whitespace:\n%q\nwant\n%q", got, in)
+	}
+	crlf := strings.ReplaceAll(in, "\n", "\r\n")
+	if got := string(FixContent([]byte(crlf), "")); got != in {
+		t.Fatalf("CRLF file: only line endings may change:\n%q\nwant\n%q", got, in)
 	}
 }
 

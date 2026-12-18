@@ -19,7 +19,7 @@ func lintCmd() *cli.Command {
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "json", Usage: "Print a stable JSON document instead of text"},
 			&cli.BoolFlag{Name: "strict", Usage: "Exit 1 on warnings too"},
-			&cli.BoolFlag{Name: "fix", Usage: "Apply mechanical fixes (key order, whitespace, line endings, name) after showing the diff and asking"},
+			&cli.BoolFlag{Name: "fix", Usage: "Apply mechanical fixes (key order, line endings, final newline, name) after showing the diff and asking"},
 			&cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "With --fix: write without the confirmation prompt"},
 			&cli.StringFlag{Name: "path", Usage: "Lint a skills folder that is not a store (a source repo's skills/, CI)"},
 			&cli.BoolFlag{Name: "include-upstream", Usage: "Count findings on source-owned skills toward the exit code"},

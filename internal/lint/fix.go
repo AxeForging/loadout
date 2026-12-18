@@ -90,19 +90,17 @@ func ApplyFixes(plan *FixPlan, confirm func(*FixPlan) bool) (int, error) {
 }
 
 // FixContent applies the mechanical fixes to one main file: CRLF to LF,
-// trailing whitespace off every line, name and description first in the
-// frontmatter, name set to setName when it is not empty, and exactly one
-// final newline. Prose is never reworded.
+// name and description first in the frontmatter, name set to setName when
+// it is not empty, and exactly one final newline. Prose is never reworded,
+// and trailing whitespace stays: two spaces are a markdown hard line break,
+// and a YAML block scalar keeps them.
 func FixContent(raw []byte, setName string) []byte {
 	s := normalize(raw)
 	if strings.TrimSpace(s) == "" {
 		return raw
 	}
 	lines := strings.Split(s, "\n")
-	for i, l := range lines {
-		lines[i] = strings.TrimRight(l, " \t")
-	}
-	if front, bodyStart, ok, closed := splitFront(strings.Join(lines, "\n")); ok && closed {
+	if front, bodyStart, ok, closed := splitFront(s); ok && closed {
 		if fixed, ok := fixFront(front, setName); ok {
 			lines = append(append([]string{"---"}, fixed...), lines[bodyStart-1:]...)
 		}

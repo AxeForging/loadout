@@ -172,7 +172,7 @@ Commands get `frontmatter-missing`, `description-missing`, `description-todo`, `
 - Exit code: 1 when there is an error, 0 otherwise; `--strict` also fails on warnings.
 - `--json`: `{"artifacts":[{"id","kind","origin","findings":[{"rule","severity","message","file","line","fixable"}]}],"errors":N,"warnings":N}`. Every artifact checked is listed (an empty `findings` means clean); `line` is 0 and `file` may be empty when there is no position; `errors`/`warnings` count what counts toward the exit code.
 - Source-owned skills (origin `source:*`) are linted but their findings are marked `upstream`, don't count unless `--include-upstream`, and are never fixed — editing them would turn every later `loadout update` into a conflict. Fix them upstream.
-- `--fix` only does mechanical edits to `SKILL.md` (or the command file): `name` and `description` first in the frontmatter, `name` set to the artifact ID for `name-mismatch`, CRLF to LF, trailing whitespace removed, one final newline. It never rewrites prose. A pre-write snapshot is taken (`loadout restore` lists it as `lint-fix`).
+- `--fix` only does mechanical edits to `SKILL.md` (or the command file): `name` and `description` first in the frontmatter, `name` set to the artifact ID for `name-mismatch`, CRLF to LF, one final newline. It never rewrites prose and leaves trailing whitespace alone (two spaces are a markdown line break; YAML block scalars keep them). A pre-write snapshot is taken (`loadout restore` lists it as `lint-fix`).
 
 Tune it per store in `loadout.yaml` (an unknown rule name is an error):
 
