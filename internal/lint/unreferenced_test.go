@@ -55,8 +55,8 @@ func TestRule_UnreferencedFile_MentionedByAMentionedFile(t *testing.T) {
 			"scripts/schemas/wml.xsd", "x", "scripts/schemas/dml.xsd", "x")), hits: 0},
 		{name: "a markdown file names a file by its basename", targets: one(skill("a", md("a", goodDesc, "Read [ref](reference.md).\n"),
 			"reference.md", "Then run helper.py.\n", "scripts/helper.py", "x")), hits: 0},
-		{name: "one level only: what a script's script names is not followed", targets: one(skill("a", md("a", goodDesc, "Run `scripts/a.py`.\n"),
-			"scripts/a.py", "import b  # b.py\n", "scripts/b.py", "open('c.txt')\n", "scripts/c.txt", "x")), hits: 1},
+		{name: "what a script's script names is followed too", targets: one(skill("a", md("a", goodDesc, "Run `scripts/a.py`.\n"),
+			"scripts/a.py", "import b  # b.py\n", "scripts/b.py", "open('c.txt')\n", "scripts/c.txt", "x")), hits: 0},
 		{name: "a script nobody mentions mentions nothing", targets: one(skill("a", md("a", goodDesc, "Nothing.\n"),
 			"scripts/a.py", "open('c.txt')\n", "scripts/c.txt", "x")), hits: 1},
 	})
