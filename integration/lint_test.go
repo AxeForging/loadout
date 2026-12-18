@@ -112,6 +112,9 @@ func goldenStore(t *testing.T) *env {
 	e.addStoreArtifact(domain.Artifact{ID: "go-fmt", Kind: domain.KindSkill, Path: "skills/go-fmt", Origin: "local"})
 	writeTestFile(t, e.storePath("skills", "my-tdd", "SKILL.md"), strings.Replace(cleanSkill, "%s", "my-tdd", 1))
 	e.addStoreArtifact(domain.Artifact{ID: "my-tdd", Kind: domain.KindSkill, Path: "skills/my-tdd", Origin: "source:team", SourceName: "tdd"})
+	writeTestFile(t, e.storePath("skills", "yaml-colon", "SKILL.md"),
+		"---\nname: yaml-colon\ndescription: Formats Go code: fast and safe. Use when editing Go.\n---\n\nRun gofumpt.\n")
+	e.addStoreArtifact(domain.Artifact{ID: "yaml-colon", Kind: domain.KindSkill, Path: "skills/yaml-colon", Origin: "local"})
 	writeTestFile(t, e.storePath("commands", "ship.md"), "---\ndescription: Ship the current branch.\n---\nOpen a PR.\n")
 	e.addStoreArtifact(domain.Artifact{ID: "ship", Kind: domain.KindCommand, Path: "commands/ship.md", Origin: "local"})
 	return e
@@ -136,7 +139,7 @@ func TestLint_JSONMatchesGolden(t *testing.T) {
 	}
 
 	// The upstream finding counts only when asked.
-	if out, _ := e.lint("", "--json", "--include-upstream"); !strings.Contains(out, `"errors": 4`) {
+	if out, _ := e.lint("", "--json", "--include-upstream"); !strings.Contains(out, `"errors": 5`) {
 		t.Errorf("--include-upstream should count my-tdd's name-mismatch:\n%s", out)
 	}
 	if out, code := e.lint("", "ship", "my-tdd"); code != 0 || !strings.Contains(out, "(upstream)") {

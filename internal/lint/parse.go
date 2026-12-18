@@ -18,7 +18,10 @@ type parsed struct {
 
 	hasFront bool
 	frontErr string // set when the frontmatter block is unusable
-	keys     yaml.MapSlice
+	// yamlErr is set when the block is there but is not a YAML mapping
+	// (frontmatter-invalid); frontErr then holds it too.
+	yamlErr error
+	keys    yaml.MapSlice
 	// frontLines are the lines between the --- delimiters.
 	frontLines []string
 
@@ -84,6 +87,7 @@ func parse(t *Target) *parsed {
 	p.body = strings.Join(p.lines[bodyStart:], "\n")
 	p.bodyLine = bodyStart + 1
 	if err := yaml.Unmarshal([]byte(strings.Join(front, "\n")), &p.keys); err != nil {
+		p.yamlErr = err
 		p.frontErr = "frontmatter is not valid YAML: " + firstLine(err.Error())
 		return p
 	}

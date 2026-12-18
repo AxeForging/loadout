@@ -107,3 +107,17 @@ func TestConfig_RefusesUnknownRulesAndSeverities(t *testing.T) {
 		}
 	}
 }
+
+func TestConfig_FrontmatterInvalidIsAKnownRule(t *testing.T) {
+	cfg, err := NewConfig(manifestLint(t, "lint:\n  disable: [frontmatter-invalid]\n"))
+	if err != nil {
+		t.Fatalf("frontmatter-invalid refused as unknown: %v", err)
+	}
+	broken := skill("a", "---\nname: a\ndescription: Formats Go: fast\n---\nbody\n")
+	if got := ruleHits(Run(one(broken), cfg), "a", "frontmatter-invalid"); len(got) != 0 {
+		t.Fatalf("disabled frontmatter-invalid still reported: %+v", got)
+	}
+	if got := ruleHits(Run(one(broken), cfg), "a", "frontmatter-missing"); len(got) != 0 {
+		t.Fatalf("disabling frontmatter-invalid must not move it to frontmatter-missing: %+v", got)
+	}
+}

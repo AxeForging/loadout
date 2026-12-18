@@ -150,7 +150,8 @@ go-fmt (skill, local)
 
 | Rule | Severity | Fails when |
 |---|---|---|
-| `frontmatter-missing` | error | no `---` block, or it is not valid YAML |
+| `frontmatter-missing` | error | no `---` block, or one that never closes |
+| `frontmatter-invalid` | error | the `---` block is not a YAML mapping; the message gives the line and, for an unquoted value holding `: `, says to quote it |
 | `name-format` | error | `name` is missing or not 1–64 chars of `a-z0-9-` (no leading, trailing or doubled hyphen) |
 | `name-mismatch` | error | `name` differs from the folder / artifact ID (an aliased source skill: from its upstream name) |
 | `description-missing` | error | no description, or an empty one |
@@ -166,7 +167,7 @@ go-fmt (skill, local)
 | `near-duplicate` | warn | two skills whose bodies share at least 80% of their words — a heuristic |
 | `reserved-name` | warn | the name shadows a built-in agent command |
 
-Commands get `frontmatter-missing`, `description-missing`, `description-todo`, `body-empty` and `reserved-name`.
+Commands get `frontmatter-missing`, `frontmatter-invalid`, `description-missing`, `description-todo`, `body-empty` and `reserved-name`.
 
 - Under `--path`, two skills with the same folder name in different folders are each named by their path from the root (in the text, `id` and messages), so a finding names the other copy.
 - Exit code: 1 when there is an error, 0 otherwise; `--strict` also fails on warnings.

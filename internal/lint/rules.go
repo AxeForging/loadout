@@ -22,6 +22,7 @@ type Rule struct {
 // rules runs in this order; findings come out in it too.
 var rules = []Rule{
 	{"frontmatter-missing", Error, true, checkFrontmatter},
+	{"frontmatter-invalid", Error, true, checkFrontInvalid},
 	{"name-format", Error, false, checkNameFormat},
 	{"name-mismatch", Error, false, checkNameMismatch},
 	{"description-missing", Error, true, checkDescMissing},
@@ -46,17 +47,6 @@ func RuleIDs() []string {
 		out = append(out, r.ID)
 	}
 	return append(out, crossRuleIDs...)
-}
-
-func checkFrontmatter(p *parsed, _ Config, sev Severity) {
-	switch {
-	case p.t.Files[p.t.MainFile()] == nil:
-		p.add("frontmatter-missing", sev, 0, "%s is missing", p.t.MainFile())
-	case !p.hasFront:
-		p.add("frontmatter-missing", sev, 1, "no frontmatter: the file must open with a --- block holding name and description")
-	case p.frontErr != "":
-		p.add("frontmatter-missing", sev, 1, "%s", p.frontErr)
-	}
 }
 
 // validName is the Agent Skills name rule: 1-64 chars of a-z, 0-9 and -,
@@ -168,7 +158,7 @@ func checkTrigger(p *parsed, _ Config, sev Severity) {
 
 func checkBodyEmpty(p *parsed, _ Config, sev Severity) {
 	if p.t.Files[p.t.MainFile()] == nil || (p.hasFront && p.frontErr != "" && p.body == "") {
-		return // nothing to judge: frontmatter-missing already says why
+		return // nothing to judge: frontmatter-missing/-invalid already say why
 	}
 	if strings.TrimSpace(p.body) == "" {
 		p.add("body-empty", sev, p.bodyLine, "nothing after the frontmatter: the body holds the instructions")

@@ -70,12 +70,27 @@
       ]
     },
     {
+      "id": "yaml-colon",
+      "kind": "skill",
+      "origin": "local",
+      "findings": [
+        {
+          "rule": "frontmatter-invalid",
+          "severity": "error",
+          "message": "frontmatter is not valid YAML at line 3: mapping value is not allowed in this context; the value of description holds \": \", which YAML reads as another key: put it in quotes (description: \"…\")",
+          "file": "SKILL.md",
+          "line": 3,
+          "fixable": false
+        }
+      ]
+    },
+    {
       "id": "ship",
       "kind": "command",
       "origin": "local",
       "findings": []
     }
   ],
-  "errors": 3,
+  "errors": 4,
   "warnings": 2
 }
