@@ -1,6 +1,7 @@
 # Lefthook configuration
-# Install: go install github.com/evilmartians/lefthook@latest
-# Setup: lefthook install
+# The Nix dev shell (`direnv allow`) brings every tool below and installs the hooks.
+# Without Nix: go install github.com/evilmartians/lefthook@latest && lefthook install
+# A hook whose tool is missing says so in one line and passes; CI still runs it.
 
 pre-commit:
   parallel: true
@@ -13,6 +14,21 @@ pre-commit:
     govet:
       glob: "*.go"
       run: go vet ./...
+
+    gitleaks:
+      run: |
+        if ! command -v gitleaks >/dev/null 2>&1; then
+          echo "pre-commit: gitleaks not installed, skipping (the Nix dev shell has it)"; exit 0
+        fi
+        gitleaks git --pre-commit --staged --redact --no-banner --log-level warn
+
+    shellcheck:
+      glob: "*.sh"
+      run: |
+        if ! command -v shellcheck >/dev/null 2>&1; then
+          echo "pre-commit: shellcheck not installed, skipping (the Nix dev shell has it)"; exit 0
+        fi
+        shellcheck {staged_files}
 
 # CI's lint matters most at push time — running the same golangci-lint locally
 # stops a push that CI would reject minutes later. Skipped when the binary
@@ -31,6 +47,21 @@ pre-push:
           exit 0
         fi
         golangci-lint run --timeout=5m
+
+    structlint:
+      run: |
+        if ! command -v structlint >/dev/null 2>&1; then
+          echo "pre-push: structlint not installed, skipping (the Nix dev shell has it)"; exit 0
+        fi
+        structlint validate --silent || structlint validate
+
+    dupehound:
+      # Only clones touching lines changed since origin/main, as CI's gauntlet scopes them.
+      run: |
+        if ! command -v dupehound >/dev/null 2>&1; then
+          echo "pre-push: dupehound not installed, skipping (the Nix dev shell has it)"; exit 0
+        fi
+        dupehound scan --quiet --since origin/main --top 10
 
 commit-msg:
   commands:
