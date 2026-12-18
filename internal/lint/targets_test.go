@@ -114,6 +114,10 @@ func TestValidateDraft_RejectsErrorsAcceptsWarnings(t *testing.T) {
 	if err := ValidateDraft("notes", []byte(md("notes", "Use when x.", "body\n"))); err != nil {
 		t.Fatalf("warning-only draft rejected: %v", err)
 	}
+	// A backticked path the folder heuristic guessed is only a warning too.
+	if err := ValidateDraft("notes", []byte(md("notes", goodDesc, "Keep config in `scripts/env.mk`.\n"))); err != nil {
+		t.Fatalf("draft with a guessed path rejected: %v", err)
+	}
 	bad := map[string]string{
 		"description-todo":    md("notes", "TODO", "body\n"),
 		"name-mismatch":       good("other"),

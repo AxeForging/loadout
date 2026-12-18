@@ -59,7 +59,7 @@ func TestDraftSkill_RejectsInvalidOutput(t *testing.T) {
 		// Lint errors the old string checks let through.
 		"todo description": "---\nname: release-notes\ndescription: TODO — fill in\n---\nbody\n",
 		"bad name format":  "---\nname: Release_Notes\ndescription: Draft release notes. Use when tagging.\n---\nbody\n",
-		"broken reference": "---\nname: release-notes\ndescription: Draft release notes. Use when tagging.\n---\nRun `scripts/notes.sh`.\n",
+		"broken reference": "---\nname: release-notes\ndescription: Draft release notes. Use when tagging.\n---\nRun [the script](scripts/notes.sh).\n",
 		"invalid yaml":     "---\nname: release-notes\ndescription: [oops\n---\nbody\n",
 	}
 	for label, out := range cases {
