@@ -33,6 +33,7 @@ func Commands() []*cli.Command {
 		tuiCmd(),
 		serveCmd(),
 		agentsCmd(),
+		lintCmd(),
 		doctorCmd(),
 		versionCmd(),
 		completionCmd(),

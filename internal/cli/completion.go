@@ -43,7 +43,7 @@ func completionCmd() *cli.Command {
 const bashCompletion = `# loadout bash completion
 _loadout() {
     local cur="${COMP_WORDS[COMP_CWORD]}"
-    local commands="init status diff sync install restore new add rm source check update bundle spec wizard profile loadouts tui serve agents doctor version completion"
+    local commands="init status diff sync install restore new add rm source check update bundle spec wizard profile loadouts tui serve agents lint doctor version completion"
     COMPREPLY=($(compgen -W "${commands}" -- "${cur}"))
 }
 complete -F _loadout loadout
@@ -73,6 +73,7 @@ _loadout() {
         'tui:Interactive dashboard'
         'serve:Local web UI'
         'agents:List supported agents'
+        'lint:Check skills and commands before they reach an agent'
         'doctor:Verify store, agent homes, blocks and state'
         'version:Print version information'
         'completion:Generate shell completion scripts'
@@ -104,11 +105,18 @@ complete -c loadout -n '__fish_use_subcommand' -a loadouts    -d 'Named, switcha
 complete -c loadout -n '__fish_use_subcommand' -a tui         -d 'Interactive dashboard'
 complete -c loadout -n '__fish_use_subcommand' -a serve       -d 'Local web UI'
 complete -c loadout -n '__fish_use_subcommand' -a agents      -d 'List supported agents'
+complete -c loadout -n '__fish_use_subcommand' -a lint        -d 'Check skills and commands before they reach an agent'
 complete -c loadout -n '__fish_use_subcommand' -a doctor      -d 'Verify store, agent homes, blocks and state'
 complete -c loadout -n '__fish_use_subcommand' -a version     -d 'Print version information'
 complete -c loadout -n '__fish_use_subcommand' -a completion  -d 'Generate shell completion scripts'
 complete -c loadout -n '__fish_seen_subcommand_from update' -l yes -d 'Apply without the confirmation prompt (never discards local edits)'
 complete -c loadout -n '__fish_seen_subcommand_from update' -l force-discard -d 'Also apply conflicting skills, discarding local edits'
 complete -c loadout -n '__fish_seen_subcommand_from diff' -l upstream -d 'Diff a sourced skill against its upstream'
+complete -c loadout -n '__fish_seen_subcommand_from lint' -l json -d 'Print a stable JSON document'
+complete -c loadout -n '__fish_seen_subcommand_from lint' -l strict -d 'Exit 1 on warnings too'
+complete -c loadout -n '__fish_seen_subcommand_from lint' -l fix -d 'Apply mechanical fixes after showing the diff and asking'
+complete -c loadout -n '__fish_seen_subcommand_from lint' -l yes -d 'With --fix: write without the prompt'
+complete -c loadout -n '__fish_seen_subcommand_from lint' -l path -r -F -d 'Lint a skills folder that is not a store'
+complete -c loadout -n '__fish_seen_subcommand_from lint' -l include-upstream -d 'Count findings on source-owned skills'
 complete -c loadout -n '__fish_seen_subcommand_from source' -a 'add list remove import' -d 'Source subcommands'
 `

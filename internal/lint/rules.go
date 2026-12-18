@@ -136,7 +136,7 @@ func (p *parsed) isTODO() bool {
 
 func checkDescTodo(p *parsed, _ Config, sev Severity) {
 	if p.isTODO() {
-		p.add("description-todo", sev, p.descLine, "description is still the scaffold's TODO text: say what the skill does and when to use it")
+		p.add("description-todo", sev, p.descLine, "description is still the scaffold's TODO text: say what it does and when to use it")
 	}
 }
 
