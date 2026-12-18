@@ -92,8 +92,9 @@ func TestJSONGolden_PinPlanGoingBack(t *testing.T) {
 		Log:       []string{"3333333 add gamma", "2222222 alpha v2"},
 		Changed:   []source.SkillDir{{Name: "alpha", LocalID: "alpha"}},
 		Conflicts: []source.SkillDir{{Name: "review", LocalID: "team-review"}},
+		// gamma is not at v1.0.0: kept and still the source's (R5).
 		// An empty bucket must still be [] for readers.
-		RemovedIDs: []string{"gamma"},
+		NotAtTarget: []string{"gamma"},
 	}
 	assertGolden(t, "pin_plan", newPlanDoc(plan))
 }

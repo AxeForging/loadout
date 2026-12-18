@@ -162,6 +162,7 @@ type planDoc struct {
 	LocallyEdited  []string   `json:"locallyEdited"`
 	Conflicts      []string   `json:"conflicts"`
 	Removed        []string   `json:"removed"`
+	NotAtTarget    []string   `json:"notAtTarget"`
 	OwnedElsewhere []string   `json:"ownedElsewhere"`
 	LegacyBaseline []string   `json:"legacyBaseline"`
 }
@@ -192,7 +193,7 @@ func newPlanDoc(p *source.UpdatePlan) planDoc {
 		Held: p.LockEntry().Held, UpToDate: p.UpToDate, Back: p.Back, Log: strs(p.Log),
 		Added: localIDs(p.Added), Changed: localIDs(p.Changed),
 		LocallyEdited: localIDs(p.LocallyEdited), Conflicts: localIDs(p.Conflicts),
-		Removed: strs(p.RemovedIDs), OwnedElsewhere: strs(p.OwnedElsewhere), LegacyBaseline: strs(p.LegacyBaseline),
+		Removed: strs(p.RemovedIDs), NotAtTarget: strs(p.NotAtTarget), OwnedElsewhere: strs(p.OwnedElsewhere), LegacyBaseline: strs(p.LegacyBaseline),
 	}
 	if p.Target != nil {
 		doc.Target = &targetDoc{Revision: p.Target.Revision, Kind: p.Target.Kind, Commit: p.Target.Commit}

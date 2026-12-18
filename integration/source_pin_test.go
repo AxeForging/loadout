@@ -274,3 +274,52 @@ func TestJSON_StdoutHoldsOnlyTheDocument(t *testing.T) {
 		t.Errorf("check --json for a held source: %v\n%s", err, stdout)
 	}
 }
+
+// Going back is reversible (R5): a skill the pin's target doesn't have stays
+// the source's, is reported as "not in <rev>, kept", and receives upstream
+// changes once the source moves forward again. source import uses the pin.
+func TestSourcePin_GoingBackBeforeASkillExistedIsReversible(t *testing.T) {
+	e := newEnv(t)
+	up := pinUpstream(t)
+	if err := os.MkdirAll(filepath.Join(up, "gamma"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	commitUpstreamSkill(t, up, "gamma", "gamma v1", "feat: gamma")
+	e.mustRun("init")
+	e.mustRun("source", "add", up, "--name", "team")
+
+	stdout, _, err := e.runSplit("source", "pin", "team", "v1.0.0", "--dry-run", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Removed     []string `json:"removed"`
+		NotAtTarget []string `json:"notAtTarget"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatalf("plan JSON: %v\n%s", err, stdout)
+	}
+	if len(doc.NotAtTarget) != 1 || doc.NotAtTarget[0] != "gamma" || len(doc.Removed) != 0 {
+		t.Fatalf("plan should list gamma under notAtTarget only:\n%s", stdout)
+	}
+
+	out := e.mustRun("source", "pin", "team", "v1.0.0", "--yes")
+	if !strings.Contains(out, "gamma not in v1.0.0, kept") {
+		t.Errorf("pin output should say gamma is kept:\n%s", out)
+	}
+	if out := e.mustRun("source", "list"); !strings.Contains(out, "3 ok") {
+		t.Errorf("gamma should still count as the source's:\n%s", out)
+	}
+	if out, err := e.run("", "source", "import", "team", "gamma", "--as", "gamma2"); err == nil || !strings.Contains(out, "v1.0.0") {
+		t.Errorf("import of a skill the pin lacks must fail naming the pin: %v\n%s", err, out)
+	}
+
+	commitUpstreamSkill(t, up, "gamma", "gamma v2", "feat: gamma v2")
+	out = e.mustRun("source", "pin", "team", "main", "--yes")
+	if !strings.Contains(out, "update skill gamma") {
+		t.Errorf("moving forward should update gamma:\n%s", out)
+	}
+	if s := readStoreSkill(t, e, "gamma"); !strings.Contains(s, "gamma v2") {
+		t.Errorf("gamma should have the upstream change:\n%s", s)
+	}
+}

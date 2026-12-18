@@ -82,7 +82,14 @@ type UpdatePlan struct {
 	LegacyBaseline []string
 	// RemovedIDs are store artifacts from this source that vanished
 	// upstream; they are kept and relabeled origin "local", never deleted.
+	// Only an update following the tracked ref fills it.
 	RemovedIDs []string
+	// NotAtTarget are store artifacts from this source that do not exist at
+	// a pin's target revision. Going back must be reversible (R5): they stay
+	// in the store, owned by the source, with content and baseline untouched,
+	// so moving forward again classifies them as if the trip never happened.
+	// One that was edited locally is also listed in LocallyEdited.
+	NotAtTarget []string
 	// UpToDate means the pin already points at the remote head. Unresolved
 	// conflicts and local edits are still classified and reported so a
 	// previously skipped discard can be forced without a new upstream commit.
@@ -210,16 +217,41 @@ func (m *Manager) plan(ctx context.Context, ref domain.SourceRef, rev, label str
 			plan.Added = append(plan.Added, sk)
 		}
 	}
-	if !plan.UpToDate {
-		for _, art := range m.Store.Manifest.Artifacts {
-			if art.Origin == origin {
-				if _, still := upstream[art.UpstreamName()]; !still {
-					plan.RemovedIDs = append(plan.RemovedIDs, art.ID)
-				}
+	for _, art := range m.Store.Manifest.Artifacts {
+		if art.Origin != origin {
+			continue
+		}
+		if _, still := upstream[art.UpstreamName()]; still {
+			continue
+		}
+		switch {
+		case plan.Target != nil:
+			if err := m.keepNotAtTarget(plan, art); err != nil {
+				return nil, err
 			}
+		case !plan.UpToDate:
+			plan.RemovedIDs = append(plan.RemovedIDs, art.ID)
 		}
 	}
 	return plan, nil
+}
+
+// keepNotAtTarget records a source-owned artifact the pin's target doesn't
+// have: kept as it is, and reported as locally edited when it differs from
+// its import baseline (so a person going back sees their edit is safe).
+func (m *Manager) keepNotAtTarget(plan *UpdatePlan, art domain.Artifact) error {
+	plan.NotAtTarget = append(plan.NotAtTarget, art.ID)
+	if art.SourceHash == "" {
+		return nil
+	}
+	current, err := m.Store.Content(art)
+	if err != nil {
+		return err
+	}
+	if store.Hash(current) != art.SourceHash {
+		plan.LocallyEdited = append(plan.LocallyEdited, SkillDir{Name: art.UpstreamName(), LocalID: art.ID})
+	}
+	return nil
 }
 
 // classifySkill routes one source-owned skill into the plan's buckets using

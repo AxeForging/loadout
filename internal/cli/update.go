@@ -228,7 +228,14 @@ func printUpdatePlan(plan *source.UpdatePlan, force bool) {
 	for _, sk := range plan.Added {
 		fmt.Printf("  + new skill %s\n", sk.Name)
 	}
+	notAt := map[string]bool{}
+	for _, id := range plan.NotAtTarget {
+		notAt[id] = true
+	}
 	for _, sk := range plan.LocallyEdited {
+		if notAt[sk.LocalID] {
+			continue // reported with the skills the target doesn't have
+		}
 		fmt.Printf("  ! skill %s locally edited — left alone (upstream unchanged)\n", sk.Label())
 	}
 	for _, sk := range plan.Conflicts {
@@ -242,11 +249,18 @@ func printUpdatePlan(plan *source.UpdatePlan, force bool) {
 		fmt.Printf("  . skill %s exists locally with a different origin — not touched\n", id)
 	}
 	for _, id := range plan.RemovedIDs {
-		if plan.Target != nil {
-			fmt.Printf("  - %s does not exist at %s (kept in the store, relabeled origin: local)\n", id, plan.Target.Revision)
-		} else {
-			fmt.Printf("  - %s no longer upstream (kept in the store, relabeled origin: local)\n", id)
+		fmt.Printf("  - %s no longer upstream (kept in the store, relabeled origin: local)\n", id)
+	}
+	edited := map[string]bool{}
+	for _, sk := range plan.LocallyEdited {
+		edited[sk.LocalID] = true
+	}
+	for _, id := range plan.NotAtTarget {
+		note := ""
+		if edited[id] {
+			note = ", your local edits included"
 		}
+		fmt.Printf("  = %s not in %s, kept (still tracked by %s%s; moving forward again updates it)\n", id, plan.Target.Revision, plan.Ref.Name, note)
 	}
 }
 

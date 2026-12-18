@@ -243,7 +243,7 @@ team-skills: 0c6c31bf60 → 8131faf923 (tag v1.2.0, going back 2 commit(s))
     0c6c31b feat: improve review skill
     4f1e2aa feat: add lint skill
   ~ update skill review (upstream changed)
-  - lint does not exist at v1.2.0 (kept in the store, relabeled origin: local)
+  = lint not in v1.2.0, kept (still tracked by team-skills; moving forward again updates it)
 Pin "team-skills" at v1.2.0 and hold it there? [y/N]:
 ```
 
@@ -259,6 +259,8 @@ sources:
     previous: 0c6c31bf60… # the pin before the last update or pin (set by both)
 ```
 
+Going back is reversible. A skill that doesn't exist at the pin's target (it was added upstream later) stays in the store, unchanged and still owned by the source: the plan lists it as `not in <rev>, kept` (`notAtTarget` in `--json`; one you edited locally is also listed as locally edited, and `--force-discard` never touches it). Pin forward again, or `unpin` and `update`, and it is classified and updated as if the trip back never happened. Only `update` following the tracked ref relabels a skill `local`, because there upstream really removed it. `loadout source import` on a held source imports from the pinned commit, and fails naming the source, skill and pin when the pin doesn't have that skill.
+
 A revision that the source doesn't have fails before anything is written, naming the source and the revision; an ambiguous commit prefix asks for more digits. Revisions follow the same rules as refs (no leading `-`, no whitespace, control characters or `~ ^ : @{ ..`) and reach git only after `--end-of-options`. The cached clone is a full clone with tags (measured on public skill repos: under a second, a few MB).
 
 ### JSON for other tools
@@ -272,9 +274,9 @@ A revision that the source doesn't have fails before anything is written, naming
 | `loadout source versions <name> --json` | `{"source","ref","pinned","held","heldAt","tags":[{"name","commit","date","subject","current"}],"commits":[{"commit","date","subject","current"}]}` |
 | `loadout status --json` | `{"artifacts":[{"artifact","kind","agent","state"}],"skipped":[{"agent","reason"}]}` |
 | `loadout update --dry-run --json` | `{"plans":[<plan>]}` |
-| `loadout source pin <name> <rev> --dry-run --json` | `<plan>`: `{"source","from","to","target":{"revision","kind","commit"}\|null,"held","upToDate","back","log","added","changed","locallyEdited","conflicts","removed","ownedElsewhere","legacyBaseline"}` |
+| `loadout source pin <name> <rev> --dry-run --json` | `<plan>`: `{"source","from","to","target":{"revision","kind","commit"}\|null,"held","upToDate","back","log","added","changed","locallyEdited","conflicts","removed","notAtTarget","ownedElsewhere","legacyBaseline"}` |
 
-`--json` on `update`/`source pin` requires `--dry-run`, so a tool can never write by accident. In a plan, `held` is whether the source is held once applied (a held source skipped by `update` has `held: true`, `target: null` and empty lists), and `back` counts the commits a pin goes back.
+`--json` on `update`/`source pin` requires `--dry-run`, so a tool can never write by accident. In a plan, `held` is whether the source is held once applied (a held source skipped by `update` has `held: true`, `target: null` and empty lists), `back` counts the commits a pin goes back, `removed` lists skills `update` relabels `local` (gone from the tracked ref) and `notAtTarget` lists skills a pin's target lacks, which stay the source's.
 
 ### Aliases — reuse a skill under your own name
 

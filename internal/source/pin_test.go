@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -133,18 +134,22 @@ func TestPlanPin_OlderTagRestoresContentHoldsAndRecordsPrevious(t *testing.T) {
 	if len(plan.Changed) != 1 || plan.Changed[0].Name != "alpha" {
 		t.Errorf("Changed = %v, want [alpha]", plan.Changed)
 	}
-	// gamma doesn't exist at v1.0.0: kept, relabelled local (R5).
-	if len(plan.RemovedIDs) != 1 || plan.RemovedIDs[0] != "gamma" {
-		t.Errorf("RemovedIDs = %v, want [gamma]", plan.RemovedIDs)
+	// gamma doesn't exist at v1.0.0: kept and still owned by the source (R5).
+	if len(plan.NotAtTarget) != 1 || plan.NotAtTarget[0] != "gamma" || len(plan.RemovedIDs) != 0 {
+		t.Errorf("NotAtTarget = %v, RemovedIDs = %v; want [gamma], []", plan.NotAtTarget, plan.RemovedIDs)
 	}
+	gammaBefore, _ := m.Store.Artifact("gamma")
 	mustApply(t, m, plan, false)
 
 	if got := storeSkill(t, m, "alpha"); !strings.Contains(got, "alpha v1") {
 		t.Errorf("alpha should have v1.0.0's content, got %q", got)
 	}
 	art, ok := m.Store.Artifact("gamma")
-	if !ok || art.Origin != "local" {
-		t.Errorf("gamma should be kept and relabelled local, got %+v (ok=%v)", art, ok)
+	if !ok || !reflect.DeepEqual(art, gammaBefore) || art.Origin != domain.OriginSource("src") {
+		t.Errorf("gamma must be kept unchanged and source-owned, got %+v (ok=%v), was %+v", art, ok, gammaBefore)
+	}
+	if got := storeSkill(t, m, "gamma"); !strings.Contains(got, "gamma v1") {
+		t.Errorf("gamma's content must be kept: %q", got)
 	}
 	got := lockEntry(t, m)
 	want := domain.SourceRef{Name: "src", URL: u.dir, Ref: "main", Commit: u.c1, Held: true, HeldAt: "v1.0.0", Previous: u.c3}
@@ -426,4 +431,143 @@ func TestCheck_HeldSourceReportsHoldAndNewerTag(t *testing.T) {
 	if !r.Held || r.HeldAt != "v1.0.0" || r.NewerTag != "v1.2.0" || !r.HasUpdate || r.Remote != u.c3 {
 		t.Errorf("held check = %+v, want held at v1.0.0, v1.2.0 newer, head %s", r, u.c3)
 	}
+}
+
+// Going back must be reversible (R5): a skill that does not exist at the pin
+// is still the source's, so moving forward again tracks and updates it as if
+// the trip back never happened. Forward by another pin and by unpin + update.
+func TestPlanPin_BackThenForwardStillTracksSkillAbsentAtTarget(t *testing.T) {
+	for _, forward := range []string{"pin", "unpin+update"} {
+		t.Run(forward, func(t *testing.T) {
+			u := newTaggedUpstream(t)
+			m := newManager(t)
+			mustAdd(t, m, u.upstream)
+			mustApply(t, m, mustPlanPin(t, m, "v1.0.0", false), false)
+
+			u.writeSkill("gamma", "gamma v2")
+			c4 := u.commit("gamma v2")
+
+			var plan *UpdatePlan
+			if forward == "pin" {
+				plan = mustPlanPin(t, m, "main", false)
+			} else {
+				if _, err := m.Unpin("src"); err != nil {
+					t.Fatal(err)
+				}
+				plan = mustPlanUpdate(t, m, "src")
+			}
+			if plan.NewCommit != c4 {
+				t.Fatalf("forward plan targets %s, want %s", plan.NewCommit, c4)
+			}
+			if !hasSkill(plan.Changed, "gamma") || len(plan.Added) != 0 || len(plan.OwnedElsewhere) != 0 || len(plan.NotAtTarget) != 0 {
+				t.Fatalf("gamma should be an upstream change: Changed=%v Added=%v OwnedElsewhere=%v NotAtTarget=%v",
+					plan.Changed, plan.Added, plan.OwnedElsewhere, plan.NotAtTarget)
+			}
+			mustApply(t, m, plan, false)
+			if got := storeSkill(t, m, "gamma"); !strings.Contains(got, "gamma v2") {
+				t.Errorf("gamma should receive the upstream change: %q", got)
+			}
+			if got := storeSkill(t, m, "alpha"); !strings.Contains(got, "alpha v2") {
+				t.Errorf("alpha should be forward again: %q", got)
+			}
+			if art, _ := m.Store.Artifact("gamma"); art.Origin != domain.OriginSource("src") {
+				t.Errorf("gamma origin = %q, want the source", art.Origin)
+			}
+		})
+	}
+}
+
+func TestPlanPin_EditedSkillAbsentAtTargetIsKeptReportedNeverDiscarded(t *testing.T) {
+	u := newTaggedUpstream(t)
+	m := newManager(t)
+	mustAdd(t, m, u.upstream)
+	editStoreSkill(t, m, "gamma", "gamma CUSTOM")
+	before, _ := m.Store.Artifact("gamma")
+
+	plan := mustPlanPin(t, m, "v1.0.0", false)
+	if len(plan.NotAtTarget) != 1 || plan.NotAtTarget[0] != "gamma" {
+		t.Fatalf("NotAtTarget = %v, want [gamma]", plan.NotAtTarget)
+	}
+	if !hasSkill(plan.LocallyEdited, "gamma") || hasSkill(plan.Conflicts, "gamma") || hasSkill(plan.Changed, "gamma") {
+		t.Fatalf("gamma should be reported as locally edited only: edited=%v conflicts=%v changed=%v",
+			plan.LocallyEdited, plan.Conflicts, plan.Changed)
+	}
+	mustApply(t, m, plan, true) // --force-discard
+	if got := storeSkill(t, m, "gamma"); got != "gamma CUSTOM" {
+		t.Errorf("force-discard must not touch a skill absent at the target: %q", got)
+	}
+	if art, ok := m.Store.Artifact("gamma"); !ok || !reflect.DeepEqual(art, before) {
+		t.Errorf("gamma artifact changed: %+v, was %+v", art, before)
+	}
+	for _, p := range m.UpdateWritePaths(plan, true) {
+		if strings.Contains(p, "gamma") {
+			t.Errorf("gamma must not be among the snapshot write paths: %v", p)
+		}
+	}
+}
+
+func TestPlanUpdate_UnheldSourceStillRelabelsSkillRemovedUpstream(t *testing.T) {
+	u := newTaggedUpstream(t)
+	m := newManager(t)
+	mustAdd(t, m, u.upstream)
+	mustApply(t, m, mustPlanPin(t, m, "v1.1.0", false), false)
+	if _, err := m.Unpin("src"); err != nil {
+		t.Fatal(err)
+	}
+	u.git("rm", "-r", "-q", "gamma")
+	u.commit("drop gamma")
+
+	plan := mustPlanUpdate(t, m, "src")
+	if len(plan.RemovedIDs) != 1 || plan.RemovedIDs[0] != "gamma" || len(plan.NotAtTarget) != 0 {
+		t.Fatalf("update: RemovedIDs=%v NotAtTarget=%v, want gamma removed", plan.RemovedIDs, plan.NotAtTarget)
+	}
+	mustApply(t, m, plan, false)
+	if art, _ := m.Store.Artifact("gamma"); art.Origin != "local" {
+		t.Errorf("gamma removed upstream should be relabelled local, got %q", art.Origin)
+	}
+}
+
+func TestImportSkill_HeldSourceImportsFromThePin(t *testing.T) {
+	u := newTaggedUpstream(t)
+	m := newManager(t)
+	newLocalSkill(t, m, "alpha") // alpha is skipped at add: the name is taken
+	mustAdd(t, m, u.upstream)
+	mustApply(t, m, mustPlanPin(t, m, "v1.0.0", false), false)
+
+	art, err := m.ImportSkill(context.Background(), "src", "alpha", "team-alpha")
+	if err != nil {
+		t.Fatalf("ImportSkill: %v", err)
+	}
+	if got := storeSkill(t, m, art.ID); !strings.Contains(got, "alpha v1") {
+		t.Errorf("a held source imports at its pin (v1.0.0 has alpha v1), got %q", got)
+	}
+}
+
+func TestImportSkill_HeldSourceRefusesSkillNotAtThePin(t *testing.T) {
+	u := newTaggedUpstream(t)
+	m := newManager(t)
+	newLocalSkill(t, m, "gamma")
+	mustAdd(t, m, u.upstream)
+	mustApply(t, m, mustPlanPin(t, m, "v1.0.0", false), false)
+	before := snapshotStore(t, m.Store.Root)
+
+	_, err := m.ImportSkill(context.Background(), "src", "gamma", "team-gamma")
+	if err == nil {
+		t.Fatal("importing a skill the pin does not have must fail")
+	}
+	for _, want := range []string{`"src"`, `"gamma"`, "v1.0.0"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q should name %s", err, want)
+		}
+	}
+	assertStoreUnchanged(t, before, m.Store.Root)
+}
+
+func hasSkill(sks []SkillDir, id string) bool {
+	for _, sk := range sks {
+		if sk.localName() == id {
+			return true
+		}
+	}
+	return false
 }
