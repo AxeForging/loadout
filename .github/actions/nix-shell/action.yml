@@ -1,0 +1,27 @@
+name: Nix dev shell
+description: Install Nix, restore the cached Nix store and Go caches, and realise the flake's dev shell.
+
+runs:
+  using: composite
+  steps:
+    - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+
+    # The store holds the whole toolchain; keyed on the flake so a `nix flake update` refreshes it.
+    - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+      with:
+        primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+        restore-prefixes-first-match: nix-${{ runner.os }}-
+
+    # What actions/setup-go used to cache: modules, build cache, golangci-lint's cache.
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+          ~/.cache/golangci-lint
+        key: go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum') }}
+        restore-keys: go-${{ runner.os }}-${{ github.job }}-
+
+    - name: Realise the dev shell
+      shell: bash
+      run: nix develop --command true

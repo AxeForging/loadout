@@ -1,36 +1,49 @@
 # Lefthook configuration
-# Install: go install github.com/evilmartians/lefthook@latest
-# Setup: lefthook install
+# The Nix dev shell (`direnv allow`) brings every tool below and installs the hooks.
+# Without Nix: go install github.com/evilmartians/lefthook@latest && lefthook install
+#
+# Hooks stay quick and never run tests or builds (that is `make ci`, `make test-integration`
+# and CI). Each check goes through scripts/hook.sh <hook> <cap in s> <program> …: a missing
+# tool, a run over its cap or govulncheck offline prints one line and passes; real findings
+# fail. CI runs the same checks without caps.
 
+# Staged files only; well under 10 s.
 pre-commit:
   parallel: true
   commands:
     gofmt:
       glob: "*.go"
-      run: gofmt -l -w {staged_files}
+      run: scripts/hook.sh pre-commit 10 gofmt -l -w {staged_files}
       stage_fixed: true
 
-    govet:
-      glob: "*.go"
-      run: go vet ./...
+    gitleaks:
+      run: scripts/hook.sh pre-commit 10 gitleaks git --pre-commit --staged --redact --no-banner --log-level warn
 
-# CI's lint matters most at push time — running the same golangci-lint locally
-# stops a push that CI would reject minutes later. Skipped when the binary
-# isn't installed so the hook never hard-blocks a machine that doesn't have it
-# yet (the message tells you how to install it and how to skip when needed).
+    shellcheck:
+      glob: "*.sh"
+      run: scripts/hook.sh pre-commit 10 shellcheck {staged_files}
+
+# What CI would reject minutes later; under 60 s in total on a warm cache.
+# Skip one once: LEFTHOOK_EXCLUDE=golangci-lint git push
 pre-push:
   parallel: false
   commands:
     golangci-lint:
       glob: "*.go"
-      run: |
-        if ! command -v golangci-lint >/dev/null 2>&1; then
-          echo "pre-push: golangci-lint not installed — CI will still run it."
-          echo "  install: brew install golangci-lint  (or see https://golangci-lint.run/welcome/install)"
-          echo "  skip once: LEFTHOOK_EXCLUDE=golangci-lint git push"
-          exit 0
-        fi
-        golangci-lint run --timeout=5m
+      run: scripts/hook.sh pre-push 40 golangci-lint run --timeout=5m
+
+    structlint:
+      run: scripts/hook.sh pre-push 10 structlint validate
+
+    dupehound:
+      # Fails only on duplicated code that is not in .dupehound-baseline.json (what existed when it
+      # was written). Fix the copy, or accept it: dupehound scan --write-baseline .dupehound-baseline.json
+      run: scripts/hook.sh pre-push 20 dupehound scan --quiet --baseline .dupehound-baseline.json --top 10
+
+    govulncheck:
+      # Fails only on a vulnerable dependency loadout calls; standard-library findings wait for
+      # a newer Go from `nix flake update` (`make vuln` lists them).
+      run: scripts/hook.sh pre-push 30 scripts/vuln.sh
 
 commit-msg:
   commands:

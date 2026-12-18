@@ -39,7 +39,7 @@ const overviewWithConflict: Overview = {
 };
 
 const planWithConflict: SyncPlan = {
-  token: "tok-abcdef12",
+  token: "tok-abcdef12", // gitleaks:allow (fake plan token)
   changes: [],
   conflicts: [{ op: "conflict", agent: "claude-code", artifact: "plan", relPath: "commands/plan.md" }],
 };
@@ -53,7 +53,7 @@ const overviewWithPending: Overview = {
 };
 
 const planWithUpdate: SyncPlan = {
-  token: "tok-abcdef12",
+  token: "tok-abcdef12", // gitleaks:allow (fake plan token)
   changes: [{ op: "update", agent: "claude-code", artifact: "context7", relPath: ".claude.json" }],
   conflicts: [],
 };

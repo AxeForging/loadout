@@ -175,7 +175,7 @@ func TestMCP_LiteralSecret_RefusedByNewEditDoctorAndSync(t *testing.T) {
 	e.mustRun("init")
 	e.mustRun("new", "mcp", "github")
 	e.writeStoreMCP(t, "github",
-		"command: npx\nenv:\n  GITHUB_TOKEN: ghp_liveSecret123\n")
+		"command: npx\nenv:\n  GITHUB_TOKEN: ghp_liveSecret123\n") // gitleaks:allow (the literal secret under test)
 
 	out, err := e.run("", "doctor")
 	if err == nil && !strings.Contains(out, "${") {

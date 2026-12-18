@@ -1,0 +1,9 @@
+{"config":{"protocol_version":"v1.0.0","scanner_name":"govulncheck","scanner_version":"1.11.0","db":"https://vuln.go.dev","db_last_modified":"2026-12-16T21:59:06Z","go_version":"go1.27.4","scan_level":"symbol","scan_mode":"source"}}
+{"osv":{"id":"GO-2022-1059","summary":"Denial of service via crafted Accept-Language header in golang.org/x/text/language","aliases":["CVE-2022-32149","GHSA-69ch-w2m2-3vjp"],"modified":"2024-05-20T16:03:47Z"}}
+{"osv":{"id":"GO-2026-5970","summary":"Infinite loop on invalid input in golang.org/x/text","aliases":["CVE-2026-56852"],"modified":"2026-08-10T22:42:36Z"}}
+{"osv":{"id":"GO-2026-6629","summary":"Panic parsing crafted input in x/text/secure/precis in golang.org/x/text","aliases":["CVE-2026-56851"],"modified":"2026-10-07T14:09:43Z"}}
+{"finding":{"osv":"GO-2022-1059","fixed_version":"v0.3.8","trace":[{"module":"golang.org/x/text","version":"v0.3.7"}]}}
+{"finding":{"osv":"GO-2026-5970","fixed_version":"v0.39.0","trace":[{"module":"golang.org/x/text","version":"v0.3.7"}]}}
+{"finding":{"osv":"GO-2026-6629","fixed_version":"v0.41.0","trace":[{"module":"golang.org/x/text","version":"v0.3.7"}]}}
+{"finding":{"osv":"GO-2022-1059","fixed_version":"v0.3.8","trace":[{"module":"golang.org/x/text","version":"v0.3.7","package":"golang.org/x/text/language"}]}}
+{"finding":{"osv":"GO-2022-1059","fixed_version":"v0.3.8","trace":[{"module":"golang.org/x/text","version":"v0.3.7","package":"golang.org/x/text/language","function":"ParseAcceptLanguage","position":{"filename":"language/parse.go","offset":5495,"line":158,"column":6}},{"module":"example.com/depvuln","package":"example.com/depvuln","function":"main","position":{"filename":"main.go","offset":136,"line":11,"column":42}}]}}

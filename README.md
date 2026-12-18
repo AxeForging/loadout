@@ -391,11 +391,32 @@ See [ROADMAP.md](ROADMAP.md) — all adapters, external skill sources, shareable
 
 ## Development
 
+**With Nix (recommended):** install [Nix](https://nixos.org/download) and
+[direnv](https://direnv.net), clone, then `direnv allow` (or `nix develop`
+without direnv). The flake's dev shell brings the exact toolchain CI uses (Go,
+golangci-lint, gofumpt, goimports, Node, pnpm, lefthook, structlint, dupehound,
+gauntlet, gitleaks, shellcheck, actionlint, goreleaser, gh) and installs the git
+hooks. Versions are pinned in `flake.lock`; bump them with `nix flake update` in a PR
+of its own. The shell covers Linux (x86_64, arm64) and Apple Silicon Macs;
+nixpkgs no longer builds for Intel Macs, which use the plain-Go path below.
+
+**With only Go:** `make build` and `make test` need nothing else. Hooks
+(`go install github.com/evilmartians/lefthook@latest && lefthook install`) skip,
+with a one-line note, any check whose tool is missing; CI still runs it.
+`make build-web` needs Node and pnpm.
+
+The pre-push hook fails on duplicated code that isn't in `.dupehound-baseline.json`
+(what existed when it was written). Fix the copy, or accept it by rewriting the file:
+`dupehound scan --write-baseline .dupehound-baseline.json`.
+
 ```bash
 make build              # build bin/loadout
 make test               # unit tests (race)
 make test-integration   # end-to-end CLI tests against a temp HOME
 make ci                 # tidy + lint + test + build
+make gauntlet           # the PR's quality gates against origin/main (Nix shell)
+make vuln               # govulncheck: fails on a vulnerable dependency loadout calls; lists
+                        # Go standard-library findings (fixed by a newer Go: `nix flake update`)
 ```
 
 ## License

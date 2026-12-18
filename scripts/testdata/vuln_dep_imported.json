@@ -1,0 +1,32 @@
+{"config":{"protocol_version":"v1.0.0","scanner_name":"govulncheck","scanner_version":"1.11.0","db":"https://vuln.go.dev","db_last_modified":"2026-12-16T21:59:06Z","go_version":"go1.27.4","scan_level":"symbol","scan_mode":"source"}}
+{"osv":{"id":"GO-2026-7037","summary":"Excessive allocations in media type parsing in net/http, net/http/httputil, and mime/multipart","aliases":["CVE-2026-97048"],"modified":"2026-12-08T23:02:11Z"}}
+{"osv":{"id":"GO-2026-7038","summary":"Excessive memory consumption from unused JSON errors in decoding in encoding/json","aliases":["CVE-2026-97050"],"modified":"2026-12-11T21:51:05Z"}}
+{"osv":{"id":"GO-2026-7038","summary":"Excessive memory consumption from unused JSON errors in decoding in encoding/json","aliases":["CVE-2026-97050"],"modified":"2026-12-11T21:51:05Z"}}
+{"osv":{"id":"GO-2026-7039","summary":"Small field names can pin large Content-Disposition headers in memory in mime/multipart","aliases":["CVE-2026-97049"],"modified":"2026-12-08T23:02:11Z"}}
+{"osv":{"id":"GO-2026-7049","summary":"HTTPS proxy HTTP/2 connection pooled under target authority in net/http","aliases":["CVE-2026-97053"],"modified":"2026-12-08T23:02:11Z"}}
+{"osv":{"id":"GO-2026-7051","summary":"Excessive CPU consumption in IDNA processing in net/http","aliases":["CVE-2026-97044"],"modified":"2026-12-08T23:02:11Z"}}
+{"osv":{"id":"GO-2026-7051","summary":"Excessive CPU consumption in IDNA processing in net/http","aliases":["CVE-2026-97044"],"modified":"2026-12-08T23:02:11Z"}}
+{"osv":{"id":"GO-2026-7052","summary":"Excessive CPU usage in ReverseProxy when forwarding many trailers in net/http/httputil","aliases":["CVE-2026-97047"],"modified":"2026-12-08T23:02:11Z"}}
+{"osv":{"id":"GO-2026-7052","summary":"Excessive CPU usage in ReverseProxy when forwarding many trailers in net/http/httputil","aliases":["CVE-2026-97047"],"modified":"2026-12-08T23:02:11Z"}}
+{"osv":{"id":"GO-2022-1059","summary":"Denial of service via crafted Accept-Language header in golang.org/x/text/language","aliases":["CVE-2022-32149","GHSA-69ch-w2m2-3vjp"],"modified":"2024-05-20T16:03:47Z"}}
+{"osv":{"id":"GO-2026-5970","summary":"Infinite loop on invalid input in golang.org/x/text","aliases":["CVE-2026-56852"],"modified":"2026-08-10T22:42:36Z"}}
+{"osv":{"id":"GO-2026-6629","summary":"Panic parsing crafted input in x/text/secure/precis in golang.org/x/text","aliases":["CVE-2026-56851"],"modified":"2026-10-07T14:09:43Z"}}
+{"finding":{"osv":"GO-2026-7037","fixed_version":"v1.27.5","trace":[{"module":"stdlib","version":"v1.27.4"}]}}
+{"finding":{"osv":"GO-2026-7038","fixed_version":"v1.27.5","trace":[{"module":"stdlib","version":"v1.27.4"}]}}
+{"finding":{"osv":"GO-2026-7038","fixed_version":"v1.27.5","trace":[{"module":"stdlib","version":"v1.27.4"}]}}
+{"finding":{"osv":"GO-2026-7039","fixed_version":"v1.27.5","trace":[{"module":"stdlib","version":"v1.27.4"}]}}
+{"finding":{"osv":"GO-2026-7049","fixed_version":"v1.27.5","trace":[{"module":"stdlib","version":"v1.27.4"}]}}
+{"finding":{"osv":"GO-2026-7051","fixed_version":"v1.27.5","trace":[{"module":"stdlib","version":"v1.27.4"}]}}
+{"finding":{"osv":"GO-2026-7051","fixed_version":"v1.27.5","trace":[{"module":"stdlib","version":"v1.27.4"}]}}
+{"finding":{"osv":"GO-2026-7052","fixed_version":"v1.27.5","trace":[{"module":"stdlib","version":"v1.27.4"}]}}
+{"finding":{"osv":"GO-2026-7052","fixed_version":"v1.27.5","trace":[{"module":"stdlib","version":"v1.27.4"}]}}
+{"finding":{"osv":"GO-2022-1059","fixed_version":"v0.3.8","trace":[{"module":"golang.org/x/text","version":"v0.3.7"}]}}
+{"finding":{"osv":"GO-2026-5970","fixed_version":"v0.39.0","trace":[{"module":"golang.org/x/text","version":"v0.3.7"}]}}
+{"finding":{"osv":"GO-2026-6629","fixed_version":"v0.41.0","trace":[{"module":"golang.org/x/text","version":"v0.3.7"}]}}
+{"finding":{"osv":"GO-2022-1059","fixed_version":"v0.3.8","trace":[{"module":"golang.org/x/text","version":"v0.3.7","package":"golang.org/x/text/language"}]}}
+{"finding":{"osv":"GO-2026-7038","fixed_version":"v1.27.5","trace":[{"module":"stdlib","version":"v1.27.4","package":"encoding/json"}]}}
+{"finding":{"osv":"GO-2026-7038","fixed_version":"v1.27.5","trace":[{"module":"stdlib","version":"v1.27.4","package":"encoding/json"}]}}
+{"finding":{"osv":"GO-2026-7038","fixed_version":"v1.27.5","trace":[{"module":"stdlib","version":"v1.27.4","package":"encoding/json/v2"}]}}
+{"finding":{"osv":"GO-2026-7038","fixed_version":"v1.27.5","trace":[{"module":"stdlib","version":"v1.27.4","package":"encoding/json/v2"}]}}
+{"finding":{"osv":"GO-2026-7038","fixed_version":"v1.27.5","trace":[{"module":"stdlib","version":"v1.27.4","package":"encoding/json/v2","function":"Marshal","position":{"filename":"src/encoding/json/v2/arshal.go","offset":7353,"line":163,"column":6}},{"module":"stdlib","version":"v1.27.4","package":"encoding/json","function":"Marshal","position":{"filename":"src/encoding/json/v2_encode.go","offset":7871,"line":186,"column":23}},{"module":"example.com/depvuln","package":"example.com/depvuln","function":"main","position":{"filename":"main.go","offset":169,"line":12,"column":26}}]}}
+{"finding":{"osv":"GO-2026-7038","fixed_version":"v1.27.5","trace":[{"module":"stdlib","version":"v1.27.4","package":"encoding/json/v2","function":"Marshal","position":{"filename":"src/encoding/json/v2/arshal.go","offset":7353,"line":163,"column":6}},{"module":"stdlib","version":"v1.27.4","package":"encoding/json","function":"Marshal","position":{"filename":"src/encoding/json/v2_encode.go","offset":7871,"line":186,"column":23}},{"module":"example.com/depvuln","package":"example.com/depvuln","function":"main","position":{"filename":"main.go","offset":169,"line":12,"column":26}}]}}
