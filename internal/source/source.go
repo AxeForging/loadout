@@ -168,6 +168,14 @@ func (m *Manager) ImportSkill(ctx context.Context, sourceName, upstreamName, loc
 	if _, err := cloneFull(ctx, ref.URL, ref.Ref, dir); err != nil {
 		return domain.Artifact{}, err
 	}
+	// A held source imports at its pin, not the branch head: the skill
+	// must match the rest of the source (R5). ref.Commit is a validated
+	// full hash.
+	if ref.Held {
+		if err := checkoutDetached(ctx, dir, ref.Commit); err != nil {
+			return domain.Artifact{}, err
+		}
+	}
 	skills, err := DiscoverSkills(dir, ref.Subdir)
 	if err != nil {
 		return domain.Artifact{}, err
@@ -177,7 +185,19 @@ func (m *Manager) ImportSkill(ctx context.Context, sourceName, upstreamName, loc
 			return m.Store.AdoptAs(domain.KindSkill, localName, sk.Path, domain.OriginSource(sourceName), upstreamName)
 		}
 	}
+	if ref.Held {
+		return domain.Artifact{}, fmt.Errorf("source %q is held at %s (%.10s), which has no skill %q — move the pin with 'loadout source pin %s <revision>' first", sourceName, heldName(ref), ref.Commit, upstreamName, sourceName)
+	}
 	return domain.Artifact{}, fmt.Errorf("source %q has no skill %q (see 'loadout update' output or the repo)", sourceName, upstreamName)
+}
+
+// heldName is how messages name a held source's pin: the revision asked for,
+// else the commit.
+func heldName(r domain.SourceRef) string {
+	if r.HeldAt != "" {
+		return r.HeldAt
+	}
+	return fmt.Sprintf("%.10s", r.Commit)
 }
 
 // artifactsByUpstream maps each of a source's artifacts by its upstream
@@ -322,4 +342,23 @@ func DiscoverSkills(root, subdir string) ([]SkillDir, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// Unpin clears a source's hold without changing its content or pin; the next
+// update follows the tracked ref again. It reports whether the lock changed
+// (false when the source was not held).
+func (m *Manager) Unpin(name string) (bool, error) {
+	ref, refs, err := m.find(name)
+	if err != nil {
+		return false, err
+	}
+	if !ref.Held && ref.HeldAt == "" {
+		return false, nil
+	}
+	for i := range refs {
+		if refs[i].Name == name {
+			refs[i].Held, refs[i].HeldAt = false, ""
+		}
+	}
+	return true, m.saveLock(refs)
 }

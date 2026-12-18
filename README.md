@@ -62,7 +62,7 @@ loadout sync                     # install into detected agents (asks first)
 | Command | Purpose |
 |---------|---------|
 | `loadout init` | Create the canonical store (git-friendly directory with a starter manifest) |
-| `loadout status [artifact...]` | Drift matrix: every artifact's sync state per agent |
+| `loadout status [artifact...]` | Drift matrix: every artifact's sync state per agent (`--json`) |
 | `loadout diff [artifact...]` | Unified diffs of what sync would change — or `loadout diff <skill> --upstream` to diff a sourced skill against its upstream repo |
 | `loadout sync [artifact...]` | Install/update artifacts in agent homes — always asks before writing (`--dry-run`, `--yes`, `--agent`, `--force`, `--project` for project-scoped MCP configs) |
 | `loadout install <agent>` | First-time full install into one agent (`--force`) |
@@ -70,9 +70,10 @@ loadout sync                     # install into detected agents (asks first)
 | `loadout new <kind> <name>` | Scaffold a `skill`, `instruction`, `command`, `hook` or `mcp` — or draft a skill with `--ai "description"` via your logged-in agent |
 | `loadout add <path>` | Adopt an existing native artifact (skill/hook/mcp dir, command/instruction file) into the store |
 | `loadout rm <artifact>...` | Remove artifacts: uninstall from every agent (files deleted, managed blocks stripped, merged JSON entries removed) and delete from the store — always asks first (`--dry-run`, `--yes`, `--force` for targets you edited since install, `--keep-store` to only uninstall) |
-| `loadout source add\|list\|remove\|import` | Track skills from external git repos (pinned in `sources.lock.yaml`); `add --alias <upstream>=<local>` and `import <source> <skill> --as <local>` import under a different local name that still tracks the real upstream skill; `list` shows an offline STATE column (`ok`/`edited`/`legacy`) |
-| `loadout check` | Check sources for updates — `git ls-remote` only, nothing fetched or applied |
-| `loadout update [source]` | Fetch updates and classify every skill three-way (upstream-changed / locally-edited / conflict), apply after confirmation — your local edits are never discarded unless you pass `--force-discard` (`--yes` alone never does) |
+| `loadout source add\|list\|remove\|import` | Track skills from external git repos (pinned in `sources.lock.yaml`); `add --alias <upstream>=<local>` and `import <source> <skill> --as <local>` import under a different local name that still tracks the real upstream skill; `list` shows an offline STATE column (`ok`/`edited`/`legacy`) and the hold (`--json`) |
+| `loadout source versions\|pin\|unpin <name>` | List a source's tags and recent commits; move it to a tag, commit or branch (forwards or back, `--previous` for the pin before the last update) through the update plan, and hold it there; `unpin` lets `update` follow it again — see [Versions, pin and go back](#versions-pin-and-go-back) |
+| `loadout check` | Check sources for updates — `git ls-remote` only, nothing fetched or applied; names what a held source is held at and the newer tag (`--json`) |
+| `loadout update [source]` | Fetch updates and classify every skill three-way (upstream-changed / locally-edited / conflict), apply after confirmation — your local edits are never discarded unless you pass `--force-discard` (`--yes` alone never does); skips held sources; `--dry-run` prints the plan and writes nothing (`--dry-run --json`) |
 | `loadout bundle export [--archive\|--flat]` | Export the store as a shareable directory, `.loadout.tar.gz`, or a single self-contained `.loadout.yaml` document (`--flat`) — everything by default, or exactly `--artifacts`/`--profiles`/`--library` (repeatable) plus `--sources` |
 | `loadout bundle import <path>` | Validate a bundle (directory, `.tar.gz`, or flat YAML — auto-detected), show the merge plan (`--on-conflict skip\|overwrite`), apply after confirmation |
 | `loadout spec init\|list\|status\|check\|uncheck\|sync` | Spec-driven development: numbered specs whose checklists live in the files or in one GitHub issue per spec (`--backend github`, via your `gh` CLI). `check` is the agents' completion loop; `status --require-complete` is a CI gate |
@@ -184,7 +185,7 @@ loadout will never silently destroy config you already had. Two guards protect a
 Track skill repos (yours, your team's, public collections) and stay pinned:
 
 ```bash
-loadout source add git@github.com:acme/team-skills.git
+loadout source add git@github.com:acme/team-skills.git   # or acme/team-skills, or a tree link
 loadout check            # ls-remote only — never fetches or applies
 loadout update           # shows changelog + per-skill diff, asks, applies to the STORE
 loadout sync             # then rolls the store out to your agents (asks again)
@@ -201,8 +202,15 @@ Accepted source URLs — anything else is refused before git runs, whether it co
 | scp-like | `git@github.com:acme/team-skills.git` |
 | `http://` — loopback hosts only | `http://127.0.0.1:8080/skills.git` |
 | local repository — absolute path or `file:///` (`./repo` is made absolute by `source add`; never from a bundle) | `/home/me/skills`, `file:///home/me/skills` |
+| `owner/repo` shorthand — `source add` and the web UI only (an existing local path wins) | `acme/team-skills` → `https://github.com/acme/team-skills` |
+| GitHub page link — `source add` and the web UI only | `https://github.com/acme/team-skills/tree/main/skills` → URL, `--ref main`, `--subdir skills` (`/blob/<ref>/<path>/SKILL.md` → the file's folder) |
+| GitLab page link (groups can nest) — `source add` and the web UI only | `https://gitlab.com/acme/ai/team-skills/-/tree/main/skills` → URL, `--ref main`, `--subdir skills` |
 
-Refused: `git://` (plain text, unauthenticated), `http://` to other hosts, `<transport>::` forms such as `ext::`/`fd::` (they run commands), and any URL, `--ref` or `--subdir` that starts with `-`, holds whitespace or control characters, or (for `--subdir`) leaves the repository. git itself only gets `https`, `ssh`, `http` and `file` transports (`GIT_ALLOW_PROTOCOL`). A link inside an upstream skill is copied as content only when it points at a file inside that skill; a link to anything outside it (think `~/.ssh/id_rsa`) refuses the import.
+The shorthand and page links are conveniences of `source add`: they are turned into a plain URL (plus ref and subdir) before validation, `source add` prints what it made of them (`adding https://github.com/acme/team-skills, ref main, subdir skills`), explicit `--ref`/`--subdir` win over the link, and the lock stores only the plain URL. A lock file or bundle must already hold a plain URL. A ref with a slash can't be told from a path in a link: the first segment is taken as the ref, and when the source has no such ref the error says to pass the repository URL with `--ref` and `--subdir`. A link's segments are percent-decoded and then checked: one that is empty, `.`/`..`, starts with `-`, or holds a slash, whitespace or a control character refuses the link, as do credentials in it.
+
+Private https sources use git's own credentials. When git fails to authenticate, the error ends with one hint: for `github.com` with `gh` installed, run ``gh auth setup-git`` once so git uses your gh login; otherwise configure a git credential helper or use the ssh form of the URL. loadout never asks `gh` for a token and stores nothing.
+
+Refused: `git://` (plain text, unauthenticated), `http://` to other hosts, a URL with a token or password in it (`https://<token>@host/…`: it would be saved in the lock file your team shares; use a credential helper or the ssh form), `<transport>::` forms such as `ext::`/`fd::` (they run commands), and any URL, `--ref` or `--subdir` that starts with `-`, holds whitespace or control characters, or (for `--subdir`) leaves the repository. git itself only gets `https`, `ssh`, `http` and `file` transports (`GIT_ALLOW_PROTOCOL`). A link inside an upstream skill is copied as content only when it points at a file inside that skill; a link to anything outside it (think `~/.ssh/id_rsa`) refuses the import.
 
 ### Updates never eat your edits — three-way classification
 
@@ -225,6 +233,57 @@ team-skills: 8131faf923 → 0c6c31bf60
 - Stores from older loadout versions migrate automatically: the first `update` backfills missing baselines from the pinned commit (unreachable pins degrade to the old two-way behavior, clearly labeled).
 
 The web UI (`loadout serve` → Sources) has the same flow: plan, review the classification, apply — discarding local edits requires ticking a checkbox that names exactly which skills it would overwrite (`POST /api/sources/update/plan` + `/apply` behind a one-shot plan token, like sync).
+
+### Versions, pin and go back
+
+`update` follows the tracked branch forward. To see what else a source offers, stay on one version, or go back when an update made a skill worse:
+
+```bash
+loadout source versions team-skills        # tags (newest first, semver-aware) + last 20 commits, * marks the pin
+loadout source pin team-skills v1.2.0      # a tag, a commit (full or unique prefix) or a branch
+loadout source pin team-skills --previous  # back to the pin before the last update or pin
+loadout source unpin team-skills           # stop holding; content unchanged
+```
+
+```
+team-skills: 0c6c31bf60 → 8131faf923 (tag v1.2.0, going back 2 commit(s))
+    0c6c31b feat: improve review skill
+    4f1e2aa feat: add lint skill
+  ~ update skill review (upstream changed)
+  = lint not in v1.2.0, kept (still tracked by team-skills; moving forward again updates it)
+Pin "team-skills" at v1.2.0 and hold it there? [y/N]:
+```
+
+`pin` is the update plan with an explicit target: the same three-way classification, the same confirmation, the same `--yes`/`--force-discard` meaning (local edits are kept; conflicts only with `--force-discard`), the same store snapshot. A pinned source is **held**: `loadout update` skips it in one line and `loadout check` says `held at v1.2.0; v1.3.0 is available`, until `loadout source unpin`. The lock records it (all optional, so older lock files keep working and older loadout builds ignore them):
+
+```yaml
+sources:
+  - name: team-skills
+    url: git@github.com:acme/team-skills.git
+    commit: 8131faf923…   # what the store holds
+    held: true
+    heldAt: v1.2.0        # what you asked for
+    previous: 0c6c31bf60… # the pin before the last update or pin (set by both)
+```
+
+Going back is reversible. A skill that doesn't exist at the pin's target (it was added upstream later) stays in the store, unchanged and still owned by the source: the plan lists it as `not in <rev>, kept` (`notAtTarget` in `--json`; one you edited locally is also listed as locally edited, and `--force-discard` never touches it). Pin forward again, or `unpin` and `update`, and it is classified and updated as if the trip back never happened. Only `update` following the tracked ref relabels a skill `local`, because there upstream really removed it. `loadout source import` on a held source imports from the pinned commit, and fails naming the source, skill and pin when the pin doesn't have that skill.
+
+A revision that the source doesn't have fails before anything is written, naming the source and the revision; an ambiguous commit prefix asks for more digits. Revisions follow the same rules as refs (no leading `-`, no whitespace, control characters or `~ ^ : @{ ..`) and reach git only after `--end-of-options`. The cached clone is a full clone with tags (measured on public skill repos: under a second, a few MB).
+
+### JSON for other tools
+
+`--json` prints one stable document on stdout and nothing else (hints and logs go to stderr); every key is always present and lists are `[]`, never `null`:
+
+| Command | Document |
+|---------|----------|
+| `loadout check --json` | `{"sources":[{"name","pinned","remote","hasUpdate","held","heldAt","newerTag","error"}]}` |
+| `loadout source list --json` | `{"sources":[{"name","url","ref","pinned","subdir","held","heldAt","previous","skills":{"ok","edited","legacy"}}]}` |
+| `loadout source versions <name> --json` | `{"source","ref","pinned","held","heldAt","tags":[{"name","commit","date","subject","current"}],"commits":[{"commit","date","subject","current"}]}` |
+| `loadout status --json` | `{"artifacts":[{"artifact","kind","agent","state"}],"skipped":[{"agent","reason"}]}` |
+| `loadout update --dry-run --json` | `{"plans":[<plan>]}` |
+| `loadout source pin <name> <rev> --dry-run --json` | `<plan>`: `{"source","from","to","target":{"revision","kind","commit"}\|null,"held","upToDate","back","log","added","changed","locallyEdited","conflicts","removed","notAtTarget","ownedElsewhere","legacyBaseline"}` |
+
+`--json` on `update`/`source pin` requires `--dry-run`, so a tool can never write by accident. In a plan, `held` is whether the source is held once applied (a held source skipped by `update` has `held: true`, `target: null` and empty lists), `back` counts the commits a pin goes back, `removed` lists skills `update` relabels `local` (gone from the tracked ref) and `notAtTarget` lists skills a pin's target lacks, which stay the source's.
 
 ### Aliases — reuse a skill under your own name
 

@@ -62,6 +62,14 @@ func validateSchemeURL(raw, scheme string) error {
 		return refusedURL(raw, "not a valid URL")
 	}
 	host := u.Hostname()
+	// The URL is saved in sources.lock.yaml, which teams and bundles share: a
+	// token in it would leak. Over http(s) any userinfo is a credential
+	// (https://<token>@host); over ssh a bare user (git@) is fine, a password
+	// is not.
+	if _, hasPassword := u.User.Password(); hasPassword || (u.User != nil && scheme != "ssh") {
+		u.User = nil // the message reaches terminals and logs: never repeat the secret
+		return refusedURL(u.String(), "contains credentials, which would be saved in the shared lock file (use a git credential helper or the ssh form)")
+	}
 	switch scheme {
 	case "https", "ssh":
 		if host == "" || strings.HasPrefix(host, "-") {
@@ -120,6 +128,14 @@ func ValidateGitRef(ref string) error {
 	if ref == "" {
 		return nil
 	}
+	if why := refProblem(ref); why != "" {
+		return fmt.Errorf("refused ref %q: %s", ref, why)
+	}
+	return nil
+}
+
+// refProblem names why ref is not a safe branch or tag name, or "".
+func refProblem(ref string) string {
 	why := unsafeText(ref)
 	switch {
 	case why != "":
@@ -139,10 +155,7 @@ func ValidateGitRef(ref string) error {
 			}
 		}
 	}
-	if why != "" {
-		return fmt.Errorf("refused ref %q: %s", ref, why)
-	}
-	return nil
+	return why
 }
 
 // ValidateSourceRef checks every field of a source entry before any of it
@@ -169,7 +182,44 @@ func validateSourceFields(r domain.SourceRef) error {
 	if r.Commit != "" && !commitHash.MatchString(r.Commit) {
 		return fmt.Errorf("refused commit %q: not a full hex commit hash", r.Commit)
 	}
+	if r.Previous != "" && !commitHash.MatchString(r.Previous) {
+		return fmt.Errorf("refused previous %q: not a full hex commit hash", r.Previous)
+	}
+	if r.HeldAt != "" {
+		if err := ValidateRevision(r.HeldAt); err != nil {
+			return fmt.Errorf("heldAt: %w", err)
+		}
+	}
 	return validateSubdir(r.Subdir)
+}
+
+// commitPrefix is what a typed commit may look like: 4 to 64 lowercase or
+// uppercase hex digits (a full hash or a prefix of one).
+var commitPrefix = regexp.MustCompile(`^[0-9a-fA-F]{4,64}$`)
+
+// IsCommitPrefix reports whether rev could name a commit by (a prefix of) its
+// hash. Tags and branches with such names are still looked up first.
+func IsCommitPrefix(rev string) bool { return commitPrefix.MatchString(rev) }
+
+// IsCommitHash reports whether s is a full hex commit hash (SHA-1 or SHA-256).
+func IsCommitHash(s string) bool { return commitHash.MatchString(s) }
+
+// ValidateRevision checks a revision typed by a person or read from a lock
+// (a tag, a branch, or a commit hash or prefix) before it reaches git: it
+// must be non-empty and follow the branch/tag name rules, which also refuse a
+// leading '-', control characters, whitespace and git's revision syntax
+// (~ ^ : @{ ..), so it can only ever name one ref or one commit.
+func ValidateRevision(rev string) error {
+	if rev == "" {
+		return fmt.Errorf("revision is required (a tag, branch or commit)")
+	}
+	if len(rev) > 255 {
+		return fmt.Errorf("refused revision %.20q…: longer than 255 characters", rev)
+	}
+	if why := refProblem(rev); why != "" {
+		return fmt.Errorf("refused revision %q: %s", rev, why)
+	}
+	return nil
 }
 
 func validateSubdir(subdir string) error {

@@ -565,9 +565,16 @@ func (s *Server) handleSourcesAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("url is required"))
 		return
 	}
+	// owner/repo and GitHub/GitLab page links, as in 'source add'. The
+	// server never reads a relative path as a local repository.
+	exp, err := source.ExpandAdd(req.URL, req.Ref, req.Subdir, func(string) bool { return false })
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	name := req.Name
 	if name == "" {
-		name = strings.TrimSuffix(filepath.Base(req.URL), ".git")
+		name = strings.TrimSuffix(filepath.Base(exp.URL), ".git")
 	}
 	// Cloning a dead or slow remote must not hang the request forever.
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
@@ -578,8 +585,8 @@ func (s *Server) handleSourcesAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unlock()
-	result, err := s.opts.Sources.Add(ctx, name, req.URL, req.Ref, req.Subdir, req.Aliases)
-	if err != nil {
+	result, err := s.opts.Sources.Add(ctx, name, exp.URL, exp.Ref, exp.Subdir, req.Aliases)
+	if err = source.ExplainLinkRef(err, exp); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}

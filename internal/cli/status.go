@@ -14,7 +14,7 @@ func statusCmd() *cli.Command {
 		Name:      "status",
 		Usage:     "Show the drift matrix: every artifact's sync state per agent",
 		ArgsUsage: "[artifact...]",
-		Flags:     []cli.Flag{agentFlag(), projectFlag()},
+		Flags:     []cli.Flag{agentFlag(), projectFlag(), jsonFlag()},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			eng, err := newEngine(cmd)
 			if err != nil {
@@ -23,6 +23,9 @@ func statusCmd() *cli.Command {
 			rows, plan, err := eng.Status(ctx, filterFromFlags(cmd, cmd.Args().Slice()))
 			if err != nil {
 				return err
+			}
+			if cmd.Bool("json") {
+				return writeJSONDoc(os.Stdout, newStatusDoc(rows, plan))
 			}
 
 			if len(rows) == 0 {

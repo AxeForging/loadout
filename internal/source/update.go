@@ -18,7 +18,12 @@ type CheckResult struct {
 	Pinned    string
 	Remote    string
 	HasUpdate bool
-	Err       error
+	// Held sources are skipped by update; HeldAt is what was asked for and
+	// NewerTag the highest semver tag above it, when HeldAt is a semver tag.
+	Held     bool
+	HeldAt   string
+	NewerTag string
+	Err      error
 }
 
 // Check resolves each source's remote hash via ls-remote — no clone, no
@@ -30,13 +35,18 @@ func (m *Manager) Check(ctx context.Context) ([]CheckResult, error) {
 	}
 	out := make([]CheckResult, 0, len(refs))
 	for _, r := range refs {
-		res := CheckResult{Name: r.Name, Pinned: r.Commit}
+		res := CheckResult{Name: r.Name, Pinned: r.Commit, Held: r.Held, HeldAt: r.HeldAt}
 		if res.Err = store.ValidateSourceRef(r); res.Err != nil {
 			out = append(out, res)
 			continue
 		}
 		res.Remote, res.Err = lsRemote(ctx, r.URL, r.Ref)
 		res.HasUpdate = res.Err == nil && res.Remote != r.Commit
+		if res.Err == nil && r.Held {
+			if tags, err := lsRemoteTags(ctx, r.URL); err == nil {
+				res.NewerTag = NewestTagAbove(r.HeldAt, tags)
+			}
+		}
 		out = append(out, res)
 	}
 	return out, nil
@@ -72,11 +82,27 @@ type UpdatePlan struct {
 	LegacyBaseline []string
 	// RemovedIDs are store artifacts from this source that vanished
 	// upstream; they are kept and relabeled origin "local", never deleted.
+	// Only an update following the tracked ref fills it.
 	RemovedIDs []string
+	// NotAtTarget are store artifacts from this source that do not exist at
+	// a pin's target revision. Going back must be reversible (R5): they stay
+	// in the store, owned by the source, with content and baseline untouched,
+	// so moving forward again classifies them as if the trip never happened.
+	// One that was edited locally is also listed in LocallyEdited.
+	NotAtTarget []string
 	// UpToDate means the pin already points at the remote head. Unresolved
 	// conflicts and local edits are still classified and reported so a
 	// previously skipped discard can be forced without a new upstream commit.
 	UpToDate bool
+	// Held means the source is held at a pin (see 'source pin'): update
+	// skipped it without fetching; the plan is empty.
+	Held bool
+	// Target is set for a 'source pin' plan: the revision asked for. Applying
+	// it holds the source there.
+	Target *Target
+	// Back counts the commits a pin goes back (the target is an ancestor of
+	// the current pin); Log then lists the commits being left.
+	Back int
 
 	// rebaseline holds silent manifest-only baseline stamps for skills whose
 	// store content already matches upstream but whose recorded baseline is
@@ -95,21 +121,72 @@ func (p *UpdatePlan) Changes() int {
 // PlanUpdate fetches the source and computes the artifact-level three-way
 // diff against the store. It performs no store writes. Even when the pin is
 // up-to-date the classification runs, so conflicts skipped by an earlier
-// update remain visible and forceable.
+// update remain visible and forceable. A held source is not fetched: the
+// plan says Held and changes nothing.
 func (m *Manager) PlanUpdate(ctx context.Context, name string) (*UpdatePlan, error) {
 	ref, _, err := m.find(name)
 	if err != nil {
 		return nil, err
 	}
+	if ref.Held {
+		return &UpdatePlan{Ref: ref, NewCommit: ref.Commit, UpToDate: true, Held: true}, nil
+	}
+	return m.plan(ctx, ref, "", "")
+}
+
+// PlanPin plans moving a source to rev (a tag, branch, or commit hash or
+// unique prefix), forwards or backwards, or to its previous pin when
+// previous is true. It is the update plan with an explicit target: the same
+// three-way classification, and applying it holds the source there. A
+// revision the source doesn't have fails before anything is written.
+func (m *Manager) PlanPin(ctx context.Context, name, rev string, previous bool) (*UpdatePlan, error) {
+	ref, _, err := m.find(name)
+	if err != nil {
+		return nil, err
+	}
+	label := rev
+	if previous {
+		if ref.Previous == "" {
+			return nil, fmt.Errorf("source %q has no previous pin (one is recorded by the next update or pin)", name)
+		}
+		rev, label = ref.Previous, ref.Previous[:12]
+	}
+	// Refuse a bad revision before any network or disk work.
+	if err := store.ValidateRevision(rev); err != nil {
+		return nil, fmt.Errorf("source %q: %w", name, err)
+	}
+	return m.plan(ctx, ref, rev, label)
+}
+
+// plan clones the source fully and classifies every skill against the
+// target: the tracked ref's head when rev is empty, else rev (labelled label).
+func (m *Manager) plan(ctx context.Context, ref domain.SourceRef, rev, label string) (*UpdatePlan, error) {
+	name := ref.Name
 	dir := filepath.Join(m.CacheDir, name)
 	commit, err := cloneFull(ctx, ref.URL, ref.Ref, dir)
 	if err != nil {
 		return nil, err
 	}
-	plan := &UpdatePlan{Ref: ref, NewCommit: commit, cloneDir: dir, rebaseline: map[string]string{}}
-	if commit == ref.Commit {
+	plan := &UpdatePlan{Ref: ref, cloneDir: dir, rebaseline: map[string]string{}}
+	if rev != "" {
+		target, err := resolveRevision(ctx, dir, name, rev)
+		if err != nil {
+			return nil, err
+		}
+		target.Revision = label
+		if err := checkoutDetached(ctx, dir, target.Commit); err != nil {
+			return nil, err
+		}
+		commit, plan.Target = target.Commit, &target
+	}
+	plan.NewCommit = commit
+	switch {
+	case commit == ref.Commit:
 		plan.UpToDate = true
-	} else {
+	case ref.Commit != "" && isAncestor(ctx, dir, commit, ref.Commit):
+		plan.Log = changelog(ctx, dir, commit, ref.Commit)
+		plan.Back = len(plan.Log)
+	default:
 		plan.Log = changelog(ctx, dir, ref.Commit, commit)
 	}
 
@@ -140,16 +217,41 @@ func (m *Manager) PlanUpdate(ctx context.Context, name string) (*UpdatePlan, err
 			plan.Added = append(plan.Added, sk)
 		}
 	}
-	if !plan.UpToDate {
-		for _, art := range m.Store.Manifest.Artifacts {
-			if art.Origin == origin {
-				if _, still := upstream[art.UpstreamName()]; !still {
-					plan.RemovedIDs = append(plan.RemovedIDs, art.ID)
-				}
+	for _, art := range m.Store.Manifest.Artifacts {
+		if art.Origin != origin {
+			continue
+		}
+		if _, still := upstream[art.UpstreamName()]; still {
+			continue
+		}
+		switch {
+		case plan.Target != nil:
+			if err := m.keepNotAtTarget(plan, art); err != nil {
+				return nil, err
 			}
+		case !plan.UpToDate:
+			plan.RemovedIDs = append(plan.RemovedIDs, art.ID)
 		}
 	}
 	return plan, nil
+}
+
+// keepNotAtTarget records a source-owned artifact the pin's target doesn't
+// have: kept as it is, and reported as locally edited when it differs from
+// its import baseline (so a person going back sees their edit is safe).
+func (m *Manager) keepNotAtTarget(plan *UpdatePlan, art domain.Artifact) error {
+	plan.NotAtTarget = append(plan.NotAtTarget, art.ID)
+	if art.SourceHash == "" {
+		return nil
+	}
+	current, err := m.Store.Content(art)
+	if err != nil {
+		return err
+	}
+	if store.Hash(current) != art.SourceHash {
+		plan.LocallyEdited = append(plan.LocallyEdited, SkillDir{Name: art.UpstreamName(), LocalID: art.ID})
+	}
+	return nil
 }
 
 // classifySkill routes one source-owned skill into the plan's buckets using
@@ -263,20 +365,38 @@ func (m *Manager) ApplyUpdate(p *UpdatePlan, forceDiscard bool) error {
 		}
 	}
 
-	if p.NewCommit == p.Ref.Commit {
+	if !p.MovesLock() {
 		return nil
 	}
+	next := p.LockEntry()
 	refs, err := m.Lock()
 	if err != nil {
 		return err
 	}
 	for i := range refs {
 		if refs[i].Name == p.Ref.Name {
-			refs[i].Commit = p.NewCommit
+			refs[i].Commit, refs[i].Previous = next.Commit, next.Previous
+			refs[i].Held, refs[i].HeldAt = next.Held, next.HeldAt
 		}
 	}
 	return m.saveLock(refs)
 }
+
+// LockEntry is the source's lock entry once the plan is applied: the new
+// commit, the one it replaces as previous, and the hold a pin sets.
+func (p *UpdatePlan) LockEntry() domain.SourceRef {
+	r := p.Ref
+	if p.NewCommit != r.Commit {
+		r.Previous, r.Commit = r.Commit, p.NewCommit
+	}
+	if p.Target != nil {
+		r.Held, r.HeldAt = true, p.Target.Revision
+	}
+	return r
+}
+
+// MovesLock reports whether applying the plan changes the lock entry.
+func (p *UpdatePlan) MovesLock() bool { return p.LockEntry() != p.Ref }
 
 // UpdateWritePaths returns the store-relative paths ApplyUpdate would
 // overwrite with the given force setting — the set the orchestrating layer
@@ -296,7 +416,7 @@ func (m *Manager) UpdateWritePaths(p *UpdatePlan, forceDiscard bool) []string {
 		add(p.Conflicts)
 	}
 	mutates := len(out) > 0 || len(p.Added) > 0 || len(p.RemovedIDs) > 0 ||
-		len(p.rebaseline) > 0 || p.NewCommit != p.Ref.Commit
+		len(p.rebaseline) > 0 || p.MovesLock()
 	if mutates {
 		out = append(out, store.ManifestFile, LockFile)
 	}

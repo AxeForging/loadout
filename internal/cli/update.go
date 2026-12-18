@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode"
 
+	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/source"
 	"github.com/urfave/cli/v3"
 )
@@ -26,8 +28,14 @@ func updateCmd() *cli.Command {
 				Name:  "force-discard",
 				Usage: "Also apply conflicting skills, DISCARDING your local edits in favor of upstream",
 			},
+			dryRunFlag(),
+			&cli.BoolFlag{Name: "json", Usage: "With --dry-run: print the plans as a stable JSON document on stdout"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
+			opts, err := planOptionsFrom(cmd)
+			if err != nil {
+				return err
+			}
 			m, err := newSourceManager(cmd)
 			if err != nil {
 				return err
@@ -40,7 +48,7 @@ func updateCmd() *cli.Command {
 				if err != nil {
 					return err
 				}
-				if len(refs) == 0 {
+				if len(refs) == 0 && !opts.json {
 					fmt.Println("No sources registered. Add one with 'loadout source add <url>'.")
 					return nil
 				}
@@ -49,54 +57,31 @@ func updateCmd() *cli.Command {
 				}
 			}
 
-			force := cmd.Bool("force-discard")
+			doc := plansDoc{Plans: []planDoc{}}
 			applied := 0
 			for _, name := range names {
 				plan, err := m.PlanUpdate(ctx, name)
 				if err != nil {
 					return err
 				}
-				writes := plan.Changes() > 0 || (force && len(plan.Conflicts) > 0)
-				if plan.UpToDate && !writes && len(plan.Conflicts) == 0 && len(plan.LocallyEdited) == 0 {
-					fmt.Printf("%s: up-to-date at %.10s\n", name, plan.Ref.Commit)
+				if opts.json {
+					doc.Plans = append(doc.Plans, newPlanDoc(plan))
 					continue
 				}
-
-				if plan.UpToDate {
-					fmt.Printf("%s: pin up-to-date at %.10s\n", name, plan.Ref.Commit)
-				} else {
-					fmt.Printf("%s: %.10s → %.10s\n", name, plan.Ref.Commit, plan.NewCommit)
-				}
-				for _, line := range plan.Log {
-					fmt.Printf("    %s\n", line)
-				}
-				printUpdatePlan(plan, force)
-
-				if !writes && plan.UpToDate {
-					continue // report-only: nothing this run may write
-				}
-				if !writes {
-					fmt.Println("  pin moves, no artifact changes")
-				}
-
-				question := fmt.Sprintf("Apply update of %q to the store?", name)
-				if force && len(plan.Conflicts) > 0 {
-					question = fmt.Sprintf("Apply update of %q, DISCARDING local edits to %d skill(s)?", name, len(plan.Conflicts))
-				}
-				if !cmd.Bool("yes") && !promptYes(question) {
-					fmt.Println("  skipped.")
+				if plan.Held {
+					fmt.Printf("%s: held at %s — skipped (run 'loadout source unpin %s' to follow %s again)\n", name, heldLabel(plan.Ref), name, trackedLabel(plan.Ref.Ref))
 					continue
 				}
-				if err := withStoreLock(func() error {
-					if err := snapshotStorePaths("source-update", m.Store.Root, m.UpdateWritePaths(plan, force)); err != nil {
-						return err
-					}
-					return m.ApplyUpdate(plan, force)
-				}); err != nil {
+				ok, err := reviewAndApply(m, plan, opts)
+				if err != nil {
 					return err
 				}
-				applied++
-				fmt.Printf("  applied — pinned at %.10s\n", plan.NewCommit)
+				if ok {
+					applied++
+				}
+			}
+			if opts.json {
+				return writeJSONDoc(os.Stdout, doc)
 			}
 			if applied > 0 {
 				fmt.Println("\nStore updated. Run 'loadout sync' to roll the changes out to your agents.")
@@ -104,6 +89,125 @@ func updateCmd() *cli.Command {
 			return nil
 		},
 	}
+}
+
+// planOptions are the flags 'update' and 'source pin' share.
+type planOptions struct {
+	yes, force, dryRun, json bool
+}
+
+func planOptionsFrom(cmd *cli.Command) (planOptions, error) {
+	o := planOptions{yes: cmd.Bool("yes"), force: cmd.Bool("force-discard"), dryRun: cmd.Bool("dry-run"), json: cmd.Bool("json")}
+	if o.json && !o.dryRun {
+		return o, fmt.Errorf("--json prints a plan and needs --dry-run (it never writes)")
+	}
+	return o, nil
+}
+
+// reviewAndApply prints one source plan (update or pin), asks for
+// confirmation and applies it. Nothing is written without a yes (or --yes),
+// and nothing at all with --dry-run. It reports whether the plan was applied.
+func reviewAndApply(m *source.Manager, plan *source.UpdatePlan, o planOptions) (bool, error) {
+	name := plan.Ref.Name
+	writes := plan.Changes() > 0 || (o.force && len(plan.Conflicts) > 0)
+	moves := plan.MovesLock()
+	if !moves && !writes && len(plan.Conflicts) == 0 && len(plan.LocallyEdited) == 0 {
+		if plan.Target != nil {
+			fmt.Printf("%s: already pinned at %s (%.10s)\n", name, plan.Target.Revision, plan.NewCommit)
+		} else {
+			fmt.Printf("%s: up-to-date at %.10s\n", name, plan.Ref.Commit)
+		}
+		return false, nil
+	}
+	printPlanHeader(plan)
+	for _, line := range plan.Log {
+		fmt.Printf("    %s\n", sanitizeLine(line))
+	}
+	printUpdatePlan(plan, o.force)
+
+	if !writes && !moves {
+		return false, nil // report-only: nothing this run may write
+	}
+	if !writes {
+		fmt.Println("  pin moves, no artifact changes")
+	}
+	if o.dryRun {
+		fmt.Println("  dry run — nothing written.")
+		return false, nil
+	}
+
+	question := fmt.Sprintf("Apply update of %q to the store?", name)
+	if plan.Target != nil {
+		question = fmt.Sprintf("Pin %q at %s and hold it there?", name, plan.Target.Revision)
+	}
+	if o.force && len(plan.Conflicts) > 0 {
+		question = strings.TrimSuffix(question, "?") + fmt.Sprintf(", DISCARDING local edits to %d skill(s)?", len(plan.Conflicts))
+	}
+	if !o.yes && !promptYes(question) {
+		fmt.Println("  skipped.")
+		return false, nil
+	}
+	if err := withStoreLock(func() error {
+		if err := snapshotStorePaths("source-update", m.Store.Root, m.UpdateWritePaths(plan, o.force)); err != nil {
+			return err
+		}
+		return m.ApplyUpdate(plan, o.force)
+	}); err != nil {
+		return false, err
+	}
+	if plan.Target != nil {
+		fmt.Printf("  applied — pinned at %.10s and held; 'loadout update' skips %s until 'loadout source unpin %s'\n", plan.NewCommit, name, name)
+	} else {
+		fmt.Printf("  applied — pinned at %.10s\n", plan.NewCommit)
+	}
+	return true, nil
+}
+
+// printPlanHeader is the plan's first line: where the pin moves and, for a
+// pin, what it moves to and in which direction.
+func printPlanHeader(plan *source.UpdatePlan) {
+	name := plan.Ref.Name
+	var where string
+	if plan.UpToDate {
+		where = fmt.Sprintf("pin up-to-date at %.10s", plan.Ref.Commit)
+	} else {
+		where = fmt.Sprintf("%.10s → %.10s", plan.Ref.Commit, plan.NewCommit)
+	}
+	if t := plan.Target; t != nil {
+		detail := t.Kind + " " + t.Revision
+		if plan.Back > 0 {
+			detail += fmt.Sprintf(", going back %d commit(s)", plan.Back)
+		}
+		where += " (" + detail + ")"
+	}
+	fmt.Printf("%s: %s\n", name, where)
+}
+
+// heldLabel is how a held source is named in messages.
+func heldLabel(r domain.SourceRef) string {
+	if r.HeldAt != "" {
+		return r.HeldAt
+	}
+	return fmt.Sprintf("%.10s", r.Commit)
+}
+
+// trackedLabel names the ref a source follows when not held.
+func trackedLabel(ref string) string {
+	if ref != "" {
+		return ref
+	}
+	return "the default branch"
+}
+
+// sanitizeLine replaces control characters (e.g. terminal escapes in an
+// upstream commit subject) before printing.
+func sanitizeLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return '?'
+		}
+		return r
+	}, s)
 }
 
 // printUpdatePlan renders the three-way classification. Vocabulary is shared
@@ -124,7 +228,14 @@ func printUpdatePlan(plan *source.UpdatePlan, force bool) {
 	for _, sk := range plan.Added {
 		fmt.Printf("  + new skill %s\n", sk.Name)
 	}
+	notAt := map[string]bool{}
+	for _, id := range plan.NotAtTarget {
+		notAt[id] = true
+	}
 	for _, sk := range plan.LocallyEdited {
+		if notAt[sk.LocalID] {
+			continue // reported with the skills the target doesn't have
+		}
 		fmt.Printf("  ! skill %s locally edited — left alone (upstream unchanged)\n", sk.Label())
 	}
 	for _, sk := range plan.Conflicts {
@@ -139,6 +250,17 @@ func printUpdatePlan(plan *source.UpdatePlan, force bool) {
 	}
 	for _, id := range plan.RemovedIDs {
 		fmt.Printf("  - %s no longer upstream (kept in the store, relabeled origin: local)\n", id)
+	}
+	edited := map[string]bool{}
+	for _, sk := range plan.LocallyEdited {
+		edited[sk.LocalID] = true
+	}
+	for _, id := range plan.NotAtTarget {
+		note := ""
+		if edited[id] {
+			note = ", your local edits included"
+		}
+		fmt.Printf("  = %s not in %s, kept (still tracked by %s%s; moving forward again updates it)\n", id, plan.Target.Revision, plan.Ref.Name, note)
 	}
 }
 

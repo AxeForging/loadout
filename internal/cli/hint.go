@@ -46,12 +46,7 @@ func maybeUpdateHint(ctx context.Context, cmd *cli.Command) {
 	if err != nil {
 		return
 	}
-	updates := 0
-	for _, r := range results {
-		if r.HasUpdate {
-			updates++
-		}
-	}
+	updates := countUpdates(results)
 	saveUpdateCache(updates)
 	if updates > 0 {
 		fmt.Printf("\nhint: %d source(s) have updates — run 'loadout update' (or 'loadout check' for details)\n", updates)

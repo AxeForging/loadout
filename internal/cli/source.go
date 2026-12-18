@@ -26,6 +26,13 @@ func newSourceManager(cmd *cli.Command) (*source.Manager, error) {
 	return &source.Manager{Store: s, CacheDir: filepath.Join(data, "sources")}, nil
 }
 
+// pathExists reports whether p names something on disk (an existing local
+// path is never read as owner/repo shorthand).
+func pathExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
 // parseAliases turns repeated --alias upstream=local flags into a map.
 func parseAliases(raw []string) (map[string]string, error) {
 	if len(raw) == 0 {
@@ -70,7 +77,7 @@ func sourceCmd() *cli.Command {
 			{
 				Name:      "add",
 				Usage:     "Register a repository, import its skills, pin the commit",
-				ArgsUsage: "<url>",
+				ArgsUsage: "<url | owner/repo | GitHub/GitLab tree or blob link>",
 				Flags: []cli.Flag{
 					&cli.StringFlag{Name: "name", Usage: "Source name (default: repository basename)"},
 					&cli.StringFlag{Name: "ref", Usage: "Branch or tag (default: remote default branch)"},
@@ -78,18 +85,28 @@ func sourceCmd() *cli.Command {
 					&cli.StringSliceFlag{Name: "alias", Usage: "Import a skill under a different local name: --alias <upstream>=<local> (repeatable); updates keep tracking the real upstream skill"},
 				},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
-					url := cmd.Args().First()
-					if url == "" {
-						return fmt.Errorf("usage: loadout source add <url>")
+					raw := cmd.Args().First()
+					if raw == "" {
+						return fmt.Errorf("usage: loadout source add <url | owner/repo | page link>")
 					}
+					// owner/repo and GitHub/GitLab page links become a plain
+					// URL (+ ref, subdir) first; validation then judges it.
+					exp, err := source.ExpandAdd(raw, cmd.String("ref"), cmd.String("subdir"), pathExists)
+					if err != nil {
+						return err
+					}
+					url := exp.URL
 					// A local repository is pinned by absolute path: a relative
 					// one would mean something else from every other directory.
-					if url == "." || url == ".." || strings.HasPrefix(url, "./") || strings.HasPrefix(url, "../") {
+					if !exp.Expanded && !filepath.IsAbs(url) && (pathExists(url) || url == "." || url == ".." || strings.HasPrefix(url, "./") || strings.HasPrefix(url, "../")) {
 						abs, err := filepath.Abs(url)
 						if err != nil {
 							return err
 						}
 						url = abs
+					}
+					if exp.Expanded {
+						fmt.Println(exp.Describe())
 					}
 					name := cmd.String("name")
 					if name == "" {
@@ -106,8 +123,8 @@ func sourceCmd() *cli.Command {
 					var res source.AddResult
 					if err := withStoreLock(func() error {
 						var addErr error
-						res, addErr = m.Add(ctx, name, url, cmd.String("ref"), cmd.String("subdir"), aliases)
-						return addErr
+						res, addErr = m.Add(ctx, name, url, exp.Ref, exp.Subdir, aliases)
+						return source.ExplainLinkRef(addErr, exp)
 					}); err != nil {
 						return err
 					}
@@ -158,6 +175,7 @@ func sourceCmd() *cli.Command {
 			{
 				Name:  "list",
 				Usage: "List registered sources and their pins",
+				Flags: []cli.Flag{jsonFlag()},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					m, err := newSourceManager(cmd)
 					if err != nil {
@@ -166,6 +184,9 @@ func sourceCmd() *cli.Command {
 					refs, err := m.Lock()
 					if err != nil {
 						return err
+					}
+					if cmd.Bool("json") {
+						return printSourceListJSON(m, refs)
 					}
 					if len(refs) == 0 {
 						fmt.Println("No sources registered. Add one with 'loadout source add <url>'.")
@@ -182,11 +203,18 @@ func sourceCmd() *cli.Command {
 						if err != nil {
 							return err
 						}
-						fmt.Fprintf(w, "%s\t%s\t%s\t%.10s\t%s\t%s\n", r.Name, r.URL, ref, r.Commit, r.Subdir, summarizeStates(states))
+						pinned := fmt.Sprintf("%.10s", r.Commit)
+						if r.Held {
+							pinned += " (held at " + r.HeldAt + ")"
+						}
+						fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Name, r.URL, ref, pinned, r.Subdir, summarizeStates(states))
 					}
 					return w.Flush()
 				},
 			},
+			sourceVersionsCmd(),
+			sourcePinCmd(),
+			sourceUnpinCmd(),
 			{
 				Name:      "remove",
 				Usage:     "Unregister a source (artifacts stay unless --purge)",
@@ -223,4 +251,16 @@ func sourceCmd() *cli.Command {
 			},
 		},
 	}
+}
+
+func printSourceListJSON(m *source.Manager, refs []domain.SourceRef) error {
+	doc := listDoc{Sources: []listSourceDoc{}}
+	for _, r := range refs {
+		states, err := m.SkillStates(r.Name)
+		if err != nil {
+			return err
+		}
+		doc.Sources = append(doc.Sources, newListSourceDoc(r, states))
+	}
+	return writeJSONDoc(os.Stdout, doc)
 }

@@ -691,3 +691,41 @@ func min(a, b int) int {
 	}
 	return b
 }
+
+// The web add takes the same conveniences as 'source add': a page link
+// becomes the repository URL + ref + subdir (git reaches the local upstream
+// through a url.insteadOf rewrite, so no network), and the stored URL is
+// the expanded one. Hostile links are refused before git runs.
+func TestAPI_SourcesAdd_ExpandsPageLinksAndRefusesHostileOnes(t *testing.T) {
+	h := newTestServerWithSources(t).Handler()
+	upstream := makeUpstream(t)
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	rewrite := "[url \"" + upstream + "\"]\n\tinsteadOf = https://github.com/acme/team-skills\n"
+	if err := os.WriteFile(cfg, []byte(rewrite), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+
+	for _, link := range []string{
+		"https://github.com/acme/team-skills/tree/main/%2e%2e",
+		"https://github.com/acme/team-skills/tree/-upload-pack=id/x",
+		"https://tok@github.com/acme/team-skills/tree/main/x",
+	} {
+		rec, out := doJSON(t, h, "POST", "/api/sources/add", map[string]string{"name": "evil", "url": link})
+		msg, _ := out["error"].(string)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(msg, "refused link") {
+			t.Errorf("sources/add %q = %d %q, want 400 refused link", link, rec.Code, msg)
+		}
+	}
+
+	rec, out := doJSON(t, h, "POST", "/api/sources/add", map[string]string{
+		"name": "team", "url": "https://github.com/acme/team-skills/blob/main/code-review/SKILL.md",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sources/add link = %d: %s", rec.Code, rec.Body)
+	}
+	ref := out["ref"].(map[string]any)
+	if ref["url"] != "https://github.com/acme/team-skills" || ref["ref"] != "main" || ref["subdir"] != "code-review" {
+		t.Errorf("ref = %v, want the expanded URL, ref main, subdir code-review", ref)
+	}
+}
