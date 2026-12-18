@@ -92,7 +92,8 @@ func expandInput(raw string, isLocalPath func(string) bool) (Expansion, error) {
 		return Expansion{}, nil // a repository URL or another page: untouched
 	}
 	if u.User != nil {
-		return Expansion{}, refusedLink(raw, "holds credentials; git uses your credential helper or ssh key, never a URL")
+		u.User = nil // never repeat the secret in a message
+		return Expansion{}, refusedLink(u.String(), "holds credentials; git uses your credential helper or ssh key, never a URL")
 	}
 	if host == "gitlab.com" && repoEnd < 2 {
 		return Expansion{}, refusedLink(raw, "a GitLab project needs a group and a repository")

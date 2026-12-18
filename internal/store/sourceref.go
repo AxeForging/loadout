@@ -67,7 +67,8 @@ func validateSchemeURL(raw, scheme string) error {
 	// (https://<token>@host); over ssh a bare user (git@) is fine, a password
 	// is not.
 	if _, hasPassword := u.User.Password(); hasPassword || (u.User != nil && scheme != "ssh") {
-		return refusedURL(raw, "contains credentials, which would be saved in the shared lock file (use a git credential helper or the ssh form)")
+		u.User = nil // the message reaches terminals and logs: never repeat the secret
+		return refusedURL(u.String(), "contains credentials, which would be saved in the shared lock file (use a git credential helper or the ssh form)")
 	}
 	switch scheme {
 	case "https", "ssh":

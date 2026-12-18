@@ -216,3 +216,22 @@ func TestIsLocalSourceURL(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateSourceURL_RefusalDoesNotRepeatTheCredential(t *testing.T) {
+	for _, url := range []string{
+		"https://ghp_SECRETTOKEN@github.com/acme/skills",
+		"https://me:SECRETTOKEN@github.com/acme/skills",
+		"ssh://git:SECRETTOKEN@github.com/acme/skills.git",
+	} {
+		err := ValidateSourceURL(url)
+		if err == nil {
+			t.Fatalf("ValidateSourceURL(%q) accepted, want refused", url)
+		}
+		if strings.Contains(err.Error(), "SECRETTOKEN") {
+			t.Errorf("the refusal repeats the credential (it ends up in terminals and logs): %v", err)
+		}
+		if !strings.Contains(err.Error(), "github.com/acme/skills") {
+			t.Errorf("the refusal should still name the repository: %v", err)
+		}
+	}
+}

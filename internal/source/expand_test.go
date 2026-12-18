@@ -164,6 +164,9 @@ func TestExpandAdd_RefusesHostileLinks(t *testing.T) {
 		if !strings.Contains(err.Error(), why) || !strings.Contains(err.Error(), "refused link") {
 			t.Errorf("ExpandAdd(%q) error %q should say 'refused link' and %q", in, err, why)
 		}
+		if why == "credentials" && strings.Contains(err.Error(), "tok") {
+			t.Errorf("ExpandAdd(%q) error repeats the credential: %q", in, err)
+		}
 	}
 }
 
