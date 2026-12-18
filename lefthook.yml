@@ -36,8 +36,9 @@ pre-push:
       run: scripts/hook.sh pre-push 10 structlint validate
 
     dupehound:
-      # Only clones touching lines changed since origin/main, as CI's gauntlet scopes them.
-      run: scripts/hook.sh pre-push 20 dupehound scan --quiet --since origin/main --top 10
+      # Fails only on duplicated code that is not in .dupehound-baseline.json (what existed when it
+      # was written). Fix the copy, or accept it: dupehound scan --write-baseline .dupehound-baseline.json
+      run: scripts/hook.sh pre-push 20 dupehound scan --quiet --baseline .dupehound-baseline.json --top 10
 
     govulncheck:
       # Fails only on a vulnerable dependency loadout calls; standard-library findings wait for

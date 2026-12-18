@@ -405,6 +405,10 @@ nixpkgs no longer builds for Intel Macs, which use the plain-Go path below.
 with a one-line note, any check whose tool is missing; CI still runs it.
 `make build-web` needs Node and pnpm.
 
+The pre-push hook fails on duplicated code that isn't in `.dupehound-baseline.json`
+(what existed when it was written). Fix the copy, or accept it by rewriting the file:
+`dupehound scan --write-baseline .dupehound-baseline.json`.
+
 ```bash
 make build              # build bin/loadout
 make test               # unit tests (race)
