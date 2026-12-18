@@ -67,12 +67,18 @@ func TestRule_UnreferencedFile_OneFindingPerSkill(t *testing.T) {
 		name, file, msg string
 		extra           []string
 	}{
-		{"one file names it", "notes.txt", "notes.txt is never mentioned",
-			[]string{"notes.txt", "x"}},
-		{"three files are listed", "a.txt", "3 files are never mentioned, e.g. a.txt, b.txt, c.txt",
-			[]string{"c.txt", "x", "a.txt", "x", "b.txt", "x"}},
-		{"many files show the first three", "a.txt", "5 files are never mentioned, e.g. a.txt, b.txt, c.txt",
-			[]string{"e.txt", "x", "d.txt", "x", "c.txt", "x", "a.txt", "x", "b.txt", "x"}},
+		{
+			"one file names it", "notes.txt", "notes.txt is never mentioned",
+			[]string{"notes.txt", "x"},
+		},
+		{
+			"three files are listed", "a.txt", "3 files are never mentioned, e.g. a.txt, b.txt, c.txt",
+			[]string{"c.txt", "x", "a.txt", "x", "b.txt", "x"},
+		},
+		{
+			"many files show the first three", "a.txt", "5 files are never mentioned, e.g. a.txt, b.txt, c.txt",
+			[]string{"e.txt", "x", "d.txt", "x", "c.txt", "x", "a.txt", "x", "b.txt", "x"},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
