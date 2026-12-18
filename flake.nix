@@ -25,7 +25,8 @@
 
       # AxeForging tools are not in nixpkgs: pinned release binaries, checked against the
       # SHA-256s each release publishes in checksums.txt. Static Go binaries, nothing to patch.
-      release = pkgs: { name, version, hashes, binary ? (platform: "${name}-${platform}") }:
+      release = pkgs: { name, version, hashes, binary ? (platform: "${name}-${platform}"),
+                        asset ? (platform: "${name}-${platform}.tar.gz") }:
         let
           platform = {
             x86_64-linux = "linux-amd64";
@@ -38,7 +39,7 @@
           pname = name;
           inherit version;
           src = pkgs.fetchurl {
-            url = "https://github.com/AxeForging/${name}/releases/download/v${version}/${name}-${platform}.tar.gz";
+            url = "https://github.com/AxeForging/${name}/releases/download/v${version}/${asset platform}";
             sha256 = hashes.${platform};
           };
           sourceRoot = ".";
@@ -47,24 +48,38 @@
 
       structlint = pkgs: release pkgs {
         name = "structlint";
-        version = "0.6.0";
+        version = "0.7.0";
         binary = _: "structlint"; # its archive holds a plain `structlint`
         hashes = {
-          linux-amd64 = "c886a8443b50cb87d5fff70fddc95699667d2f44f6686301834cc78aa9e54814";
-          linux-arm64 = "ca982ae0f2220bb327061aff1cd07597ac03b754767d5fb68023c97d8d8f8d19";
-          darwin-amd64 = "5b99399792af9c6b11da3b844fbf14adaa8328362813748c7d3b11ed3ba95f37";
-          darwin-arm64 = "a47e825255b248eea35ddf0f384e1f909758423a197035088d2b12c85d83b35d";
+          linux-amd64 = "6a663a3d9d724b0239a00d671268d26a51484df9884b1e8d7fe49deeeb0c070e";
+          linux-arm64 = "6c8184de4615840e676a65e1749ae0fd256c5a6099af8754438660aed4b827d1";
+          darwin-amd64 = "9d14fc05d0bfd83f8f2cb8d3ece7210a2bc1e2d901674dbebf60a57a6457df00";
+          darwin-arm64 = "1384db92be975e57b628353e3f07c0266abf13ecd20916c4c18ffd3c895d0e3a";
         };
       };
 
       dupehound = pkgs: release pkgs {
         name = "dupehound";
-        version = "0.1.0";
+        version = "0.3.1";
         hashes = {
-          linux-amd64 = "59fabfe745cbe6ba2fff3bacf3ba6b784476207a750956fb054e96acc0508f38";
-          linux-arm64 = "92ce63cf130b9be87a9c9144182b31d9ebe85aa63e1cb8c711ca314ba7f4aaf5";
-          darwin-amd64 = "c0a5bfdab068bd1b0c965a65e592d22fe603fcd0562cb31485fa1ddbfd635780";
-          darwin-arm64 = "99867ae0ccb57dd693a0c390aa304eca7dd22aeb87168b93b8a8409ef40ffe50";
+          linux-amd64 = "44a6e966b74803cd9ef69abc34185a079d1e9369a9e3a6a4addefb7aeb98a9a7";
+          linux-arm64 = "58f326278593187c18ffffbd2a6113fe74a7aace18dca8ae453608c75f90cf4a";
+          darwin-amd64 = "d798506fc42f98005422a43868d0d1e347eabd6b975e294939287dd9c51d0bb0";
+          darwin-arm64 = "c5e120c2ec9d6c19bf1f4b3472fa2a6003cbec2f5b448c323ade6b20413d93b4";
+        };
+      };
+
+      # The version AxeForging/gauntlet@v0.1.0 (CI's action) builds and runs.
+      gauntlet = pkgs: release pkgs rec {
+        name = "gauntlet";
+        version = "0.1.0";
+        asset = platform: "gauntlet_${version}_${builtins.replaceStrings [ "-" ] [ "_" ] platform}.tar.gz";
+        binary = _: "gauntlet";
+        hashes = {
+          linux-amd64 = "ec82bc4326291b47fac45f4133cd4802c0ab9fef02bfcce904e76d5560074c85";
+          linux-arm64 = "56622c315b39f18f85c8e080ce989ae9cbeb5263dd4d2d76e8e160e0842a8167";
+          darwin-amd64 = "96e35ee10fc3ff271b4a433ae15520bd52db4fa2e737c2bc433e198231578a7c";
+          darwin-arm64 = "e73f3d6d74e9fe83b60217284a213922a66fd8c4cfdd5890a0e82a8690efc622";
         };
       };
     in
@@ -74,7 +89,8 @@
           packages = with pkgs; [
             go golangci-lint gofumpt gotools
             nodejs_24 (pnpm10 pkgs)
-            lefthook (structlint pkgs) (dupehound pkgs)
+            lefthook (structlint pkgs) (dupehound pkgs) (gauntlet pkgs)
+            gitleaks shellcheck actionlint
             goreleaser git gh
           ];
 
