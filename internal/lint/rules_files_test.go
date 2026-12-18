@@ -26,7 +26,7 @@ func TestRule_BrokenReference(t *testing.T) {
 }
 
 func TestRule_SecretLookingFile(t *testing.T) {
-	for _, f := range []string{".env", ".env.local", "credentials.json", "Credentials", "server.pem", "tls.key", "id_ed25519", "deep/id_rsa"} {
+	for _, f := range []string{".env", ".env.local", ".env.production", ".env.example.local", "credentials.json", "Credentials", "server.pem", "tls.key", "id_ed25519", "deep/id_rsa"} {
 		t.Run(f, func(t *testing.T) {
 			got := ruleHits(Run(one(skill("a", good("a")+"See "+f+".\n", f, "x")), DefaultConfig()), "a", "secret-looking-file")
 			if len(got) != 1 || got[0].Severity != Error || got[0].File != f {
@@ -34,7 +34,7 @@ func TestRule_SecretLookingFile(t *testing.T) {
 			}
 		})
 	}
-	for _, f := range []string{"envelope.md", "id_ed25519.pub", "keys.md", "scripts/env.sh"} {
+	for _, f := range []string{"envelope.md", "id_ed25519.pub", "keys.md", "scripts/env.sh", ".env.example", ".env.sample", ".env.template", "deep/.env.dist", ".ENV.Example"} {
 		t.Run("ok "+f, func(t *testing.T) {
 			if got := ruleHits(Run(one(skill("a", good("a")+"See "+f+".\n", f, "x")), DefaultConfig()), "a", "secret-looking-file"); len(got) != 0 {
 				t.Fatalf("%s flagged: %+v", f, got)

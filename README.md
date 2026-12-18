@@ -161,7 +161,7 @@ go-fmt (skill, local)
 | `body-long` | warn | `SKILL.md` over 500 lines |
 | `broken-reference` | error | a relative link, or a backticked path under one of the skill's folders (or `scripts/`, `references/`, `assets/`, …), names a file that isn't there, or climbs out of the folder. A link to a sibling skill (`../other-skill/SKILL.md`) is fine when that skill is linted too (in the store, or beside it under `--path`), a warning when it isn't here |
 | `unreferenced-file` | warn | files nothing points an agent to: `SKILL.md` never mentions them, nor their folder, nor a markdown file it mentions (followed all the way), nor a script it mentions (one level; by path or base name). One finding per skill, naming the first few (`evals/` is exempt) |
-| `secret-looking-file` | error | `.env*`, `credentials*`, `*.pem`, `*.key`, SSH private keys in the skill folder |
+| `secret-looking-file` | error | `.env*` (not the `.env.example`, `.sample`, `.template`, `.dist` placeholders), `credentials*`, `*.pem`, `*.key`, SSH private keys in the skill folder |
 | `duplicate-description` | warn | two skills with the same description (case and spacing ignored); an exact copy (same `SKILL.md`) is reported once, as "identical to …", not also as `near-duplicate` |
 | `near-duplicate` | warn | two skills whose bodies share at least 80% of their words — a heuristic |
 | `reserved-name` | warn | the name shadows a built-in agent command |

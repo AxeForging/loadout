@@ -46,10 +46,18 @@ func checkSecrets(p *parsed, _ Config, sev Severity) {
 	}
 }
 
+// envPlaceholders are the conventional names of an .env file that holds
+// placeholders for people to copy, not secrets.
+var envPlaceholders = map[string]bool{
+	".env.example": true, ".env.sample": true, ".env.template": true, ".env.dist": true,
+}
+
 // secretLooking names why a file name looks like it holds a secret, or "".
 func secretLooking(base string) string {
 	b := strings.ToLower(base)
 	switch {
+	case envPlaceholders[b]:
+		return ""
 	case strings.HasPrefix(b, ".env"):
 		return "an .env file"
 	case strings.HasPrefix(b, "credentials"):
