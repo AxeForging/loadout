@@ -1,0 +1,22 @@
+{
+  "artifacts": [
+    {
+      "artifact": "review",
+      "kind": "skill",
+      "agent": "claude-code",
+      "state": "in-sync"
+    },
+    {
+      "artifact": "conventions",
+      "kind": "instruction",
+      "agent": "claude-code",
+      "state": "drifted-local"
+    }
+  ],
+  "skipped": [
+    {
+      "agent": "codex",
+      "reason": "not installed"
+    }
+  ]
+}

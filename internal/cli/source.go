@@ -158,6 +158,7 @@ func sourceCmd() *cli.Command {
 			{
 				Name:  "list",
 				Usage: "List registered sources and their pins",
+				Flags: []cli.Flag{jsonFlag()},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					m, err := newSourceManager(cmd)
 					if err != nil {
@@ -166,6 +167,9 @@ func sourceCmd() *cli.Command {
 					refs, err := m.Lock()
 					if err != nil {
 						return err
+					}
+					if cmd.Bool("json") {
+						return printSourceListJSON(m, refs)
 					}
 					if len(refs) == 0 {
 						fmt.Println("No sources registered. Add one with 'loadout source add <url>'.")
@@ -182,11 +186,18 @@ func sourceCmd() *cli.Command {
 						if err != nil {
 							return err
 						}
-						fmt.Fprintf(w, "%s\t%s\t%s\t%.10s\t%s\t%s\n", r.Name, r.URL, ref, r.Commit, r.Subdir, summarizeStates(states))
+						pinned := fmt.Sprintf("%.10s", r.Commit)
+						if r.Held {
+							pinned += " (held at " + r.HeldAt + ")"
+						}
+						fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Name, r.URL, ref, pinned, r.Subdir, summarizeStates(states))
 					}
 					return w.Flush()
 				},
 			},
+			sourceVersionsCmd(),
+			sourcePinCmd(),
+			sourceUnpinCmd(),
 			{
 				Name:      "remove",
 				Usage:     "Unregister a source (artifacts stay unless --purge)",
@@ -223,4 +234,16 @@ func sourceCmd() *cli.Command {
 			},
 		},
 	}
+}
+
+func printSourceListJSON(m *source.Manager, refs []domain.SourceRef) error {
+	doc := listDoc{Sources: []listSourceDoc{}}
+	for _, r := range refs {
+		states, err := m.SkillStates(r.Name)
+		if err != nil {
+			return err
+		}
+		doc.Sources = append(doc.Sources, newListSourceDoc(r, states))
+	}
+	return writeJSONDoc(os.Stdout, doc)
 }
