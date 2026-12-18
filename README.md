@@ -391,11 +391,25 @@ See [ROADMAP.md](ROADMAP.md) — all adapters, external skill sources, shareable
 
 ## Development
 
+**With Nix (recommended):** install [Nix](https://nixos.org/download) and
+[direnv](https://direnv.net), clone, then `direnv allow` (or `nix develop`
+without direnv). The flake's dev shell brings the exact toolchain CI uses (Go,
+golangci-lint, gofumpt, goimports, Node, pnpm, lefthook, structlint, dupehound,
+gauntlet, gitleaks, shellcheck, actionlint, goreleaser, gh) and installs the git
+hooks. Versions are pinned in `flake.lock`; bump them with `nix flake update` in a PR
+of its own.
+
+**With only Go:** `make build` and `make test` need nothing else. Hooks
+(`go install github.com/evilmartians/lefthook@latest && lefthook install`) skip,
+with a one-line note, any check whose tool is missing; CI still runs it.
+`make build-web` needs Node and pnpm.
+
 ```bash
 make build              # build bin/loadout
 make test               # unit tests (race)
 make test-integration   # end-to-end CLI tests against a temp HOME
 make ci                 # tidy + lint + test + build
+make gauntlet           # the PR's quality gates against origin/main (Nix shell)
 ```
 
 ## License
