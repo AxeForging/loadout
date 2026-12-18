@@ -110,6 +110,11 @@ func TestValidateSourceRef_NamesTheSourceAndChecksEveryField(t *testing.T) {
 		"ref":    func(r *domain.SourceRef) { r.Ref = "--upload-pack=id" },
 		"commit": func(r *domain.SourceRef) { r.Commit = "--output=/tmp/x" },
 		"subdir": func(r *domain.SourceRef) { r.Subdir = "../../outside" },
+		// previous is a commit hash from a shared file: same rule as commit.
+		"previous":       func(r *domain.SourceRef) { r.Previous = "--output=/tmp/x" },
+		"short previous": func(r *domain.SourceRef) { r.Previous = "abc1234" },
+		"heldAt":         func(r *domain.SourceRef) { r.HeldAt = "-x" },
+		"heldAt escape":  func(r *domain.SourceRef) { r.HeldAt = "v1\x1b[2J" },
 	}
 	for field, mutate := range bad {
 		r := good
@@ -133,6 +138,60 @@ func TestValidateSourceRef_NamesTheSourceAndChecksEveryField(t *testing.T) {
 		r.Subdir = subdir
 		if err := ValidateSourceRef(r); err == nil {
 			t.Errorf("subdir %q accepted", subdir)
+		}
+	}
+}
+
+func TestValidateSourceRef_AcceptsHoldAndPreviousPin(t *testing.T) {
+	r := domain.SourceRef{
+		Name: "team", URL: "https://github.com/acme/skills.git", Commit: strings.Repeat("a", 40),
+		Held: true, HeldAt: "v1.2.0", Previous: strings.Repeat("c", 40),
+	}
+	if err := ValidateSourceRef(r); err != nil {
+		t.Fatalf("a held source with a previous pin should be accepted: %v", err)
+	}
+}
+
+func TestValidateRevision_AcceptsTagsBranchesAndCommitPrefixes(t *testing.T) {
+	for _, rev := range []string{"v1.2.0", "main", "release/2026-q1", "abc1", "0123456789abcdef0123456789abcdef01234567", "ABCDEF12"} {
+		if err := ValidateRevision(rev); err != nil {
+			t.Errorf("ValidateRevision(%q) = %v, want accepted", rev, err)
+		}
+	}
+}
+
+func TestValidateRevision_RefusesOptionsControlCharactersAndRevisionSyntax(t *testing.T) {
+	cases := map[string]string{
+		"":                       "required",
+		"-x":                     "starts with '-'",
+		"--output=/tmp/x":        "starts with '-'",
+		"--upload-pack=touch x":  "whitespace",
+		"v1\x00":                 "control",
+		"v1\x1b[2J":              "control",
+		"v1 v2":                  "whitespace",
+		"HEAD~1":                 "~",
+		"main^":                  "~",
+		"HEAD@{1}":               "@{",
+		"a..b":                   "not a valid",
+		"refs/tags/x:refs/x":     "~",
+		strings.Repeat("a", 300): "longer than 255",
+	}
+	for rev, want := range cases {
+		err := ValidateRevision(rev)
+		if err == nil {
+			t.Errorf("ValidateRevision(%q) accepted, want refused", rev)
+			continue
+		}
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("ValidateRevision(%q) = %q, want it to mention %q", rev, err, want)
+		}
+	}
+}
+
+func TestIsCommitPrefix(t *testing.T) {
+	for rev, want := range map[string]bool{"abc1": true, "ABC123": true, "abc": false, "v1.0": false, "abcg": false, strings.Repeat("a", 64): true, strings.Repeat("a", 65): false} {
+		if got := IsCommitPrefix(rev); got != want {
+			t.Errorf("IsCommitPrefix(%q) = %v, want %v", rev, got, want)
 		}
 	}
 }

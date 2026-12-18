@@ -133,6 +133,12 @@ type SourceRef struct {
 	Commit string `yaml:"commit"               json:"commit"`
 	// Subdir limits discovery to a subdirectory of the repository.
 	Subdir string `yaml:"subdir,omitempty"     json:"subdir,omitempty"`
+	// Held marks a source moved with 'loadout source pin': update skips it.
+	Held bool `yaml:"held,omitempty"       json:"held,omitempty"`
+	// HeldAt is the revision the person asked for (tag, branch or commit), for messages.
+	HeldAt string `yaml:"heldAt,omitempty"     json:"heldAt,omitempty"`
+	// Previous is the commit pinned before the last update or pin.
+	Previous string `yaml:"previous,omitempty"   json:"previous,omitempty"`
 }
 
 // OriginSource formats the artifact origin for a named source.
