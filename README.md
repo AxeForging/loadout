@@ -397,7 +397,8 @@ without direnv). The flake's dev shell brings the exact toolchain CI uses (Go,
 golangci-lint, gofumpt, goimports, Node, pnpm, lefthook, structlint, dupehound,
 gauntlet, gitleaks, shellcheck, actionlint, goreleaser, gh) and installs the git
 hooks. Versions are pinned in `flake.lock`; bump them with `nix flake update` in a PR
-of its own.
+of its own. The shell covers Linux (x86_64, arm64) and Apple Silicon Macs;
+nixpkgs no longer builds for Intel Macs, which use the plain-Go path below.
 
 **With only Go:** `make build` and `make test` need nothing else. Hooks
 (`go install github.com/evilmartians/lefthook@latest && lefthook install`) skip,
