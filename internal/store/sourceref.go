@@ -62,6 +62,13 @@ func validateSchemeURL(raw, scheme string) error {
 		return refusedURL(raw, "not a valid URL")
 	}
 	host := u.Hostname()
+	// The URL is saved in sources.lock.yaml, which teams and bundles share: a
+	// token in it would leak. Over http(s) any userinfo is a credential
+	// (https://<token>@host); over ssh a bare user (git@) is fine, a password
+	// is not.
+	if _, hasPassword := u.User.Password(); hasPassword || (u.User != nil && scheme != "ssh") {
+		return refusedURL(raw, "contains credentials, which would be saved in the shared lock file (use a git credential helper or the ssh form)")
+	}
 	switch scheme {
 	case "https", "ssh":
 		if host == "" || strings.HasPrefix(host, "-") {

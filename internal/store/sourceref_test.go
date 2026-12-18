@@ -54,6 +54,12 @@ func TestValidateSourceURL_RefusesOptionsCommandTransportsAndUnsafeForms(t *test
 		"https://github.com/acme/\nskills":  "control",
 		"https://github.com/acme/sk ills":   "whitespace",
 		"https://github.com/acme/\x00":      "control",
+		// A token in the URL would be saved in the lock file teams share.
+		"https://ghp_abc123@github.com/acme/skills":     "credentials",
+		"https://oauth2:tok@gitlab.com/acme/skills.git": "credentials",
+		"https://me:pw@github.com/acme/skills":          "credentials",
+		"http://me:pw@localhost/skills.git":             "credentials",
+		"ssh://git:secret@github.com/acme/skills.git":   "credentials",
 	}
 	for url, want := range cases {
 		err := ValidateSourceURL(url)

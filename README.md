@@ -210,7 +210,7 @@ The shorthand and page links are conveniences of `source add`: they are turned i
 
 Private https sources use git's own credentials. When git fails to authenticate, the error ends with one hint: for `github.com` with `gh` installed, run ``gh auth setup-git`` once so git uses your gh login; otherwise configure a git credential helper or use the ssh form of the URL. loadout never asks `gh` for a token and stores nothing.
 
-Refused: `git://` (plain text, unauthenticated), `http://` to other hosts, `<transport>::` forms such as `ext::`/`fd::` (they run commands), and any URL, `--ref` or `--subdir` that starts with `-`, holds whitespace or control characters, or (for `--subdir`) leaves the repository. git itself only gets `https`, `ssh`, `http` and `file` transports (`GIT_ALLOW_PROTOCOL`). A link inside an upstream skill is copied as content only when it points at a file inside that skill; a link to anything outside it (think `~/.ssh/id_rsa`) refuses the import.
+Refused: `git://` (plain text, unauthenticated), `http://` to other hosts, a URL with a token or password in it (`https://<token>@host/…`: it would be saved in the lock file your team shares; use a credential helper or the ssh form), `<transport>::` forms such as `ext::`/`fd::` (they run commands), and any URL, `--ref` or `--subdir` that starts with `-`, holds whitespace or control characters, or (for `--subdir`) leaves the repository. git itself only gets `https`, `ssh`, `http` and `file` transports (`GIT_ALLOW_PROTOCOL`). A link inside an upstream skill is copied as content only when it points at a file inside that skill; a link to anything outside it (think `~/.ssh/id_rsa`) refuses the import.
 
 ### Updates never eat your edits — three-way classification
 
