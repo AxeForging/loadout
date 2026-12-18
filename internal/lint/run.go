@@ -10,8 +10,10 @@ import (
 // the whole store and narrow the report with Only.
 func Run(targets []Target, cfg Config) Report {
 	ps := make([]*parsed, len(targets))
+	sibs := newSiblings(targets)
 	for i := range targets {
 		p := parse(&targets[i])
+		p.sibs = sibs
 		for _, r := range rules {
 			if (r.Commands || p.t.Kind == domain.KindSkill) && cfg.Enabled(r.ID) {
 				r.check(p, cfg, r.Severity)

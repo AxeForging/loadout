@@ -32,7 +32,8 @@ type parsed struct {
 	body     string
 	bodyLine int // 1-based line number of the body's first line
 
-	files []string // every file in the artifact, sorted
+	files []string  // every file in the artifact, sorted
+	sibs  *siblings // the other skills of the run, for ../<name>/ links
 
 	findings []Finding
 }

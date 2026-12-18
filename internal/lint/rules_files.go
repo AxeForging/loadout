@@ -14,10 +14,27 @@ func checkRefs(p *parsed, _ Config, sev Severity) {
 		seen[r.path] = true
 		switch {
 		case r.outside:
-			p.add("broken-reference", sev, r.line, "%s points outside the skill folder", r.path)
+			checkOutside(p, r, sev)
 		case !exists(p.files, r.path):
 			p.add("broken-reference", sev, r.line, "%s is not in the skill folder", r.path)
 		}
+	}
+}
+
+// checkOutside judges a reference that leaves the skill folder: a link to
+// a sibling skill (../<name>/…) is fine when that skill is linted too, a
+// warning when it isn't here; any other way out is an error.
+func checkOutside(p *parsed, r ref, sev Severity) {
+	name, rest, ok := siblingRef(r.path)
+	if !ok {
+		p.add("broken-reference", sev, r.line, "%s points outside the skill folder", r.path)
+		return
+	}
+	switch sib := p.sibs.find(p.t, name); {
+	case sib == nil:
+		p.add("broken-reference", Warn, r.line, "links to skill %s, which is not here", name)
+	case !hasFile(sib, rest):
+		p.add("broken-reference", sev, r.line, "%s is not in skill %s", rest, name)
 	}
 }
 

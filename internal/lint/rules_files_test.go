@@ -1,6 +1,9 @@
 package lint
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestRule_BrokenReference(t *testing.T) {
 	body := func(s string) string { return md("a", goodDesc, s+"\n") }
@@ -9,7 +12,8 @@ func TestRule_BrokenReference(t *testing.T) {
 		{name: "link to a missing file", targets: one(skill("a", body("See [ref](reference.md)."))), hits: 1, sev: Error, line: 6},
 		{name: "link with ./ and an anchor", targets: one(skill("a", body("See [ref](./reference.md#setup)."), "reference.md", "x")), hits: 0},
 		{name: "link to an existing folder", targets: one(skill("a", body("See [scripts](scripts/)."), "scripts/run.sh", "x")), hits: 0},
-		{name: "link outside the skill folder", targets: one(skill("a", body("See [other](../other/SKILL.md)."))), hits: 1},
+		{name: "link climbing two folders up", targets: one(skill("a", body("See [x](../../x.md)."))), hits: 1, sev: Error},
+		{name: "link to the parent folder itself", targets: one(skill("a", body("See [up](..)."))), hits: 1, sev: Error},
 		{name: "URLs, anchors and absolute paths are not judged", targets: one(skill("a", body("[a](https://x.io/a.md) [b](#steps) [c](/etc/hosts) [d](mailto:x@y.z)"))), hits: 0},
 		{name: "backticked path to an existing file", targets: one(skill("a", body("Run `scripts/run.sh`."), "scripts/run.sh", "x")), hits: 0},
 		{name: "backticked path to a missing file", targets: one(skill("a", body("Run `scripts/missing.sh`."))), hits: 1},
@@ -36,5 +40,36 @@ func TestRule_SecretLookingFile(t *testing.T) {
 				t.Fatalf("%s flagged: %+v", f, got)
 			}
 		})
+	}
+}
+
+// pathSkill is a skill found by --path at rel under the root.
+func pathSkill(rel, skillMD string, extra ...string) Target {
+	t := skill(rel[strings.LastIndex(rel, "/")+1:], skillMD, extra...)
+	t.Origin, t.Path = "path", rel
+	return t
+}
+
+func TestRule_BrokenReference_SiblingSkills(t *testing.T) {
+	link := func(id, target string) string { return md(id, goodDesc, "See [it]("+target+").\n") }
+	runRuleCases(t, "broken-reference", []ruleCase{
+		{name: "sibling skill in the store", targets: one(
+			skill("a", link("a", "../b/SKILL.md")), skill("b", good("b"))), hits: 0},
+		{name: "sibling skill folder", targets: one(
+			skill("a", link("a", "../b/")), skill("b", good("b"))), hits: 0},
+		{name: "store sibling found by ID wherever it is stored", targets: one(
+			skill("a", link("a", "../b/SKILL.md")), func() Target { b := skill("b", good("b")); b.Path = "vendor/b"; return b }()), hits: 0},
+		{name: "sibling under --path in the same parent folder", targets: one(
+			pathSkill("group/a", link("a", "../b/SKILL.md")), pathSkill("group/b", good("b"))), hits: 0},
+		{name: "a file the sibling does not have is an error", targets: one(
+			skill("a", link("a", "../b/missing.md")), skill("b", good("b"))), hits: 1, sev: Error},
+		{name: "sibling not here is a warning", targets: one(
+			skill("a", link("a", "../gateway-workers/SKILL.md"))), hits: 1, sev: Warn},
+		{name: "under --path a skill in another parent folder is not a sibling", targets: one(
+			pathSkill("group/a", link("a", "../b/SKILL.md")), pathSkill("other/b", good("b"))), hits: 1, sev: Warn},
+	})
+	got := ruleHits(Run(one(skill("a", link("a", "../gateway-workers/SKILL.md"))), DefaultConfig()), "a", "broken-reference")
+	if len(got) != 1 || got[0].Message != "links to skill gateway-workers, which is not here" {
+		t.Fatalf("missing sibling: %+v", got)
 	}
 }

@@ -159,7 +159,7 @@ go-fmt (skill, local)
 | `description-no-trigger` | warn | the description never says *when* ("when", "use this", "use for", "whenever", "before", "after") — a heuristic |
 | `body-empty` | error | nothing after the frontmatter |
 | `body-long` | warn | `SKILL.md` over 500 lines |
-| `broken-reference` | error | a relative link, or a backticked path under one of the skill's folders (or `scripts/`, `references/`, `assets/`, …), names a file that isn't there |
+| `broken-reference` | error | a relative link, or a backticked path under one of the skill's folders (or `scripts/`, `references/`, `assets/`, …), names a file that isn't there, or climbs out of the folder. A link to a sibling skill (`../other-skill/SKILL.md`) is fine when that skill is linted too (in the store, or beside it under `--path`), a warning when it isn't here |
 | `unreferenced-file` | warn | files nothing points an agent to: `SKILL.md` never mentions them, nor their folder, nor a markdown file it mentions (followed all the way), nor a script it mentions (one level; by path or base name). One finding per skill, naming the first few (`evals/` is exempt) |
 | `secret-looking-file` | error | `.env*`, `credentials*`, `*.pem`, `*.key`, SSH private keys in the skill folder |
 | `duplicate-description` | warn | two skills with the same description (case and spacing ignored) |
