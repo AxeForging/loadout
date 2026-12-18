@@ -16,8 +16,12 @@ import (
 // says: no credential prompts, and only these transports (never ext::, fd::
 // or another command-running remote helper). URLs are validated before they
 // get here (store.ValidateSourceURL); this is the second line of defence.
+//
+// LC_ALL=C keeps git's messages in English whatever the person's locale, so
+// the failures loadout explains (authentication, a missing ref) are
+// recognised; file content and commit subjects are bytes and unaffected.
 func gitEnv() []string {
-	return append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=https:ssh:http:file")
+	return append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=https:ssh:http:file", "LC_ALL=C")
 }
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
@@ -68,7 +72,7 @@ func cloneFresh(ctx context.Context, url, ref, dir string) (string, error) {
 	}
 	args = append(args, "--", url, dir)
 	if _, err := git(ctx, "", args...); err != nil {
-		return "", err
+		return "", withAuthHint(err, url)
 	}
 	return git(ctx, dir, "rev-parse", "HEAD")
 }
@@ -88,7 +92,7 @@ func cloneFull(ctx context.Context, url, ref, dir string) (string, error) {
 	}
 	args = append(args, "--", url, dir)
 	if _, err := git(ctx, "", args...); err != nil {
-		return "", err
+		return "", withAuthHint(err, url)
 	}
 	return git(ctx, dir, "rev-parse", "HEAD")
 }
@@ -101,7 +105,7 @@ func lsRemote(ctx context.Context, url, ref string) (string, error) {
 	}
 	out, err := git(ctx, "", "ls-remote", "--", url, target)
 	if err != nil {
-		return "", err
+		return "", withAuthHint(err, url)
 	}
 	fields := strings.Fields(out)
 	if len(fields) == 0 {
@@ -139,7 +143,7 @@ func fetchClone(ctx context.Context, url, ref, dir string) (string, error) {
 		return cloneFull(ctx, url, ref, dir)
 	}
 	if _, err := git(ctx, dir, "fetch", "--quiet", "--prune", "--prune-tags", "--tags", "--force", "origin"); err != nil {
-		return "", err
+		return "", withAuthHint(err, url)
 	}
 	return trackedHead(ctx, dir, ref)
 }
@@ -187,7 +191,7 @@ func isAncestor(ctx context.Context, dir, a, b string) bool {
 func lsRemoteTags(ctx context.Context, url string) ([]string, error) {
 	out, err := git(ctx, "", "ls-remote", "--tags", "--refs", "--", url)
 	if err != nil {
-		return nil, err
+		return nil, withAuthHint(err, url)
 	}
 	var names []string
 	for _, line := range strings.Split(out, "\n") {

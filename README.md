@@ -185,7 +185,7 @@ loadout will never silently destroy config you already had. Two guards protect a
 Track skill repos (yours, your team's, public collections) and stay pinned:
 
 ```bash
-loadout source add git@github.com:acme/team-skills.git
+loadout source add git@github.com:acme/team-skills.git   # or acme/team-skills, or a tree link
 loadout check            # ls-remote only — never fetches or applies
 loadout update           # shows changelog + per-skill diff, asks, applies to the STORE
 loadout sync             # then rolls the store out to your agents (asks again)
@@ -202,6 +202,13 @@ Accepted source URLs — anything else is refused before git runs, whether it co
 | scp-like | `git@github.com:acme/team-skills.git` |
 | `http://` — loopback hosts only | `http://127.0.0.1:8080/skills.git` |
 | local repository — absolute path or `file:///` (`./repo` is made absolute by `source add`; never from a bundle) | `/home/me/skills`, `file:///home/me/skills` |
+| `owner/repo` shorthand — `source add` and the web UI only (an existing local path wins) | `acme/team-skills` → `https://github.com/acme/team-skills` |
+| GitHub page link — `source add` and the web UI only | `https://github.com/acme/team-skills/tree/main/skills` → URL, `--ref main`, `--subdir skills` (`/blob/<ref>/<path>/SKILL.md` → the file's folder) |
+| GitLab page link (groups can nest) — `source add` and the web UI only | `https://gitlab.com/acme/ai/team-skills/-/tree/main/skills` → URL, `--ref main`, `--subdir skills` |
+
+The shorthand and page links are conveniences of `source add`: they are turned into a plain URL (plus ref and subdir) before validation, `source add` prints what it made of them (`adding https://github.com/acme/team-skills, ref main, subdir skills`), explicit `--ref`/`--subdir` win over the link, and the lock stores only the plain URL. A lock file or bundle must already hold a plain URL. A ref with a slash can't be told from a path in a link: the first segment is taken as the ref, and when the source has no such ref the error says to pass the repository URL with `--ref` and `--subdir`. A link's segments are percent-decoded and then checked: one that is empty, `.`/`..`, starts with `-`, or holds a slash, whitespace or a control character refuses the link, as do credentials in it.
+
+Private https sources use git's own credentials. When git fails to authenticate, the error ends with one hint: for `github.com` with `gh` installed, run ``gh auth setup-git`` once so git uses your gh login; otherwise configure a git credential helper or use the ssh form of the URL. loadout never asks `gh` for a token and stores nothing.
 
 Refused: `git://` (plain text, unauthenticated), `http://` to other hosts, `<transport>::` forms such as `ext::`/`fd::` (they run commands), and any URL, `--ref` or `--subdir` that starts with `-`, holds whitespace or control characters, or (for `--subdir`) leaves the repository. git itself only gets `https`, `ssh`, `http` and `file` transports (`GIT_ALLOW_PROTOCOL`). A link inside an upstream skill is copied as content only when it points at a file inside that skill; a link to anything outside it (think `~/.ssh/id_rsa`) refuses the import.
 
