@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
@@ -29,7 +29,7 @@ jobs:
       - name: Determine version
         id: version
         if: ${{ inputs.tag == '' }}
-        uses: AxeForging/releaseforge@main
+        uses: AxeForging/releaseforge@9691c5b052454e4911f0dc52344a7e0a4dea6a16 # main
         with:
           command: bump
 
@@ -45,7 +45,7 @@ jobs:
       - name: Generate release notes
         id: notes
         continue-on-error: true
-        uses: AxeForging/releaseforge@main
+        uses: AxeForging/releaseforge@9691c5b052454e4911f0dc52344a7e0a4dea6a16 # main
         with:
           command: generate
           api-key: ${{ secrets.GEMINI_API_KEY }}
