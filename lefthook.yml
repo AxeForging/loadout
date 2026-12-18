@@ -40,7 +40,9 @@ pre-push:
       run: scripts/hook.sh pre-push 20 dupehound scan --quiet --since origin/main --top 10
 
     govulncheck:
-      run: scripts/hook.sh pre-push 30 govulncheck ./...
+      # Fails only on a vulnerable dependency loadout calls; standard-library findings wait for
+      # a newer Go from `nix flake update` (`make vuln` lists them).
+      run: scripts/hook.sh pre-push 30 scripts/vuln.sh
 
 commit-msg:
   commands:

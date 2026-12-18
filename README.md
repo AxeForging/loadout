@@ -411,6 +411,8 @@ make test               # unit tests (race)
 make test-integration   # end-to-end CLI tests against a temp HOME
 make ci                 # tidy + lint + test + build
 make gauntlet           # the PR's quality gates against origin/main (Nix shell)
+make vuln               # govulncheck: fails on a vulnerable dependency loadout calls; lists
+                        # Go standard-library findings (fixed by a newer Go: `nix flake update`)
 ```
 
 ## License

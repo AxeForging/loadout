@@ -60,9 +60,10 @@ test-integration:
 lint:
 	golangci-lint run --timeout=5m
 
-# Known vulnerabilities reachable from loadout's code (Go standard library included).
+# Known vulnerabilities: fails only on a dependency loadout calls (fix: bump it); Go standard
+# library findings are listed with the Go that fixes them (arrives with `nix flake update`).
 vuln:
-	govulncheck ./...
+	scripts/vuln.sh
 
 # The PR's quality-gate verdict (gofumpt, vet, golangci-lint, tests, build, structlint,
 # dupehound), scoped to changes since SINCE, as CI's gauntlet job runs it. Needs the
