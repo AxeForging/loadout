@@ -44,8 +44,9 @@ var (
 // it, including the no-literal-secrets rule (the store must stay shareable).
 func ParseMCPSpec(raw []byte) (MCPSpec, error) {
 	var m MCPSpec
-	if err := yaml.Unmarshal(raw, &m); err != nil {
-		return m, fmt.Errorf("parse mcp.yaml: %w", err)
+	if err := UnmarshalYAML(raw, &m); err != nil {
+		// Without the source lines the error could quote, which may hold a secret.
+		return m, fmt.Errorf("parse mcp.yaml: %s", yaml.FormatError(err, false, false))
 	}
 	if m.Transport == "" {
 		m.Transport = MCPTransportStdio
@@ -83,37 +84,21 @@ func (m MCPSpec) validate() error {
 	default:
 		return fmt.Errorf("mcp.yaml: unknown scope %q (user or project)", m.Scope)
 	}
-	for k, v := range m.Env {
-		if err := checkSecretValue("env", k, v); err != nil {
-			return err
-		}
-	}
-	for k, v := range m.Headers {
-		if err := checkSecretValue("header", k, v); err != nil {
-			return err
-		}
+	if _, spots := m.scanSecrets(false); len(spots) > 0 {
+		return literalSecretError(spots)
 	}
 	return nil
 }
 
-// checkSecretValue enforces the placeholder rule: a secret-looking key may
+// checkSecretValue reports a literal under a secret-looking key: such a key may
 // only carry ${VAR} references (plus a plain-word prefix such as "Bearer"),
 // never a literal value — secrets must resolve from the environment at agent
 // runtime, not live in the store.
-func checkSecretValue(kind, key, value string) error {
+func checkSecretValue(key, value string) bool {
 	if !secretKeyRe.MatchString(key) || value == "" {
-		return nil
+		return false
 	}
-	if !placeholderRe.MatchString(value) {
-		return literalSecretError(kind, key)
-	}
-	rest := placeholderRe.ReplaceAllString(value, "")
-	for _, r := range rest {
-		if !isPlainWordRune(r) {
-			return literalSecretError(kind, key)
-		}
-	}
-	return nil
+	return !placeholderRe.MatchString(value) || !onlyWords(placeholderRe.ReplaceAllString(value, ""))
 }
 
 func isPlainWordRune(r rune) bool {
@@ -124,34 +109,22 @@ func isPlainWordRune(r rune) bool {
 	return false
 }
 
-// MaskSecretValues returns a copy of the spec with literal values under
-// secret-looking env/header keys replaced by ${VAR} placeholders derived from
-// the key, plus the sorted placeholder names introduced. Used when adopting
-// entries out of an agent's native config: the literal never enters the store
-// (or even the API response) — the user exports the variable instead.
+// MaskSecretValues returns a copy of the spec with literal secrets replaced by
+// ${VAR} placeholders, plus the sorted placeholder names introduced. Used when
+// adopting entries out of an agent's native config: the literal never enters
+// the store (or even the API response) — the user exports the variable instead.
 func (m MCPSpec) MaskSecretValues() (MCPSpec, []string) {
-	var masked []string
-	m.Env, masked = maskSecretMap(m.Env, masked)
-	m.Headers, masked = maskSecretMap(m.Headers, masked)
-	sort.Strings(masked)
-	return m, masked
-}
-
-func maskSecretMap(in map[string]string, acc []string) (map[string]string, []string) {
-	if len(in) == 0 {
-		return in, acc
-	}
-	out := make(map[string]string, len(in))
-	for k, v := range in {
-		if checkSecretValue("value", k, v) != nil {
-			name := placeholderVarName(k)
-			out[k] = "${" + name + "}"
-			acc = append(acc, name)
-		} else {
-			out[k] = v
+	masked, spots := m.scanSecrets(true)
+	seen := map[string]bool{}
+	var names []string
+	for _, s := range spots {
+		if !seen[s.name] {
+			seen[s.name] = true
+			names = append(names, s.name)
 		}
 	}
-	return out, acc
+	sort.Strings(names)
+	return masked, names
 }
 
 // placeholderVarName derives a valid ${VAR} name from an env/header key:
@@ -173,8 +146,12 @@ func placeholderVarName(key string) string {
 	return s
 }
 
-func literalSecretError(kind, key string) error {
+func literalSecretError(spots []secretSpot) error {
+	places := make([]string, 0, len(spots))
+	for _, s := range spots {
+		places = append(places, fmt.Sprintf("%s (use ${%s})", s.place, s.name))
+	}
 	return fmt.Errorf(
-		"mcp.yaml: %s %q looks like a literal secret; use a ${VAR} placeholder (e.g. %s: ${%s}) so the value resolves from the environment and never enters the store",
-		kind, key, key, strings.ToUpper(strings.ReplaceAll(key, "-", "_")))
+		"mcp.yaml: what looks like a literal secret is in %s; use a ${VAR} placeholder so the value resolves from the environment and never enters the store (if it is no secret, the same works: set that variable to the value)",
+		strings.Join(places, ", "))
 }

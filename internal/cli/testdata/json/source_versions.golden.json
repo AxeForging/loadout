@@ -1,0 +1,37 @@
+{
+  "source": "team",
+  "ref": "main",
+  "pinned": "2222222222222222222222222222222222222222",
+  "held": true,
+  "heldAt": "v1.1.0",
+  "tags": [
+    {
+      "name": "v1.2.0",
+      "commit": "3333333333333333333333333333333333333333",
+      "date": "2026-03-03T10:00:00Z",
+      "subject": "add gamma",
+      "current": false
+    },
+    {
+      "name": "v1.1.0",
+      "commit": "2222222222222222222222222222222222222222",
+      "date": "2026-03-02T10:00:00Z",
+      "subject": "alpha v2",
+      "current": true
+    }
+  ],
+  "commits": [
+    {
+      "commit": "3333333333333333333333333333333333333333",
+      "date": "2026-03-03T10:00:00Z",
+      "subject": "add gamma",
+      "current": false
+    },
+    {
+      "commit": "2222222222222222222222222222222222222222",
+      "date": "2026-03-02T10:00:00Z",
+      "subject": "alpha v2",
+      "current": true
+    }
+  ]
+}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/AxeForging/loadout/internal/adapter"
@@ -43,6 +44,9 @@ type Snapshot struct {
 	Trigger   string          `yaml:"trigger"` // sync | switch | restore
 	Entries   []SnapshotEntry `yaml:"entries"`
 
+	// Force puts shared JSON files back whole, also over keys changed since.
+	Force bool `yaml:"-"`
+
 	dir string // on-disk snapshot directory; set by List/Load, not serialized
 }
 
@@ -68,19 +72,54 @@ func snapshotRel(root adapter.TargetRoot, relPath string) string {
 	return filepath.Join("__"+string(root)+"__", filepath.FromSlash(relPath))
 }
 
-// takeSnapshot backs up the pre-write content of every item that would
-// overwrite or delete existing content. Pure creations (nothing on disk yet)
-// are ignored. Returns (nil, nil) when there is nothing to lose.
-func takeSnapshot(backupDir, trigger string, items []Item, now time.Time) (*Snapshot, error) {
-	return captureSnapshot(backupDir, trigger, itemSnapTargets(items), now)
+// saveBefore takes the snapshot of an operation about to write (nil when
+// snapshots are off) and drops the oldest ones. A restore drops none: it could
+// be reading the one that goes.
+func (e *Engine) saveBefore(trigger string, targets []snapTarget) (*Snapshot, error) {
+	if e.BackupDir == "" {
+		return nil, nil
+	}
+	before, err := captureSnapshot(e.BackupDir, trigger, targets, e.now())
+	if err != nil {
+		return nil, fmt.Errorf("snapshot before %s: %w", trigger, err)
+	}
+	if trigger != "restore" {
+		err = pruneSnapshots(e.BackupDir, e.KeepBackups)
+	}
+	return before, err
 }
 
-// itemSnapTargets converts plan items into snapshot targets, keeping only
-// those that would overwrite or delete existing content.
+// carryOut is an operation, inside alone, in its fixed order: snapshot everything about to be
+// overwritten or deleted BEFORE the first write, write, keep a copy of the
+// result, record. It fails closed: a safety feature that fails silently is
+// worse than an aborted apply.
+func (e *Engine) carryOut(trigger string, targets []snapTarget, write func() error, record func(*state)) error {
+	before, err := e.saveBefore(trigger, targets)
+	if err != nil {
+		return err
+	}
+	if err := write(); err != nil {
+		return err
+	}
+	before.keepResult()
+	return e.changeState(record)
+}
+
+func each(items []Item, do func(Item) error) error {
+	for _, it := range items {
+		if err := do(it); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// itemSnapTargets converts plan items into snapshot targets. Files the plan
+// creates are included: one may exist by now (captureSnapshot skips the rest).
 func itemSnapTargets(items []Item) []snapTarget {
 	targets := make([]snapTarget, 0, len(items))
 	for _, it := range items {
-		if it.Op != OpUpdate && it.Op != OpDelete {
+		if it.Op == OpNoop {
 			continue
 		}
 		targets = append(targets, snapTarget{
@@ -179,6 +218,13 @@ func SnapshotStorePaths(backupDir, trigger, storeRoot string, relPaths []string,
 // reserveSnapshotDir creates a unique snapshot directory named for the current
 // time, disambiguating same-second collisions with a numeric suffix.
 func reserveSnapshotDir(backupDir string, now time.Time) (dir, id string, err error) {
+	if err := os.MkdirAll(backupDir, 0o700); err != nil {
+		return "", "", err
+	}
+	// Older versions let other people on the machine look into it.
+	if err := os.Chmod(backupDir, 0o700); err != nil {
+		return "", "", err
+	}
 	base := now.UTC().Format(snapshotIDFormat)
 	for i := 1; ; i++ {
 		id = base
@@ -186,17 +232,10 @@ func reserveSnapshotDir(backupDir string, now time.Time) (dir, id string, err er
 			id = fmt.Sprintf("%s-%d", base, i)
 		}
 		dir = filepath.Join(backupDir, id)
-		if err := os.Mkdir(dir, 0o755); err == nil {
+		if err := os.Mkdir(dir, 0o700); err == nil {
 			return dir, id, nil
 		} else if !os.IsExist(err) {
-			if mkErr := os.MkdirAll(backupDir, 0o755); mkErr != nil {
-				return "", "", mkErr
-			}
-			if err := os.Mkdir(dir, 0o755); err == nil {
-				return dir, id, nil
-			} else if !os.IsExist(err) {
-				return "", "", err
-			}
+			return "", "", err
 		}
 	}
 }
@@ -206,7 +245,7 @@ func writeSnapshotMeta(snap *Snapshot) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(snap.dir, "snapshot.yaml"), raw, 0o644)
+	return os.WriteFile(filepath.Join(snap.dir, "snapshot.yaml"), raw, 0o600)
 }
 
 // pruneSnapshots keeps the newest `keep` snapshots and removes the rest. A
@@ -260,7 +299,7 @@ func LoadSnapshot(backupDir, id string) (*Snapshot, error) {
 		return nil, err
 	}
 	var snap Snapshot
-	if err := yaml.Unmarshal(raw, &snap); err != nil {
+	if err := domain.UnmarshalYAML(raw, &snap); err != nil {
 		return nil, err
 	}
 	snap.dir = dir
@@ -276,40 +315,87 @@ func (e *Engine) ApplyRestore(ctx context.Context, snap *Snapshot, confirm func(
 	if snap == nil || len(snap.Entries) == 0 {
 		return 0, nil
 	}
+	for _, en := range snap.Entries {
+		if en.IsDir {
+			if err := store.CheckInside(en.deleteRoot(), en.AbsPath); err != nil {
+				return 0, fmt.Errorf("snapshot %s: %w", snap.ID, err)
+			}
+		}
+	}
 	if confirm == nil || !confirm(snap) {
 		return 0, ErrNotConfirmed
 	}
 
-	if e.BackupDir != "" {
-		targets := make([]snapTarget, 0, len(snap.Entries))
-		for _, en := range snap.Entries {
-			targets = append(targets, snapTarget{
-				agent: en.Agent, relPath: en.RelPath, absPath: en.AbsPath,
-				op: OpUpdate, mode: en.Mode, isDir: en.IsDir, root: en.Root,
-			})
-		}
-		if _, err := captureSnapshot(e.BackupDir, "restore", targets, e.now()); err != nil {
-			return 0, fmt.Errorf("pre-restore snapshot: %w", err)
+	targets := make([]snapTarget, 0, len(snap.Entries))
+	for _, en := range snap.Entries {
+		targets = append(targets, snapTarget{
+			agent: en.Agent, relPath: en.RelPath, absPath: en.AbsPath,
+			op: OpUpdate, mode: en.Mode, isDir: en.IsDir, root: en.Root,
+		})
+	}
+	unlock := func() {}
+	if e.Store != nil && e.Store.LockDir != "" { // it may hold store files
+		var err error
+		if unlock, err = store.Lock(e.Store.LockDir); err != nil {
+			return 0, err
 		}
 	}
+	defer unlock()
+	err := e.alone(func() error {
+		before, err := e.saveBefore("restore", targets)
+		if err != nil {
+			return err
+		}
 
-	srcRoot := filepath.Join(snap.dir, "files")
-	for _, en := range snap.Entries {
-		src := filepath.Join(srcRoot, string(en.Agent), snapshotRel(en.Root, en.RelPath))
-		if en.IsDir {
-			if err := os.RemoveAll(en.AbsPath); err != nil {
-				return 0, err
+		for _, en := range snap.Entries {
+			src := snap.copyOf("files", en)
+			if en.IsDir {
+				if err := store.RemoveInside(en.deleteRoot(), en.AbsPath); err != nil {
+					return err
+				}
+				if err := store.CopyTree(src, en.AbsPath); err != nil {
+					return fmt.Errorf("restore %s: %w", en.AbsPath, err)
+				}
+				continue
 			}
-			if err := store.CopyTree(src, en.AbsPath); err != nil {
-				return 0, fmt.Errorf("restore %s: %w", en.AbsPath, err)
+			if en.sharedJSON() {
+				// Written over in place, so what else is in there stays.
+				content, _, err := snap.restored(en)
+				if err != nil {
+					return err
+				}
+				if err := writeRestored(en, content); err != nil {
+					return fmt.Errorf("restore %s: %w", en.AbsPath, err)
+				}
+				continue
 			}
-			continue
+			if err := copyFilePreserving(src, en.AbsPath, en.Mode); err != nil {
+				return fmt.Errorf("restore %s: %w", en.AbsPath, err)
+			}
 		}
-		if err := copyFilePreserving(src, en.AbsPath, en.Mode); err != nil {
-			return 0, fmt.Errorf("restore %s: %w", en.AbsPath, err)
-		}
+		before.keepResult()
+		return nil
+	})
+	if err != nil {
+		return 0, err
 	}
 	return len(snap.Entries), nil
+}
+
+// deleteRoot is the folder a restored directory must stay strictly inside: the
+// artifact folder it was saved from (e.g. ~/.claude/skills), or the store
+// itself for an entry directly below it. Snapshots of a whole home or store,
+// which older versions could take, have no such folder and are refused.
+func (en SnapshotEntry) deleteRoot() string {
+	rel := filepath.Clean(filepath.FromSlash(en.RelPath))
+	base, ok := strings.CutSuffix(en.AbsPath, string(filepath.Separator)+rel)
+	if !ok {
+		return en.AbsPath
+	}
+	if first, _, nested := strings.Cut(rel, string(filepath.Separator)); nested {
+		return filepath.Join(base, first)
+	}
+	return base
 }
 
 // copyFilePreserving copies a single file, creating parent directories and

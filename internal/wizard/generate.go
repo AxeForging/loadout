@@ -32,20 +32,22 @@ func Plan(s *store.Store, a Answers) (create, skip []string) {
 // Generate writes the artifacts derived from the answers into the store.
 // Existing artifact IDs are skipped, never overwritten.
 func Generate(s *store.Store, a Answers) (Generated, error) {
-	var g Generated
-	targets := targetsFrom(a)
-	for _, spec := range artifactSpecs(a) {
-		if _, exists := s.Artifact(spec.id); exists {
-			g.Skipped = append(g.Skipped, spec.id)
-			continue
+	return store.Changed(s, func() (Generated, error) {
+		var g Generated
+		targets := targetsFrom(a)
+		for _, spec := range artifactSpecs(a) {
+			if _, exists := s.Artifact(spec.id); exists {
+				g.Skipped = append(g.Skipped, spec.id)
+				continue
+			}
+			art, err := writeArtifact(s, spec, targets)
+			if err != nil {
+				return g, err
+			}
+			g.Created = append(g.Created, art)
 		}
-		art, err := writeArtifact(s, spec, targets)
-		if err != nil {
-			return g, err
-		}
-		g.Created = append(g.Created, art)
-	}
-	return g, nil
+		return g, nil
+	})
 }
 
 func targetsFrom(a Answers) []string {
@@ -154,25 +156,17 @@ func writeArtifact(s *store.Store, spec artifactSpec, targets []string) (domain.
 	switch spec.kind {
 	case domain.KindInstruction, domain.KindCommand:
 		relPath = filepath.Join(dir, spec.id+".md")
-		abs := filepath.Join(s.Root, relPath)
-		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-			return domain.Artifact{}, err
-		}
-		if err := os.WriteFile(abs, []byte(spec.files[""]), 0o644); err != nil {
+		if err := s.Put(relPath, []byte(spec.files[""]), 0o644); err != nil {
 			return domain.Artifact{}, err
 		}
 	case domain.KindSkill:
 		relPath = filepath.Join(dir, spec.id)
 		for rel, content := range spec.files {
-			abs := filepath.Join(s.Root, relPath, rel)
-			if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-				return domain.Artifact{}, err
-			}
 			mode := os.FileMode(0o644)
 			if strings.HasSuffix(rel, ".sh") {
 				mode = 0o755
 			}
-			if err := os.WriteFile(abs, []byte(content), mode); err != nil {
+			if err := s.Put(filepath.Join(relPath, rel), []byte(content), mode); err != nil {
 				return domain.Artifact{}, err
 			}
 		}

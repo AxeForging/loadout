@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/AxeForging/loadout/internal/domain"
-	"github.com/goccy/go-yaml"
 )
 
 // Shared render helpers. Skills follow the Agent Skills standard everywhere,
@@ -73,7 +72,7 @@ func splitFrontmatter(raw []byte) (description string, body []byte) {
 	var fields struct {
 		Description string `yaml:"description"`
 	}
-	if err := yaml.Unmarshal([]byte(header), &fields); err != nil {
+	if err := domain.UnmarshalYAML([]byte(header), &fields); err != nil {
 		return "", raw
 	}
 	return strings.TrimSpace(fields.Description), body
@@ -88,7 +87,7 @@ func SettingsFragment(agentFile string, content domain.Content) ([]byte, error) 
 	if !ok {
 		return nil, nil
 	}
-	fragment, err := yaml.YAMLToJSON(raw)
+	fragment, err := domain.YAMLToJSON(raw)
 	if err != nil {
 		return nil, fmt.Errorf("settings fragment %s: %w", agentFile, err)
 	}

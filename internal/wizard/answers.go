@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/goccy/go-yaml"
+	"github.com/AxeForging/loadout/internal/domain"
 )
 
 // Answers maps question IDs to values: string for select/text, bool for
@@ -131,7 +131,7 @@ func LoadAnswers(path string) (Answers, error) {
 		return nil, err
 	}
 	var a Answers
-	if err := yaml.Unmarshal(raw, &a); err != nil {
+	if err := domain.UnmarshalYAML(raw, &a); err != nil {
 		return nil, fmt.Errorf("parse answers file: %w", err)
 	}
 	return a.validate()

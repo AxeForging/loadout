@@ -13,7 +13,7 @@ type LocalBackend struct {
 }
 
 func (b *LocalBackend) Steps(_ context.Context, spec SpecInfo) ([]Step, error) {
-	raw, err := os.ReadFile(spec.Path)
+	raw, err := ReadSpec(spec)
 	if err != nil {
 		return nil, err
 	}
@@ -21,7 +21,7 @@ func (b *LocalBackend) Steps(_ context.Context, spec SpecInfo) ([]Step, error) {
 }
 
 func (b *LocalBackend) SetStep(_ context.Context, spec SpecInfo, stepID string, done bool) (bool, error) {
-	raw, err := os.ReadFile(spec.Path)
+	raw, err := ReadSpec(spec)
 	if err != nil {
 		return false, err
 	}
@@ -36,7 +36,7 @@ func (b *LocalBackend) SetStep(_ context.Context, spec SpecInfo, stepID string, 
 	if err != nil {
 		return false, err
 	}
-	return true, os.WriteFile(spec.Path, out, info.Mode())
+	return true, writeIn(filepath.Dir(spec.Path), spec.Path, out, info.Mode())
 }
 
 // CreateSpec scaffolds the next free NNN-<slug>.md from the template. It
@@ -67,7 +67,7 @@ func CreateSpec(dir, slug string) (SpecInfo, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return SpecInfo{}, err
 	}
-	if err := os.WriteFile(path, []byte(specTemplate(num, slug)), 0o644); err != nil {
+	if err := writeIn(dir, path, []byte(specTemplate(num, slug)), 0o644); err != nil {
 		return SpecInfo{}, err
 	}
 	return SpecInfo{Number: num, Name: name, Path: path}, nil

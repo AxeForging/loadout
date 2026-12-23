@@ -7,18 +7,13 @@ import { api, type WizardSchema } from "../api";
 
 afterEach(cleanup);
 
-vi.mock("../api", async () => {
-  const actual = await vi.importActual<typeof import("../api")>("../api");
-  return {
-    ...actual,
-    api: {
-      ...actual.api,
-      wizardSchema: vi.fn(),
-      wizardPresets: vi.fn(),
-      profiles: vi.fn(),
-    },
-  };
-});
+vi.mock("../api", async () =>
+  (await import("../test/api")).apiWith(
+    "wizardSchema",
+    "wizardPresets",
+    "profiles",
+  ),
+);
 
 const schema: WizardSchema = {
   namespacePrefixQuestionId: "naming.prefix",

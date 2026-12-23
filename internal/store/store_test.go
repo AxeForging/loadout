@@ -258,14 +258,14 @@ func TestRemoveArtifact_EscapingContentPathRefusesFileDeletion(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("keep\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s.Manifest.Artifacts = append(s.Manifest.Artifacts, domain.Artifact{
-		ID: "evil", Kind: domain.KindCommand, Path: "../precious.txt",
+	// Inside one change: a manifest with such an entry isn't even read.
+	err = s.Change(func() error {
+		s.Manifest.Artifacts = append(s.Manifest.Artifacts, domain.Artifact{
+			ID: "evil", Kind: domain.KindCommand, Path: "../precious.txt",
+		})
+		return s.RemoveArtifact("evil")
 	})
-	if err := s.SaveManifest(); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := s.RemoveArtifact("evil"); err == nil {
+	if err == nil {
 		t.Fatal("want an error for a content path escaping the store")
 	}
 	if _, statErr := os.Stat(outside); statErr != nil {

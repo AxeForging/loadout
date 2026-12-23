@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/store"
 	"github.com/goccy/go-yaml"
 )
@@ -76,7 +77,7 @@ func LoadLoadout(s *store.Store, name string) (Loadout, error) {
 	if err := store.ValidateName(name); err != nil {
 		return Loadout{}, err
 	}
-	raw, err := os.ReadFile(filepath.Join(s.Root, dir, name+".yaml"))
+	raw, _, err := store.ReadInside(s.Root, dir+"/"+name+".yaml")
 	if err != nil {
 		if os.IsNotExist(err) {
 			names, _ := ListLoadouts(s)
@@ -85,7 +86,7 @@ func LoadLoadout(s *store.Store, name string) (Loadout, error) {
 		return Loadout{}, err
 	}
 	var l Loadout
-	if err := yaml.Unmarshal(raw, &l); err != nil {
+	if err := domain.UnmarshalYAML(raw, &l); err != nil {
 		return Loadout{}, fmt.Errorf("parse loadout %q: %w", name, err)
 	}
 	return l, nil
@@ -118,14 +119,7 @@ func RemoveLoadout(s *store.Store, name string) error {
 	if name == DefaultName {
 		return fmt.Errorf("%q is managed automatically and can't be removed", DefaultName)
 	}
-	if err := store.ValidateName(name); err != nil {
-		return err
-	}
-	path := filepath.Join(s.Root, dir, name+".yaml")
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return fmt.Errorf("unknown loadout %q", name)
-	}
-	return os.Remove(path)
+	return s.RemoveDefinition(dir, name, "loadout")
 }
 
 // EnsureDefault lazily creates the reserved "default" loadout the first

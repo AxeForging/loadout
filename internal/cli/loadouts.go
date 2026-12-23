@@ -7,6 +7,7 @@ import (
 
 	"github.com/AxeForging/loadout/internal/engine"
 	"github.com/AxeForging/loadout/internal/loadouts"
+	"github.com/AxeForging/loadout/internal/store"
 	"github.com/urfave/cli/v3"
 )
 
@@ -41,7 +42,7 @@ func loadoutsCmd() *cli.Command {
 					if err != nil {
 						return err
 					}
-					fmt.Printf("Saved loadout %q with %d artifact(s).\n", l.Name, len(l.Artifacts))
+					say("Saved loadout %q with %d artifact(s).\n", l.Name, len(l.Artifacts))
 					return nil
 				},
 			},
@@ -66,7 +67,7 @@ func loadoutsCmd() *cli.Command {
 						if name == active {
 							marker = "* "
 						}
-						fmt.Printf("%s%s\n", marker, name)
+						say("%s%s\n", marker, name)
 					}
 					return nil
 				},
@@ -75,22 +76,14 @@ func loadoutsCmd() *cli.Command {
 				Name:      "show",
 				Usage:     "Print a saved loadout's artifact list",
 				ArgsUsage: "<name>",
-				Action: func(ctx context.Context, cmd *cli.Command) error {
-					name := cmd.Args().First()
-					if name == "" {
-						return fmt.Errorf("usage: loadout loadouts show <name>")
-					}
-					s, err := openStore(cmd)
-					if err != nil {
-						return err
-					}
+				Action: withName("loadout loadouts show <name>", func(ctx context.Context, cmd *cli.Command, s *store.Store, name string) error {
 					l, err := loadouts.LoadLoadout(s, name)
 					if err != nil {
 						return err
 					}
-					fmt.Print(l.Summary())
+					say("%s", multiline(l.Summary()))
 					return nil
-				},
+				}),
 			},
 			{
 				Name:      "switch",
@@ -117,25 +110,17 @@ func loadoutsCmd() *cli.Command {
 				Name:      "rm",
 				Usage:     "Delete a saved loadout's definition (never touches installed artifacts — switch to another loadout for that)",
 				ArgsUsage: "<name>",
-				Action: func(ctx context.Context, cmd *cli.Command) error {
-					name := cmd.Args().First()
-					if name == "" {
-						return fmt.Errorf("usage: loadout loadouts rm <name>")
-					}
-					s, err := openStore(cmd)
-					if err != nil {
-						return err
-					}
+				Action: withName("loadout loadouts rm <name>", func(ctx context.Context, cmd *cli.Command, s *store.Store, name string) error {
 					active, _ := loadouts.GetActive()
 					if err := loadouts.RemoveLoadout(s, name); err != nil {
 						return err
 					}
-					fmt.Printf("Removed loadout %q\n", name)
+					say("Removed loadout %q\n", name)
 					if name == active {
-						fmt.Println("Note: this was your active loadout — its installed artifacts are untouched. Switch to another loadout if you want them removed.")
+						say("Note: this was your active loadout — its installed artifacts are untouched. Switch to another loadout if you want them removed.\n")
 					}
 					return nil
-				},
+				}),
 			},
 		},
 	}
@@ -160,23 +145,9 @@ func runLoadoutSwitch(ctx context.Context, cmd *cli.Command, eng *engine.Engine,
 		if _, found := s.Artifact(ref.ID); found {
 			validIDs = append(validIDs, ref.ID)
 		} else {
-			fmt.Printf("  ! %s: no longer in the store manifest — skipping install\n", ref.ID)
+			say("  ! %s: no longer in the store manifest — skipping install\n", ref.ID)
 		}
 	}
-
-	// An empty Filter.Artifacts means "match everything" (correct for plain
-	// sync, wrong here) — build an empty Plan directly instead when the
-	// target loadout resolves to nothing installable.
-	var installPlan *engine.Plan
-	if len(validIDs) == 0 {
-		installPlan = &engine.Plan{}
-	} else {
-		installPlan, err = eng.Plan(ctx, engine.Filter{Artifacts: validIDs})
-		if err != nil {
-			return err
-		}
-	}
-	installPlan.OverwriteConflicts = cmd.Bool("force")
 
 	installedIDs, err := eng.InstalledArtifactIDs()
 	if err != nil {
@@ -192,41 +163,60 @@ func runLoadoutSwitch(ctx context.Context, cmd *cli.Command, eng *engine.Engine,
 			removeIDs = append(removeIDs, id)
 		}
 	}
+	// An empty Filter.Artifacts means "match everything" (correct for plain
+	// sync, wrong here) — build an empty Plan directly instead when the
+	// target loadout resolves to nothing installable.
+	var installPlan *engine.Plan
+	if len(validIDs) == 0 {
+		installPlan = &engine.Plan{}
+	} else {
+		installPlan, err = eng.Plan(ctx, engine.Filter{Artifacts: validIDs, Leaving: removeIDs})
+		if err != nil {
+			return err
+		}
+	}
+	installPlan.OverwriteConflicts = cmd.Bool("force")
+
 	removalPlan, err := eng.PlanRemoval(ctx, removeIDs, engine.RemovalOptions{Force: cmd.Bool("force")})
 	if err != nil {
 		return err
 	}
 
+	if err := printFolders(ctx, eng, engine.Filter{}); err != nil {
+		return err
+	}
+	printBroken(installPlan)
 	printSkips(installPlan)
 	printChanges(installPlan)
 	printRemovals(removalPlan)
+	printHeldBack(installPlan)
 
 	if len(installPlan.Changes()) == 0 && len(removalPlan.Items) == 0 {
 		if c := installPlan.Conflicts(); len(c) > 0 && !installPlan.OverwriteConflicts {
-			fmt.Printf("\n%d conflicting file(s) exist on disk but were never installed by loadout — skipped.\n"+
-				"Re-run with --force to overwrite them (a snapshot is taken first).\n", len(c))
 			return nil
 		}
-		fmt.Printf("Already on loadout %q — nothing to do.\n", name)
-		return nil
+		say("Already on loadout %q — nothing to do.\n", name)
+		return brokenError(installPlan)
 	}
+	printReview(append(installPlan.Review(), removalPlan.Review(installPlan)...), installPlan.OverwriteConflicts)
 	if cmd.Bool("dry-run") {
-		fmt.Println("\nDry run — nothing written.")
+		say("\nDry run — nothing written.\n")
 		return nil
 	}
 
 	installed, removed, err := eng.ApplySwitch(ctx, installPlan, removalPlan, confirmSwitch(cmd, installPlan, removalPlan))
 	if errors.Is(err, engine.ErrNotConfirmed) {
-		fmt.Println("Aborted — nothing written.")
+		say("Aborted — nothing written.\n")
 		return nil
 	}
 	if err != nil {
 		return err
 	}
 
+	printHeld(append(installPlan.Held, removalPlan.Held...))
 	if err := loadouts.SetActive(name); err != nil {
 		return err
 	}
-	fmt.Printf("Applied %d install change(s), %d removal change(s).\n", installed, removed)
-	return nil
+	say("Applied %d install change(s), %d removal change(s).\n", installed, removed)
+	return brokenError(installPlan)
 }

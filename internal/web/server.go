@@ -1,7 +1,8 @@
 // Package web serves the embedded loadout SPA and its JSON API. The API
 // mirrors the CLI's promises: reads are free, every write is two-phase —
 // POST /api/sync/plan returns a token, POST /api/sync/apply consumes it. The
-// server binds to localhost only; it is a local companion, not a service.
+// server binds to localhost by default; it is a local companion, not a
+// service. guard.go decides which requests to trust, login.go who may ask.
 package web
 
 import (
@@ -13,18 +14,21 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/AxeForging/loadout/internal/adapter"
 	"github.com/AxeForging/loadout/internal/bundle"
 	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/engine"
-	"github.com/AxeForging/loadout/internal/logging"
+	"github.com/AxeForging/loadout/internal/review"
 	"github.com/AxeForging/loadout/internal/source"
 	"github.com/AxeForging/loadout/internal/store"
 	"github.com/AxeForging/loadout/internal/wizard"
@@ -34,21 +38,27 @@ type Options struct {
 	Addr    string
 	Engine  *engine.Engine
 	Sources *source.Manager
-	// DataDir is the machine-local data dir holding the store mutation lock;
-	// empty skips locking (unit tests).
-	DataDir string
-	// Dev enables permissive CORS for the Vite dev server.
+	// Dev also accepts pages served from another loopback port (Vite).
 	Dev bool
 }
 
+// Server answers with the store as opts.Engine has it. The API's requests
+// each get their own, see api.
 type Server struct {
 	opts Options
-	mux  *http.ServeMux
+	*shared
+}
+
+type shared struct {
+	mux *routeMux
+	key string // see login
 
 	mu          sync.Mutex
 	plans       map[string]pendingPlan
 	bundlePlans map[string]pendingBundlePlan
 	sourcePlans map[string]pendingSourcePlans
+
+	bundlePlanTTL time.Duration // how long an import may wait for its answer
 }
 
 type pendingSourcePlans struct {
@@ -64,7 +74,6 @@ type pendingPlan struct {
 type pendingBundlePlan struct {
 	plan     *bundle.ImportPlan
 	tempFile string
-	created  time.Time
 }
 
 func (p pendingBundlePlan) discard() {
@@ -76,59 +85,110 @@ func New(opts Options) *Server {
 	if opts.Addr == "" {
 		opts.Addr = "127.0.0.1:4600"
 	}
-	s := &Server{opts: opts, mux: http.NewServeMux(), plans: map[string]pendingPlan{}, bundlePlans: map[string]pendingBundlePlan{}, sourcePlans: map[string]pendingSourcePlans{}}
+	s := &Server{opts, &shared{
+		mux:           &routeMux{ServeMux: http.NewServeMux()},
+		key:           newToken(),
+		plans:         map[string]pendingPlan{},
+		bundlePlans:   map[string]pendingBundlePlan{},
+		sourcePlans:   map[string]pendingSourcePlans{},
+		bundlePlanTTL: 10 * time.Minute,
+	}}
 	s.routes()
 	return s
 }
 
-func (s *Server) routes() {
-	s.mux.HandleFunc("GET /api/overview", s.handleOverview)
-	s.mux.HandleFunc("GET /api/status", s.handleStatus)
-	s.mux.HandleFunc("GET /api/artifacts", s.handleArtifacts)
-	s.mux.HandleFunc("GET /api/artifacts/{id}", s.handleArtifact)
-	s.mux.HandleFunc("GET /api/diff", s.handleDiff)
-	s.mux.HandleFunc("POST /api/sync/plan", s.handleSyncPlan)
-	s.mux.HandleFunc("POST /api/sync/apply", s.handleSyncApply)
-	s.mux.HandleFunc("GET /api/sources", s.handleSources)
-	s.mux.HandleFunc("POST /api/sources/add", s.handleSourcesAdd)
-	s.mux.HandleFunc("POST /api/sources/check", s.handleSourcesCheck)
-	s.mux.HandleFunc("POST /api/sources/update/plan", s.handleSourcesUpdatePlan)
-	s.mux.HandleFunc("POST /api/sources/update/apply", s.handleSourcesUpdateApply)
-	s.mux.HandleFunc("GET /api/wizard/schema", s.handleWizardSchema)
-	s.mux.HandleFunc("GET /api/wizard/presets", s.handleWizardPresets)
-	s.mux.HandleFunc("GET /api/profiles", s.handleProfiles)
-	s.mux.HandleFunc("GET /api/profiles/{name}", s.handleProfileGet)
-	s.mux.HandleFunc("POST /api/profiles", s.handleProfileSave)
-	s.mux.HandleFunc("DELETE /api/profiles/{name}", s.handleProfileDelete)
-	s.mux.HandleFunc("GET /api/library/instructions", s.handleLibraryList)
-	s.mux.HandleFunc("POST /api/library/instructions", s.handleLibraryAdd)
-	s.mux.HandleFunc("DELETE /api/library/instructions/{id}", s.handleLibraryDelete)
-	s.mux.HandleFunc("GET /api/library/groups", s.handleLibraryGroupsList)
-	s.mux.HandleFunc("POST /api/library/groups", s.handleLibraryGroupSave)
-	s.mux.HandleFunc("DELETE /api/library/groups/{name}", s.handleLibraryGroupDelete)
-	s.mux.HandleFunc("GET /api/mcp", s.handleMCPList)
-	s.mux.HandleFunc("POST /api/mcp", s.handleMCPCreate)
-	s.mux.HandleFunc("GET /api/mcp/agents", s.handleMCPAgents)
-	s.mux.HandleFunc("POST /api/mcp/adopt", s.handleMCPAdopt)
-	s.mux.HandleFunc("POST /api/wizard/plan", s.handleWizardPlan)
-	s.mux.HandleFunc("POST /api/wizard/generate", s.handleWizardGenerate)
-	s.mux.HandleFunc("GET /api/bundle/export", s.handleBundleExport)
-	s.mux.HandleFunc("POST /api/bundle/export", s.handleBundleExportSelected)
-	s.mux.HandleFunc("POST /api/bundle/export/flat", s.handleBundleExportFlat)
-	s.mux.HandleFunc("POST /api/bundle/import/plan", s.handleBundleImportPlan)
-	s.mux.HandleFunc("POST /api/bundle/import/apply", s.handleBundleImportApply)
-	s.mux.Handle("/", spaHandler())
+// dropBundlePlan forgets a reviewed import nobody applied, with its files.
+func (s *Server) dropBundlePlan(token string) {
+	s.mu.Lock()
+	p, ok := s.bundlePlans[token]
+	delete(s.bundlePlans, token)
+	s.mu.Unlock()
+	if ok {
+		p.discard()
+	}
 }
 
-// ListenAndServe blocks until ctx is done.
-func (s *Server) ListenAndServe(ctx context.Context) error {
-	srv := &http.Server{Addr: s.opts.Addr, Handler: s.withCORS(s.mux), ReadHeaderTimeout: 5 * time.Second}
-	ln, err := net.Listen("tcp", s.opts.Addr)
-	if err != nil {
-		return err
+// Close drops every import still under review. Serve calls it on the way out.
+func (s *Server) Close() {
+	s.mu.Lock()
+	tokens := slices.Collect(maps.Keys(s.bundlePlans))
+	s.mu.Unlock()
+	for _, t := range tokens {
+		s.dropBundlePlan(t)
 	}
-	logging.Log.Info().Msgf("loadout web UI on http://%s", s.opts.Addr)
+}
+
+// api routes a call to a handler on a copy of the server that has the store as
+// it is on disk now: the CLI may have changed it, and requests that run at the
+// same time must not share one in memory.
+func (s *Server) api(pattern string, handle func(*Server, http.ResponseWriter, *http.Request)) {
+	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		eng, err := s.opts.Engine.Fresh()
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		now := &Server{s.opts, s.shared}
+		now.opts.Engine = eng
+		if s.opts.Sources != nil {
+			sources := *s.opts.Sources
+			sources.Store = eng.Store
+			now.opts.Sources = &sources
+		}
+		handle(now, w, r)
+	})
+}
+
+func (s *Server) routes() {
+	s.api("GET /api/overview", (*Server).handleOverview)
+	s.api("GET /api/status", (*Server).handleStatus)
+	s.api("GET /api/artifacts", (*Server).handleArtifacts)
+	s.api("GET /api/artifacts/{id}", (*Server).handleArtifact)
+	s.api("GET /api/diff", (*Server).handleDiff)
+	s.api("POST /api/sync/plan", (*Server).handleSyncPlan)
+	s.api("POST /api/sync/apply", (*Server).handleSyncApply)
+	s.api("GET /api/sources", (*Server).handleSources)
+	s.api("POST /api/sources/add", (*Server).handleSourcesAdd)
+	s.api("POST /api/sources/check", (*Server).handleSourcesCheck)
+	s.api("POST /api/sources/update/plan", (*Server).handleSourcesUpdatePlan)
+	s.api("POST /api/sources/update/apply", (*Server).handleSourcesUpdateApply)
+	s.api("GET /api/wizard/schema", (*Server).handleWizardSchema)
+	s.api("GET /api/wizard/presets", (*Server).handleWizardPresets)
+	s.api("GET /api/profiles", (*Server).handleProfiles)
+	s.api("GET /api/profiles/{name}", (*Server).handleProfileGet)
+	s.api("POST /api/profiles", (*Server).handleProfileSave)
+	s.api("DELETE /api/profiles/{name}", (*Server).handleProfileDelete)
+	s.api("GET /api/library/instructions", (*Server).handleLibraryList)
+	s.api("POST /api/library/instructions", (*Server).handleLibraryAdd)
+	s.api("DELETE /api/library/instructions/{id}", (*Server).handleLibraryDelete)
+	s.api("GET /api/library/groups", (*Server).handleLibraryGroupsList)
+	s.api("POST /api/library/groups", (*Server).handleLibraryGroupSave)
+	s.api("DELETE /api/library/groups/{name}", (*Server).handleLibraryGroupDelete)
+	s.api("GET /api/mcp", (*Server).handleMCPList)
+	s.api("POST /api/mcp", (*Server).handleMCPCreate)
+	s.api("GET /api/mcp/agents", (*Server).handleMCPAgents)
+	s.api("POST /api/mcp/adopt", (*Server).handleMCPAdopt)
+	s.api("POST /api/wizard/plan", (*Server).handleWizardPlan)
+	s.api("POST /api/wizard/generate", (*Server).handleWizardGenerate)
+	s.api("GET /api/bundle/export", (*Server).handleBundleExport)
+	s.api("POST /api/bundle/export", (*Server).handleBundleExportSelected)
+	s.api("POST /api/bundle/export/flat", (*Server).handleBundleExportFlat)
+	s.api("POST /api/bundle/import/plan", (*Server).handleBundleImportPlan)
+	s.api("POST /api/bundle/import/apply", (*Server).handleBundleImportApply)
+	s.mux.Handle(pageRoute, spaHandler())
+}
+
+// Listen opens the configured address. It is separate from Serve so the
+// caller can show the real URL (port 0 picks a free port).
+func (s *Server) Listen() (net.Listener, error) { return net.Listen("tcp", s.opts.Addr) }
+
+// Serve answers requests on ln until ctx is done.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	srv := &http.Server{Handler: s.handlerFor(ln.Addr().String()), ReadHeaderTimeout: 5 * time.Second}
+	defer s.Close()
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -137,25 +197,19 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	<-drained // requests still running could add an import to clean up
 	return nil
 }
 
-// Handler exposes the routed handler for tests.
-func (s *Server) Handler() http.Handler { return s.withCORS(s.mux) }
+// OpenURL is the address that signs a browser in, below the one the server is
+// reached at.
+func (s *Server) OpenURL(base string) string { return base + "/#" + s.key }
 
-func (s *Server) withCORS(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.opts.Dev {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-			if r.Method == http.MethodOptions {
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
+// Handler exposes the guarded handler for tests, as if bound to Options.Addr.
+func (s *Server) Handler() http.Handler { return s.handlerFor(s.opts.Addr) }
+
+func (s *Server) handlerFor(bound string) http.Handler {
+	return newGuard(s.opts.Addr, bound, s.opts.Dev).wrap(login{s.key}.wrap(s.mux))
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -189,6 +243,24 @@ func (s *Server) agents(ctx context.Context) []agentJSON {
 	return out
 }
 
+// reviewJSON is what a change lets run or allows; never null.
+func reviewJSON(notices []review.Notice) []review.Notice {
+	return append([]review.Notice{}, notices...)
+}
+
+// brokenJSON names the artifacts the plan left out because their files in the
+// store can't be used.
+func brokenJSON(p *engine.Plan) []map[string]any {
+	out := make([]map[string]any, 0, len(p.Broken))
+	for _, b := range p.Broken {
+		out = append(out, map[string]any{
+			"artifact": b.Artifact.ID, "kind": b.Artifact.Kind, "reason": b.Reason,
+			"active": append([]engine.ActiveCopy{}, b.Active...),
+		})
+	}
+	return out
+}
+
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	rows, plan, err := s.opts.Engine.Status(r.Context(), engine.Filter{})
 	if err != nil {
@@ -209,6 +281,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"pending":   len(plan.Changes()),
 		"conflicts": len(plan.Conflicts()),
 		"states":    states,
+		"broken":    brokenJSON(plan),
 	})
 }
 
@@ -233,7 +306,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	for _, sk := range plan.Skips {
 		skips = append(skips, map[string]string{"agent": string(sk.Agent), "reason": sk.Reason})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"rows": out, "skips": skips})
+	writeJSON(w, http.StatusOK, map[string]any{"rows": out, "skips": skips, "broken": brokenJSON(plan)})
 }
 
 func (s *Server) handleArtifacts(w http.ResponseWriter, r *http.Request) {
@@ -272,19 +345,30 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	if len(plan.Broken) > 0 { // the UI asks per item, so the others still work
+		writeErr(w, http.StatusInternalServerError, errors.New(plan.Broken[0].Reason))
+		return
+	}
 	type diffJSON struct {
 		Agent    string `json:"agent"`
 		Artifact string `json:"artifact"`
 		RelPath  string `json:"relPath"`
 		Diff     string `json:"diff"`
+		// Held: applying leaves this as it is. Shared: a settings or MCP file,
+		// where only some of the values are loadout's.
+		Held   bool `json:"held"`
+		Shared bool `json:"shared"`
 	}
 	out := []diffJSON{}
+	// Read-only: include held-back items (conflicts, local edits) so the dock
+	// can show exactly what overwriting them would discard.
+	plan.OverwriteConflicts = true
 	for _, it := range plan.Changes() {
-		text, err := engine.UnifiedDiff(it)
+		text, err := engine.ChangesDiff(it)
 		if err != nil {
 			continue
 		}
-		out = append(out, diffJSON{Agent: string(it.Agent), Artifact: it.Artifact.ID, RelPath: it.RelPath, Diff: text})
+		out = append(out, diffJSON{Agent: string(it.Agent), Artifact: it.Artifact.ID, RelPath: it.RelPath, Diff: text, Held: it.LocalEdit || it.Conflict, Shared: it.Merge == adapter.MergeJSON})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -306,6 +390,10 @@ type sourcePlanJSON struct {
 	OwnedElsewhere []string `json:"ownedElsewhere"`
 	LegacyBaseline []string `json:"legacyBaseline"`
 	Removed        []string `json:"removed"`
+
+	Ambiguous []source.AmbiguousSkill `json:"ambiguous"`
+	source.Refused
+	Review []review.Notice `json:"review"`
 }
 
 func skillNames(sks []source.SkillDir) []string {
@@ -363,6 +451,9 @@ func (s *Server) handleSourcesUpdatePlan(w http.ResponseWriter, r *http.Request)
 			OwnedElsewhere: emptyIfNil(plan.OwnedElsewhere),
 			LegacyBaseline: emptyIfNil(plan.LegacyBaseline),
 			Removed:        emptyIfNil(plan.RemovedIDs),
+			Ambiguous:      append([]source.AmbiguousSkill{}, plan.Ambiguous...),
+			Refused:        plan.Refused(),
+			Review:         reviewJSON(plan.Review),
 		})
 	}
 
@@ -391,37 +482,37 @@ func (s *Server) handleSourcesUpdateApply(w http.ResponseWriter, r *http.Request
 
 	// The token round-trip is the confirmation; discarding local edits is a
 	// separate explicit opt-in the client sets after seeing the conflicts.
-	unlock, err := s.lockStore()
-	if err != nil {
-		writeErr(w, http.StatusConflict, err)
-		return
-	}
-	defer unlock()
+	mgr := s.opts.Sources
 	applied := 0
-	for _, plan := range pending.plans {
-		mgr := s.opts.Sources
-		if paths := mgr.UpdateWritePaths(plan, req.ForceDiscard); len(paths) > 0 && s.opts.Engine.BackupDir != "" {
-			if _, err := engine.SnapshotStorePaths(s.opts.Engine.BackupDir, "source-update", mgr.Store.Root, paths, s.opts.Engine.KeepBackups, time.Now()); err != nil {
-				writeErr(w, http.StatusInternalServerError, fmt.Errorf("pre-write store snapshot failed — nothing was changed: %w", err))
-				return
+	err := mgr.Store.Change(func() error {
+		for _, plan := range pending.plans {
+			if err := s.saveStoreFiles("source-update", mgr.UpdateWritePaths(plan, req.ForceDiscard)); err != nil {
+				return err
 			}
+			if err := mgr.ApplyUpdate(plan, req.ForceDiscard); err != nil {
+				return err
+			}
+			applied++
 		}
-		if err := mgr.ApplyUpdate(plan, req.ForceDiscard); err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-		applied++
+		return nil
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"applied": applied})
 }
 
-// lockStore takes the machine-wide store mutation lock when a data dir is
-// configured; unit tests without one skip locking.
-func (s *Server) lockStore() (func(), error) {
-	if s.opts.DataDir == "" {
-		return func() {}, nil
+// saveStoreFiles takes the snapshot before store files are overwritten.
+func (s *Server) saveStoreFiles(trigger string, paths []string) error {
+	eng := s.opts.Engine
+	if len(paths) == 0 || eng.BackupDir == "" {
+		return nil
 	}
-	return store.Lock(s.opts.DataDir)
+	if _, err := engine.SnapshotStorePaths(eng.BackupDir, trigger, eng.Store.Root, paths, eng.KeepBackups, time.Now()); err != nil {
+		return fmt.Errorf("pre-write store snapshot failed — nothing was changed: %w", err)
+	}
+	return nil
 }
 
 func emptyIfNil(in []string) []string {
@@ -438,6 +529,9 @@ type changeJSON struct {
 	Agent    string `json:"agent"`
 	Artifact string `json:"artifact"`
 	RelPath  string `json:"relPath"`
+	Reason   string `json:"reason,omitempty"`
+	// ChangedKeys names the settings a merge would change (see engine.Item).
+	ChangedKeys []string `json:"changedKeys,omitempty"`
 }
 
 func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
@@ -456,6 +550,10 @@ func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := s.opts.Engine.RememberValues(plan); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
 	token := newToken()
 	s.mu.Lock()
 	for t, p := range s.plans { // drop stale plans
@@ -468,13 +566,17 @@ func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 
 	changes := make([]changeJSON, 0)
 	for _, it := range plan.Changes() {
-		changes = append(changes, changeJSON{Op: string(it.Op), Agent: string(it.Agent), Artifact: it.Artifact.ID, RelPath: it.RelPath})
+		changes = append(changes, changeJSON{Op: string(it.Op), Agent: string(it.Agent), Artifact: it.Artifact.ID, RelPath: it.RelPath, ChangedKeys: it.ChangedKeys})
 	}
 	conflicts := make([]changeJSON, 0)
 	for _, it := range plan.Conflicts() {
-		conflicts = append(conflicts, changeJSON{Op: "conflict", Agent: string(it.Agent), Artifact: it.Artifact.ID, RelPath: it.RelPath})
+		op := "conflict"
+		if it.LocalEdit {
+			op = "overwrite-local"
+		}
+		conflicts = append(conflicts, changeJSON{Op: op, Agent: string(it.Agent), Artifact: it.Artifact.ID, RelPath: it.RelPath, ChangedKeys: it.ChangedKeys})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"token": token, "changes": changes, "conflicts": conflicts})
+	writeJSON(w, http.StatusOK, map[string]any{"token": token, "changes": changes, "conflicts": conflicts, "broken": brokenJSON(plan), "review": reviewJSON(plan.Review())})
 }
 
 func (s *Server) handleSyncApply(w http.ResponseWriter, r *http.Request) {
@@ -497,7 +599,12 @@ func (s *Server) handleSyncApply(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]int{"applied": n})
+	// Targets that changed after the reviewed plan was made are left alone.
+	held := make([]changeJSON, 0)
+	for _, h := range pending.plan.Held {
+		held = append(held, changeJSON{Op: "held", Agent: string(h.Item.Agent), Artifact: h.Item.Artifact.ID, RelPath: h.Item.RelPath, Reason: h.Reason})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"applied": n, "held": held})
 }
 
 func newToken() string {
@@ -565,21 +672,22 @@ func (s *Server) handleSourcesAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("url is required"))
 		return
 	}
+	// owner/repo and GitHub/GitLab page links, as in 'source add'. The
+	// server never reads a relative path as a local repository.
+	exp, err := source.ExpandAdd(req.URL, req.Ref, req.Subdir, func(string) bool { return false })
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	name := req.Name
 	if name == "" {
-		name = strings.TrimSuffix(filepath.Base(req.URL), ".git")
+		name = strings.TrimSuffix(filepath.Base(exp.URL), ".git")
 	}
 	// Cloning a dead or slow remote must not hang the request forever.
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
-	unlock, err := s.lockStore()
-	if err != nil {
-		writeErr(w, http.StatusConflict, err)
-		return
-	}
-	defer unlock()
-	result, err := s.opts.Sources.Add(ctx, name, req.URL, req.Ref, req.Subdir, req.Aliases)
-	if err != nil {
+	result, err := s.opts.Sources.Add(ctx, name, exp.URL, exp.Ref, exp.Subdir, req.Aliases)
+	if err = source.ExplainLinkRef(err, exp); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -589,6 +697,11 @@ func (s *Server) handleSourcesAdd(w http.ResponseWriter, r *http.Request) {
 	if result.Skipped == nil {
 		result.Skipped = []string{}
 	}
+	if result.Ambiguous == nil {
+		result.Ambiguous = []source.AmbiguousSkill{}
+	}
+	result.LeftOut = append([]source.LeftOut{}, result.LeftOut...)
+	result.Review = reviewJSON(result.Review)
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -934,14 +1047,20 @@ func (s *Server) handleBundleImportPlan(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusRequestEntityTooLarge, fmt.Errorf("upload too large or malformed (max %dMB): %w", maxBundleUploadSize>>20, err))
 		return
 	}
-	file, _, err := r.FormFile("bundle")
+	file, header, err := r.FormFile("bundle")
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("missing bundle file: %w", err))
 		return
 	}
 	defer file.Close()
 
-	tmp, err := os.CreateTemp("", "loadout-upload-*.tar.gz")
+	// Only the ending is taken over: it tells an archive from a YAML document
+	// when the content is neither.
+	suffix := ".yaml"
+	if name := strings.ToLower(header.Filename); strings.HasSuffix(name, ".gz") || strings.HasSuffix(name, ".tgz") {
+		suffix = ".tar.gz"
+	}
+	tmp, err := os.CreateTemp("", "loadout-upload-*"+suffix)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -971,14 +1090,9 @@ func (s *Server) planBundleImport(w http.ResponseWriter, tempFile string) {
 
 	token := newToken()
 	s.mu.Lock()
-	for t, p := range s.bundlePlans { // drop stale plans
-		if time.Since(p.created) > 10*time.Minute {
-			p.discard()
-			delete(s.bundlePlans, t)
-		}
-	}
-	s.bundlePlans[token] = pendingBundlePlan{plan: plan, tempFile: tempFile, created: time.Now()}
+	s.bundlePlans[token] = pendingBundlePlan{plan: plan, tempFile: tempFile}
 	s.mu.Unlock()
+	time.AfterFunc(s.bundlePlanTTL, func() { s.dropBundlePlan(token) })
 
 	if plan.New == nil {
 		plan.New = []domain.Artifact{}
@@ -1023,6 +1137,7 @@ func (s *Server) planBundleImport(w http.ResponseWriter, tempFile string) {
 		"newGroups":         plan.NewGroups,
 		"conflictGroups":    plan.ConflictGroups,
 		"warnings":          plan.Warnings,
+		"review":            reviewJSON(plan.Review),
 	})
 }
 
@@ -1048,19 +1163,13 @@ func (s *Server) handleBundleImportApply(w http.ResponseWriter, r *http.Request)
 	if req.Overwrite {
 		groupsAdded += len(pending.plan.ConflictGroups)
 	}
-	unlock, err := s.lockStore()
-	if err != nil {
-		writeErr(w, http.StatusConflict, err)
-		return
-	}
-	defer unlock()
-	if paths := pending.plan.OverwritePaths(s.opts.Engine.Store, req.Overwrite); len(paths) > 0 && s.opts.Engine.BackupDir != "" {
-		if _, err := engine.SnapshotStorePaths(s.opts.Engine.BackupDir, "bundle-import", s.opts.Engine.Store.Root, paths, s.opts.Engine.KeepBackups, time.Now()); err != nil {
-			writeErr(w, http.StatusInternalServerError, fmt.Errorf("pre-write store snapshot failed — nothing was changed: %w", err))
-			return
+	st := s.opts.Engine.Store
+	applied, err := store.Changed(st, func() ([]string, error) {
+		if err := s.saveStoreFiles("bundle-import", pending.plan.OverwritePaths(st, req.Overwrite)); err != nil {
+			return nil, err
 		}
-	}
-	applied, err := bundle.Apply(s.opts.Engine.Store, pending.plan, req.Overwrite)
+		return bundle.Apply(st, pending.plan, req.Overwrite)
+	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -1079,6 +1188,9 @@ func (s *Server) handleBundleImportApply(w http.ResponseWriter, r *http.Request)
 
 // spaHandler serves the embedded SPA with an index.html fallback for client
 // routes.
+// pageRoute is every address that is not the API's.
+const pageRoute = "/"
+
 func spaHandler() http.Handler {
 	dist, err := fs.Sub(distFS, "dist")
 	if err != nil {

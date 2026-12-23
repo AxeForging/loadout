@@ -7,9 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
+	"strings"
 
 	"github.com/AxeForging/loadout/internal/adapter"
 	"github.com/AxeForging/loadout/internal/domain"
@@ -24,7 +24,7 @@ var hookEvents = map[string]string{
 }
 
 type Adapter struct {
-	// homeOverride is used by tests; empty means $HOME/.claude.
+	// homeOverride is used by tests; empty means homeRule.
 	homeOverride string
 }
 
@@ -36,25 +36,10 @@ func NewWithHome(home string) *Adapter { return &Adapter{homeOverride: home} }
 func (a *Adapter) ID() domain.AgentID  { return domain.AgentClaudeCode }
 func (a *Adapter) DisplayName() string { return "Claude Code" }
 
-func (a *Adapter) home() (string, error) {
-	if a.homeOverride != "" {
-		return a.homeOverride, nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".claude"), nil
-}
+var homeRule = adapter.HomeRule{Dir: ".claude", Var: "CLAUDE_CONFIG_DIR"}
 
 func (a *Adapter) Detect(ctx context.Context) (adapter.Detection, error) {
-	home, err := a.home()
-	if err != nil {
-		return adapter.Detection{}, err
-	}
-	info, err := os.Stat(home)
-	installed := err == nil && info.IsDir()
-	return adapter.Detection{Installed: installed, Home: home}, nil
+	return homeRule.DetectAt(a.homeOverride)
 }
 
 func (a *Adapter) Supports(kind domain.ArtifactKind) bool {
@@ -78,24 +63,29 @@ func (a *Adapter) Render(art domain.Artifact, content domain.Content) ([]adapter
 	case domain.KindCommand:
 		return renderCommand(art, content)
 	case domain.KindHook:
-		return renderHook(art, content)
+		return a.renderHook(art, content)
 	case domain.KindSettings:
 		return renderSettings(content)
 	case domain.KindMCP:
-		return renderMCP(art, content)
+		return a.renderMCP(art, content)
 	}
 	return nil, fmt.Errorf("claude-code: unsupported artifact kind %q", art.Kind)
 }
 
 // renderMCP merges one mcpServers entry into Claude Code's MCP config: the
 // user scope lives in ~/.claude.json (a sibling of the agent home, hence
-// RootUserHome), the project scope in <project>/.mcp.json.
-func renderMCP(art domain.Artifact, content domain.Content) ([]adapter.TargetFile, error) {
+// RootUserHome) or, as soon as CLAUDE_CONFIG_DIR is set, in that folder; the
+// project scope in <project>/.mcp.json.
+func (a *Adapter) renderMCP(art domain.Artifact, content domain.Content) ([]adapter.TargetFile, error) {
 	spec, err := adapter.ParseMCP(art, content)
 	if err != nil {
 		return nil, err
 	}
 	fragment, err := adapter.MCPServersFragment(art.ID, adapter.MCPServerObject(spec, true))
+	if err != nil {
+		return nil, err
+	}
+	det, err := a.Detect(context.Background())
 	if err != nil {
 		return nil, err
 	}
@@ -105,6 +95,9 @@ func renderMCP(art domain.Artifact, content domain.Content) ([]adapter.TargetFil
 		Mode:    0o644,
 		Merge:   adapter.MergeJSON,
 		Root:    adapter.RootUserHome,
+	}
+	if det.HomeVar != "" {
+		target.Root = adapter.RootMovedHome
 	}
 	if spec.Scope == domain.MCPScopeProject {
 		target.RelPath = ".mcp.json"
@@ -143,7 +136,7 @@ func renderCommand(art domain.Artifact, content domain.Content) ([]adapter.Targe
 	}}, nil
 }
 
-func renderHook(art domain.Artifact, content domain.Content) ([]adapter.TargetFile, error) {
+func (a *Adapter) renderHook(art domain.Artifact, content domain.Content) ([]adapter.TargetFile, error) {
 	rawSpec, ok := content.Files["hook.yaml"]
 	if !ok {
 		return nil, fmt.Errorf("hook %s: missing hook.yaml", art.ID)
@@ -162,9 +155,17 @@ func renderHook(art domain.Artifact, content domain.Content) ([]adapter.TargetFi
 	}
 
 	scriptRel := path.Join("hooks", "loadout-"+art.ID+".sh")
+	det, err := a.Detect(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	command := "~/.claude/" + scriptRel
+	if det.MovedTo() != "" {
+		command = shellQuote(filepath.ToSlash(det.Home) + "/" + scriptRel)
+	}
 	entry := map[string]any{
 		"type":    "command",
-		"command": "~/.claude/" + scriptRel,
+		"command": command,
 	}
 	if spec.TimeoutSeconds > 0 {
 		entry["timeout"] = spec.TimeoutSeconds
@@ -184,6 +185,11 @@ func renderHook(art domain.Artifact, content domain.Content) ([]adapter.TargetFi
 		{RelPath: scriptRel, Content: script, Mode: 0o755, Merge: adapter.MergeReplace},
 		{RelPath: "settings.json", Content: fragment, Mode: 0o644, Merge: adapter.MergeJSON},
 	}, nil
+}
+
+// shellQuote makes a path one word for the shell Claude Code runs hooks in.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func renderSettings(content domain.Content) ([]adapter.TargetFile, error) {

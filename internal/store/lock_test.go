@@ -1,69 +1,39 @@
 package store
 
 import (
-	"encoding/json"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
-func TestLock_SecondCallerFailsFastNamingTheHolder(t *testing.T) {
-	dir := t.TempDir()
-	unlock, err := Lock(dir)
-	if err != nil {
-		t.Fatalf("first Lock() error = %v", err)
-	}
-	defer unlock()
-
-	_, err = Lock(dir)
-	if err == nil {
-		t.Fatal("second Lock() must fail while held")
-	}
-	if !strings.Contains(err.Error(), strconv.Itoa(os.Getpid())) {
-		t.Errorf("error should name the holding pid: %v", err)
-	}
-}
-
-func TestLock_UnlockReleases(t *testing.T) {
+func TestLock_SecondCallerWaitsThenNamesTheHolder(t *testing.T) {
+	was := lockWait
+	lockWait = 50 * time.Millisecond
+	t.Cleanup(func() { lockWait = was })
 	dir := t.TempDir()
 	unlock, err := Lock(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	unlock()
-	unlock2, err := Lock(dir)
-	if err != nil {
-		t.Fatalf("Lock() after unlock error = %v", err)
+	if _, err := Lock(dir); err == nil || !strings.Contains(err.Error(), strconv.Itoa(os.Getpid())) {
+		t.Errorf("err = %v, want one that names the holder", err)
 	}
-	unlock2()
+	time.AfterFunc(20*time.Millisecond, unlock)
+	again, err := Lock(dir)
+	if err != nil {
+		t.Fatalf("the lock was given back: %v", err)
+	}
+	again()
 }
 
-func TestLock_StaleLockFromDeadProcessIsStolen(t *testing.T) {
-	dir := t.TempDir()
-	// PIDs cycle below the max; a just-exited child's PID is unreliable, so
-	// use an absurdly large one that cannot exist.
-	raw, _ := json.Marshal(lockInfo{PID: 1 << 30})
-	if err := os.WriteFile(filepath.Join(dir, LockFileName), raw, 0o644); err != nil {
+func TestSaveManifest_OnlyInsideAChange(t *testing.T) {
+	s, err := Init(t.TempDir()+"/store", "s")
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	unlock, err := Lock(dir)
-	if err != nil {
-		t.Fatalf("stale lock should be stolen, got %v", err)
+	if err := s.SaveManifest(); err == nil {
+		t.Error("saved without the lock")
 	}
-	unlock()
-}
-
-func TestLock_GarbageLockFileIsStolen(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, LockFileName), []byte("not json"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	unlock, err := Lock(dir)
-	if err != nil {
-		t.Fatalf("garbage lock should be stolen, got %v", err)
-	}
-	unlock()
 }

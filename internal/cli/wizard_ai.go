@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/AxeForging/loadout/internal/runner"
 	"github.com/AxeForging/loadout/internal/store"
 	"github.com/AxeForging/loadout/internal/wizard"
+	"github.com/pmezard/go-difflib/difflib"
 	"github.com/urfave/cli/v3"
 )
 
@@ -17,19 +17,10 @@ import (
 var aiEnrichTargets = []string{"testing", "conventions", "toolchain"}
 
 // enrichWithAI rewrites selected generated instructions with a logged-in
-// headless agent, previews the outcome, and overwrites only after
+// headless agent, shows the diffs, and overwrites only after
 // confirmation. Failures degrade gracefully — templates stay in place.
 func enrichWithAI(ctx context.Context, cmd *cli.Command, s *store.Store, answers wizard.Answers, g wizard.Generated) error {
-	var r runner.Runner
-	var err error
-	if id := cmd.String("runner"); id != "" {
-		r, err = runner.Get(id)
-		if err == nil && !r.Available() {
-			err = fmt.Errorf("runner %q is not on PATH", id)
-		}
-	} else {
-		r, err = runner.First()
-	}
+	r, err := pickRunner(cmd)
 	if err != nil {
 		return err
 	}
@@ -41,8 +32,7 @@ func enrichWithAI(ctx context.Context, cmd *cli.Command, s *store.Store, answers
 
 	teamContext := answers.Summary()
 	type enriched struct {
-		id, path, content string
-		before, after     int
+		id, path, before, content string
 	}
 	var results []enriched
 	for _, id := range aiEnrichTargets {
@@ -55,28 +45,34 @@ func enrichWithAI(ctx context.Context, cmd *cli.Command, s *store.Store, answers
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Enriching %s with %s…\n", id, r.ID())
+		say("Enriching %s with %s…\n", id, r.ID())
 		out, err := runner.EnrichMarkdown(ctx, r, id+".md", string(current), teamContext)
 		if err != nil {
-			fmt.Printf("  ~ %s: %v — keeping the template\n", id, err)
+			say("  ~ %s: %v — keeping the template\n", id, err)
 			continue
 		}
 		results = append(results, enriched{
 			id: id, path: abs, content: out,
-			before: len(strings.Split(string(current), "\n")),
-			after:  len(strings.Split(out, "\n")),
+			before: string(current),
 		})
 	}
 	if len(results) == 0 {
 		return fmt.Errorf("no documents were enriched")
 	}
 
-	fmt.Printf("\nAI enrichment ready for %d doc(s):\n", len(results))
+	say("\nAI enrichment ready for %d doc(s):\n", len(results))
 	for _, e := range results {
-		fmt.Printf("  ~ %s (%d → %d lines)\n", e.id, e.before, e.after)
+		diff, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{
+			A: difflib.SplitLines(e.before), B: difflib.SplitLines(e.content),
+			FromFile: e.id + ".md", ToFile: e.id + ".md (enriched)", Context: 3,
+		})
+		if err != nil {
+			return err
+		}
+		say("── %s\n%s\n", e.id, multiline(diff))
 	}
-	if !cmd.Bool("yes") && !promptYes("Replace the templates with the enriched versions?") {
-		fmt.Println("Enrichment discarded — templates kept.")
+	if !cmd.Bool("yes") && !ask("Replace the templates with the enriched versions?") {
+		say("Enrichment discarded — templates kept.\n")
 		return nil
 	}
 	for _, e := range results {
@@ -84,6 +80,27 @@ func enrichWithAI(ctx context.Context, cmd *cli.Command, s *store.Store, answers
 			return err
 		}
 	}
-	fmt.Printf("Enriched %d doc(s).\n", len(results))
+	say("Enriched %d doc(s).\n", len(results))
 	return nil
+}
+
+// pickRunner finds the headless agent to use and says what it can still do
+// besides answering; that needs a yes before it starts.
+func pickRunner(cmd *cli.Command) (runner.Runner, error) {
+	r, err := runner.First()
+	if id := cmd.String("runner"); id != "" {
+		if r, err = runner.Get(id); err == nil && !r.Available() {
+			err = fmt.Errorf("runner %q is not on PATH", id)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if left := r.Remains(); left != "" {
+		say("  ! %s can't be limited to answering: %s\n", r.ID(), left)
+		if !cmd.Bool("yes") && !ask("Start %s?", r.ID()) {
+			return nil, fmt.Errorf("%s was not started", r.ID())
+		}
+	}
+	return r, nil
 }

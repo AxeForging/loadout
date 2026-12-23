@@ -10,17 +10,25 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/AxeForging/loadout/internal/gitcmd"
 )
 
 // gh shells out to the system GitHub CLI — the same philosophy as loadout's
 // system-git rule: the user's existing auth (gh auth, SSO, enterprise hosts)
 // just works and loadout never stores a credential. Prompts are suppressed;
 // stderr is folded into the returned error.
-func gh(ctx context.Context, dir string, stdin []byte, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "gh", args...)
-	if dir != "" {
-		cmd.Dir = dir
+//
+// It runs in an empty folder: every call names its repository, and gh starts
+// git, which would obey the settings of the folder it is in.
+func gh(ctx context.Context, stdin []byte, args ...string) (string, error) {
+	dir, remove, err := gitcmd.EmptyFolder()
+	if err != nil {
+		return "", err
 	}
+	defer remove()
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.Dir = dir
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
@@ -45,16 +53,11 @@ func gh(ctx context.Context, dir string, stdin []byte, args ...string) (string, 
 // DetectRepo parses owner/name from the project's origin remote. Both SSH
 // (git@github.com:owner/name.git) and HTTPS forms are supported.
 func DetectRepo(ctx context.Context, projectRoot string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", "remote", "get-url", "origin")
-	cmd.Dir = projectRoot
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	var out, errBuf bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errBuf
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("detect repo from origin: %v: %s (set `repo:` in %s instead)", err, strings.TrimSpace(errBuf.String()), ConfigFile)
+	origin, err := gitcmd.OriginOf(ctx, projectRoot)
+	if err != nil {
+		return "", fmt.Errorf("detect repo from origin: %w (set `repo:` in %s instead)", err, ConfigFile)
 	}
-	return ParseRepoURL(strings.TrimSpace(out.String()))
+	return ParseRepoURL(origin)
 }
 
 var repoURLRe = regexp.MustCompile(`[:/]([^:/]+/[^:/]+?)(\.git)?$`)
@@ -76,8 +79,8 @@ type GitHubBackend struct {
 	Config      *Config
 }
 
-// repo resolves the configured or auto-detected owner/name.
-func (b *GitHubBackend) repo(ctx context.Context) (string, error) {
+// Repo resolves the configured or auto-detected owner/name.
+func (b *GitHubBackend) Repo(ctx context.Context) (string, error) {
 	if b.Config.Repo != "" {
 		return b.Config.Repo, nil
 	}
@@ -97,7 +100,7 @@ func (b *GitHubBackend) issueOf(spec SpecInfo) (int, error) {
 }
 
 func (b *GitHubBackend) issueBody(ctx context.Context, repo string, issue int) (string, error) {
-	out, err := gh(ctx, b.ProjectRoot, nil, "issue", "view", strconv.Itoa(issue), "--repo", repo, "--json", "body")
+	out, err := gh(ctx, nil, "issue", "view", strconv.Itoa(issue), "--repo", repo, "--json", "body")
 	if err != nil {
 		return "", err
 	}
@@ -111,7 +114,7 @@ func (b *GitHubBackend) issueBody(ctx context.Context, repo string, issue int) (
 }
 
 func (b *GitHubBackend) Steps(ctx context.Context, spec SpecInfo) ([]Step, error) {
-	repo, err := b.repo(ctx)
+	repo, err := b.Repo(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +130,7 @@ func (b *GitHubBackend) Steps(ctx context.Context, spec SpecInfo) ([]Step, error
 }
 
 func (b *GitHubBackend) SetStep(ctx context.Context, spec SpecInfo, stepID string, done bool) (bool, error) {
-	repo, err := b.repo(ctx)
+	repo, err := b.Repo(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -146,7 +149,7 @@ func (b *GitHubBackend) SetStep(ctx context.Context, spec SpecInfo, stepID strin
 	if !changed {
 		return false, nil
 	}
-	_, err = gh(ctx, b.ProjectRoot, out, "issue", "edit", strconv.Itoa(issue), "--repo", repo, "--body-file", "-")
+	_, err = gh(ctx, out, "issue", "edit", strconv.Itoa(issue), "--repo", repo, "--body-file", "-")
 	return err == nil, err
 }
 
@@ -155,7 +158,7 @@ var issueURLRe = regexp.MustCompile(`/issues/(\d+)\s*$`)
 // CreateIssue opens the spec's tracking issue with the given body and
 // records the spec → issue mapping in sdd.yaml.
 func (b *GitHubBackend) CreateIssue(ctx context.Context, spec SpecInfo, body []byte) (int, error) {
-	repo, err := b.repo(ctx)
+	repo, err := b.Repo(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -163,7 +166,7 @@ func (b *GitHubBackend) CreateIssue(ctx context.Context, spec SpecInfo, body []b
 	for _, l := range b.Config.Labels {
 		args = append(args, "--label", l)
 	}
-	out, err := gh(ctx, b.ProjectRoot, body, args...)
+	out, err := gh(ctx, body, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -185,7 +188,7 @@ func (b *GitHubBackend) CreateIssue(ctx context.Context, spec SpecInfo, body []b
 // SetBody replaces the tracking issue's entire body — used by sync when
 // pushing local structure/state to GitHub.
 func (b *GitHubBackend) SetBody(ctx context.Context, spec SpecInfo, body []byte) (bool, error) {
-	repo, err := b.repo(ctx)
+	repo, err := b.Repo(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -193,6 +196,6 @@ func (b *GitHubBackend) SetBody(ctx context.Context, spec SpecInfo, body []byte)
 	if err != nil {
 		return false, err
 	}
-	_, err = gh(ctx, b.ProjectRoot, body, "issue", "edit", strconv.Itoa(issue), "--repo", repo, "--body-file", "-")
+	_, err = gh(ctx, body, "issue", "edit", strconv.Itoa(issue), "--repo", repo, "--body-file", "-")
 	return err == nil, err
 }

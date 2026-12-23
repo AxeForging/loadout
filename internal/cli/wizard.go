@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/AxeForging/loadout/internal/wizard"
@@ -42,7 +41,7 @@ func wizardCmd() *cli.Command {
 			},
 			&cli.StringFlag{
 				Name:  "runner",
-				Usage: "Which headless agent to use for --ai: claude, codex or gemini (default: first available)",
+				Usage: "Which headless agent to use for --ai: claude, codex, agy or gemini (default: first available)",
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -89,41 +88,41 @@ func wizardCmd() *cli.Command {
 				if err := wizard.SaveProfile(s, name, answers); err != nil {
 					return err
 				}
-				fmt.Printf("Saved profile %q — reuse it with 'loadout wizard --profile %s'.\n", name, name)
+				say("Saved profile %q — reuse it with 'loadout wizard --profile %s'.\n", name, name)
 			}
 
 			create, skip := wizard.Plan(s, answers)
 			if len(create) == 0 {
-				fmt.Println("Nothing to generate — every artifact these answers produce already exists.")
+				say("Nothing to generate — every artifact these answers produce already exists.\n")
 				return nil
 			}
-			fmt.Printf("The wizard will create %d artifact(s) in the store:\n", len(create))
+			say("The wizard will create %d artifact(s) in the store:\n", len(create))
 			for _, id := range create {
-				fmt.Printf("  + %s\n", id)
+				say("  + %s\n", id)
 			}
 			for _, id := range skip {
-				fmt.Printf("  ~ %s exists — will be left untouched\n", id)
+				say("  ~ %s exists — will be left untouched\n", id)
 			}
 			for _, w := range wizard.NameWarnings(answers) {
-				fmt.Printf("  ! %s\n", w)
+				say("  ! %s\n", w)
 			}
 
-			if !cmd.Bool("yes") && !promptYes("Write these to the store?") {
-				fmt.Println("Aborted — nothing written.")
+			if !cmd.Bool("yes") && !ask("Write these to the store?") {
+				say("Aborted — nothing written.\n")
 				return nil
 			}
 			g, err := wizard.Generate(s, answers)
 			if err != nil {
 				return err
 			}
-			fmt.Printf("Created %d artifact(s).\n", len(g.Created))
+			say("Created %d artifact(s).\n", len(g.Created))
 
 			if cmd.Bool("ai") {
 				if err := enrichWithAI(ctx, cmd, s, answers, g); err != nil {
-					fmt.Printf("AI enrichment skipped: %v (the generated templates are fully usable as-is)\n", err)
+					say("AI enrichment skipped: %v (the generated templates are fully usable as-is)\n", err)
 				}
 			}
-			fmt.Println("Review them in the store, then run 'loadout sync' to install into your agents.")
+			say("Review them in the store, then run 'loadout sync' to install into your agents.\n")
 			return nil
 		},
 	}

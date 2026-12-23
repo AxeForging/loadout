@@ -7,18 +7,13 @@ import { api, type BundleImportPlan } from "../api";
 
 afterEach(cleanup);
 
-vi.mock("../api", async () => {
-  const actual = await vi.importActual<typeof import("../api")>("../api");
-  return {
-    ...actual,
-    api: {
-      ...actual.api,
-      bundleImportPlan: vi.fn(),
-      bundleImportPlanYAML: vi.fn(),
-      bundleImportApply: vi.fn(),
-    },
-  };
-});
+vi.mock("../api", async () =>
+  (await import("../test/api")).apiWith(
+    "bundleImportPlan",
+    "bundleImportPlanYAML",
+    "bundleImportApply",
+  ),
+);
 
 function renderWithClient() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -41,6 +36,7 @@ const samplePlan: BundleImportPlan = {
   identical: [],
   sources: [],
   warnings: [],
+  review: [],
 };
 
 describe("BundleImport", () => {
@@ -84,7 +80,7 @@ describe("BundleImport", () => {
 
     await waitFor(() => expect(screen.getByText(/team-kit/)).toBeInTheDocument());
     expect(screen.getByText("extra")).toBeInTheDocument();
-    expect(screen.getByText("Import 1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add 1 to my store" })).toBeInTheDocument();
   });
 
   it("switches to the paste-YAML tab and reviews a pasted document", async () => {
@@ -131,5 +127,55 @@ describe("BundleImport", () => {
     await userEvent.upload(input, bundleFile);
 
     await waitFor(() => expect(screen.getByText(/built-in \/plan/)).toBeInTheDocument());
+  });
+
+  it("shows what the bundle can run, and more when it replaces mine", async () => {
+    vi.mocked(api.bundleImportPlan).mockResolvedValue({
+      ...samplePlan,
+      conflicts: [{ id: "go-cli", kind: "skill", path: "skills/go-cli" }],
+      review: [
+        { artifact: "guard", kind: "hook", does: "runs", what: "run.sh on pre-tool, for Bash" },
+        { artifact: "go-cli", kind: "skill", does: "runs", what: "files that can run: scripts/a.sh", onlyIfReplaced: true },
+      ],
+    });
+    renderWithClient();
+    await userEvent.upload(document.querySelector('input[type="file"]') as HTMLInputElement, bundleFile);
+
+    const box = await screen.findByRole("region", { name: "What this can run or allow" });
+    expect(box).toHaveTextContent("run.sh on pre-tool, for Bash");
+    expect(box).not.toHaveTextContent("scripts/a.sh");
+    await userEvent.click(screen.getByRole("checkbox"));
+    expect(box).toHaveTextContent("scripts/a.sh");
+  });
+
+  it("keeps my version of a clashing item unless I name it for replacement", async () => {
+    vi.mocked(api.bundleImportPlan).mockResolvedValue({
+      ...samplePlan,
+      conflicts: [{ id: "go-cli", kind: "skill", path: "skills/go-cli" }],
+    });
+    vi.mocked(api.bundleImportApply).mockResolvedValue({ applied: ["extra"], sourcesAdded: 0 });
+    renderWithClient();
+    await userEvent.upload(document.querySelector('input[type="file"]') as HTMLInputElement, bundleFile);
+
+    // Default: mine is kept, and the plan says so in words.
+    expect(await screen.findByText("= keep mine")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add 1 to my store" })).toBeInTheDocument();
+
+    // Opting in names the item and changes the button to say what is lost.
+    await userEvent.click(screen.getByRole("checkbox", { name: /replace my go-cli with the bundle's version/i }));
+    expect(screen.getByText("! replace mine")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Add 1 + replace 1 of mine" }));
+    expect(api.bundleImportApply).toHaveBeenCalledWith("tok-123", true);
+  });
+
+  it("says in plain words that a file is not a bundle, keeping the detail", async () => {
+    vi.mocked(api.bundleImportPlan).mockRejectedValue(new Error("parse flat config: [1:1] string was used"));
+    renderWithClient();
+    await userEvent.upload(document.querySelector('input[type="file"]') as HTMLInputElement, bundleFile);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/could not read this as a loadout bundle/i);
+    expect(alert).toHaveTextContent("parse flat config: [1:1] string was used");
+    expect(alert).toHaveTextContent(/nothing was changed/i);
   });
 });

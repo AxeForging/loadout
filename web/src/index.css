@@ -18,6 +18,11 @@
   --font-sans: var(--af-font-sans);
   --font-mono: var(--af-font-mono);
 
+  /* The root is 15px, so Tailwind's 0.75rem "xs" lands at 11.25px. Hints,
+     paths and labels are read, not decoration: 12px is the floor. */
+  --text-xs: 0.8rem;
+  --text-xs--line-height: 1.45;
+
   --color-bg: var(--af-bg);
   --color-bg-deep: var(--af-bg);
   --color-surface: var(--af-surface);
@@ -27,7 +32,9 @@
 
   --color-ink: var(--af-text);
   --color-ink-dim: var(--af-text-muted);
-  --color-ink-faint: color-mix(in srgb, var(--af-text-muted) 55%, var(--af-bg));
+  /* 80% keeps faint text at ≥4.5:1 on bg, surface AND the raised dock
+     (55% measured 3.0:1 — below AA for the hints and paths it carries). */
+  --color-ink-faint: color-mix(in srgb, var(--af-text-muted) 80%, var(--af-bg));
 
   /* Ember — rare, for action and attention (the forge accent).
      "bright" lightens the accent for hover TEXT on dark surfaces; button
@@ -296,6 +303,34 @@ html {
   pointer-events: none;
 }
 
+/* The one button that replaces a person's own files. Deliberately not the
+   ember primary: danger hue, danger border, so it can never be mistaken for
+   the ordinary "write" action it sits in place of. */
+.btn-danger {
+  border-radius: var(--af-radius);
+  border: 1px solid var(--color-danger);
+  background: var(--color-danger-dim);
+  color: var(--color-danger);
+  font-family: var(--af-font-sans);
+  font-weight: 700;
+  font-size: 0.875rem;
+  padding: 0.42rem 1.1rem;
+  transition:
+    background 0.15s linear,
+    transform 0.1s var(--ease-out-quart);
+}
+.btn-danger:hover {
+  background: color-mix(in srgb, var(--color-danger) 40%, var(--af-bg));
+  color: var(--af-text);
+}
+.btn-danger:active {
+  transform: scale(0.97);
+}
+.btn-danger:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
 .btn-outline {
   border-radius: var(--af-radius);
   border: 1px solid var(--color-ember-dim);
@@ -416,12 +451,13 @@ html {
   font-weight: 500;
 }
 
-/* Scroll without chrome — the topbar nav on narrow viewports. */
-.no-scrollbar {
-  scrollbar-width: none;
-}
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
+/* Under ~1080px, text inputs must be ≥16px or iOS zooms the page on focus. */
+@media (max-width: 1080px) {
+  .field,
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }
 
 /* Numerals line up on the readiness board and ledgers. */

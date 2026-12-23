@@ -1,0 +1,42 @@
+{
+  "source": "team",
+  "from": "3333333333333333333333333333333333333333",
+  "to": "1111111111111111111111111111111111111111",
+  "target": {
+    "revision": "v1.0.0",
+    "kind": "tag",
+    "commit": "1111111111111111111111111111111111111111"
+  },
+  "held": true,
+  "upToDate": false,
+  "back": 2,
+  "log": [
+    "3333333 add gamma",
+    "2222222 alpha v2"
+  ],
+  "added": [],
+  "changed": [
+    "alpha"
+  ],
+  "locallyEdited": [],
+  "conflicts": [
+    "team-review"
+  ],
+  "removed": [],
+  "notAtTarget": [
+    "gamma"
+  ],
+  "ownedElsewhere": [],
+  "legacyBaseline": [],
+  "ambiguous": [
+    {
+      "name": "lint",
+      "paths": [
+        "a/lint",
+        "b/lint"
+      ]
+    }
+  ],
+  "leftOut": [],
+  "items": []
+}

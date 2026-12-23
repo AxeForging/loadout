@@ -6,8 +6,6 @@ package cursor
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 
 	"github.com/AxeForging/loadout/internal/adapter"
 	"github.com/AxeForging/loadout/internal/domain"
@@ -25,25 +23,10 @@ func NewWithHome(home string) *Adapter { return &Adapter{homeOverride: home} }
 func (a *Adapter) ID() domain.AgentID  { return domain.AgentCursor }
 func (a *Adapter) DisplayName() string { return "Cursor" }
 
-func (a *Adapter) home() (string, error) {
-	if a.homeOverride != "" {
-		return a.homeOverride, nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".cursor"), nil
-}
+var homeRule = adapter.HomeRule{Dir: ".cursor"}
 
 func (a *Adapter) Detect(ctx context.Context) (adapter.Detection, error) {
-	home, err := a.home()
-	if err != nil {
-		return adapter.Detection{}, err
-	}
-	info, err := os.Stat(home)
-	installed := err == nil && info.IsDir()
-	return adapter.Detection{Installed: installed, Home: home}, nil
+	return homeRule.DetectAt(a.homeOverride)
 }
 
 func (a *Adapter) Supports(kind domain.ArtifactKind) bool {

@@ -1,67 +1,65 @@
 package store
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
 )
 
-// LockFileName is the advisory single-writer lock inside the machine-local
-// data dir (never the shareable store repo).
-const LockFileName = "store.lock"
+// LockFileName is the single-writer lock of the store inside the
+// machine-local data dir (never the shareable store repo).
+const LockFileName = "write.lock"
 
-type lockInfo struct {
-	PID int `json:"pid"`
+// lockWait is how long to wait for another loadout program: longer than any
+// change but a slow download.
+var lockWait = 20 * time.Second
+
+// Lock takes the machine-wide store lock, so concurrent loadout processes
+// (CLI, TUI, serve) cannot interleave store writes. Reads never take it.
+// Everything that changes a store goes through Store.Change, which does.
+func Lock(dataDir string) (unlock func(), err error) {
+	return LockFile(filepath.Join(dataDir, LockFileName))
 }
 
-// Lock takes the machine-wide store mutation lock so concurrent loadout
-// processes (CLI, TUI, serve) cannot interleave store writes. It fails fast
-// with the holder's PID rather than blocking; a lock whose holder is dead is
-// stolen. Reads never take the lock.
-func Lock(dataDir string) (unlock func(), err error) {
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+// LockFile takes the lock on one file, waiting for whoever has it. The system
+// holds the lock and drops it when its process ends in any way, so there are
+// no stale ones. The file itself stays: deleting it would let two processes
+// lock two different files of that name.
+func LockFile(path string) (unlock func(), err error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dataDir, LockFileName)
-	for attempt := 0; attempt < 2; attempt++ {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-		if err == nil {
-			raw, _ := json.Marshal(lockInfo{PID: os.Getpid()})
-			_, werr := f.Write(raw)
-			cerr := f.Close()
-			if werr != nil || cerr != nil {
-				_ = os.Remove(path)
-				return nil, errors.Join(werr, cerr)
-			}
-			return func() { _ = os.Remove(path) }, nil
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for start := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+		got, err := tryLock(f)
+		if err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("lock %s: %w", path, err)
 		}
-		if !os.IsExist(err) {
-			return nil, err
+		if got {
+			break
 		}
-		holder, alive := lockHolder(path)
-		if alive {
-			return nil, fmt.Errorf("store is locked by another loadout process (pid %d) — wait for it to finish or remove %s if it crashed", holder, path)
-		}
-		// Holder is gone (crash) or the file is unreadable garbage: steal.
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return nil, err
+		if time.Since(start) > lockWait {
+			_ = f.Close()
+			return nil, fmt.Errorf("another loadout program%s is still writing — wait for it to finish, then try again", holder(path))
 		}
 	}
-	return nil, fmt.Errorf("store lock at %s is contended — retry", path)
+	// Only for the message above.
+	_ = f.Truncate(0)
+	_, _ = f.WriteAt([]byte(strconv.Itoa(os.Getpid())), 0)
+	return func() { _ = f.Close() }, nil
 }
 
-// lockHolder reads the lock owner's PID and reports whether that process is
-// still alive. Unreadable or malformed lock files count as dead.
-func lockHolder(path string) (pid int, alive bool) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return 0, false
+func holder(path string) string {
+	raw, _ := os.ReadFile(path)
+	if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil {
+		return fmt.Sprintf(" (pid %d)", pid)
 	}
-	var info lockInfo
-	if err := json.Unmarshal(raw, &info); err != nil || info.PID <= 0 {
-		return 0, false
-	}
-	return info.PID, processAlive(info.PID)
+	return ""
 }

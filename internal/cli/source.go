@@ -6,11 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/AxeForging/loadout/internal/config"
 	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/source"
+	"github.com/AxeForging/loadout/internal/store"
 	"github.com/urfave/cli/v3"
 )
 
@@ -24,6 +24,13 @@ func newSourceManager(cmd *cli.Command) (*source.Manager, error) {
 		return nil, err
 	}
 	return &source.Manager{Store: s, CacheDir: filepath.Join(data, "sources")}, nil
+}
+
+// pathExists reports whether p names something on disk (an existing local
+// path is never read as owner/repo shorthand).
+func pathExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 // parseAliases turns repeated --alias upstream=local flags into a map.
@@ -70,7 +77,7 @@ func sourceCmd() *cli.Command {
 			{
 				Name:      "add",
 				Usage:     "Register a repository, import its skills, pin the commit",
-				ArgsUsage: "<url>",
+				ArgsUsage: "<url | owner/repo | GitHub/GitLab tree or blob link>",
 				Flags: []cli.Flag{
 					&cli.StringFlag{Name: "name", Usage: "Source name (default: repository basename)"},
 					&cli.StringFlag{Name: "ref", Usage: "Branch or tag (default: remote default branch)"},
@@ -78,9 +85,28 @@ func sourceCmd() *cli.Command {
 					&cli.StringSliceFlag{Name: "alias", Usage: "Import a skill under a different local name: --alias <upstream>=<local> (repeatable); updates keep tracking the real upstream skill"},
 				},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
-					url := cmd.Args().First()
-					if url == "" {
-						return fmt.Errorf("usage: loadout source add <url>")
+					raw := cmd.Args().First()
+					if raw == "" {
+						return fmt.Errorf("usage: loadout source add <url | owner/repo | page link>")
+					}
+					// owner/repo and GitHub/GitLab page links become a plain
+					// URL (+ ref, subdir) first; validation then judges it.
+					exp, err := source.ExpandAdd(raw, cmd.String("ref"), cmd.String("subdir"), pathExists)
+					if err != nil {
+						return err
+					}
+					url := exp.URL
+					// A local repository is pinned by absolute path: a relative
+					// one would mean something else from every other directory.
+					if !exp.Expanded && !filepath.IsAbs(url) && (pathExists(url) || url == "." || url == ".." || strings.HasPrefix(url, "./") || strings.HasPrefix(url, "../")) {
+						abs, err := filepath.Abs(url)
+						if err != nil {
+							return err
+						}
+						url = abs
+					}
+					if exp.Expanded {
+						say("%s\n", exp.Describe())
 					}
 					name := cmd.String("name")
 					if name == "" {
@@ -94,22 +120,26 @@ func sourceCmd() *cli.Command {
 					if err != nil {
 						return err
 					}
-					var res source.AddResult
-					if err := withStoreLock(func() error {
-						var addErr error
-						res, addErr = m.Add(ctx, name, url, cmd.String("ref"), cmd.String("subdir"), aliases)
-						return addErr
-					}); err != nil {
+					res, err := store.Changed(m.Store, func() (source.AddResult, error) {
+						res, err := m.Add(ctx, name, url, exp.Ref, exp.Subdir, aliases)
+						return res, source.ExplainLinkRef(err, exp)
+					})
+					if err != nil {
 						return err
 					}
-					fmt.Printf("Added source %q pinned at %.10s\n", name, res.Ref.Commit)
+					say("Added source %q pinned at %.10s\n", name, res.Ref.Commit)
 					for _, id := range res.Added {
-						fmt.Printf("  + skill %s\n", id)
+						say("  + skill %s\n", id)
 					}
 					for _, id := range res.Skipped {
-						fmt.Printf("  ~ skipped %s (an artifact with this name already exists — import it under another name with 'loadout source import %s %s --as <local-name>')\n", id, name, id)
+						say("  ~ skipped %s (an artifact with this name already exists — import it under another name with 'loadout source import %s %s --as <local-name>')\n", id, name, id)
 					}
-					fmt.Println("Run 'loadout sync' to install the imported skills.")
+					for _, a := range res.Ambiguous {
+						say("  ~ skipped %s (%d folders have this name: %s — add the source with --subdir to pick one)\n", a.Name, len(a.Paths), strings.Join(a.Paths, ", "))
+					}
+					printLeftOut(res.LeftOut)
+					printReview(res.Review, true)
+					say("Run 'loadout sync' to install the imported skills.\n")
 					return nil
 				},
 			},
@@ -129,26 +159,30 @@ func sourceCmd() *cli.Command {
 					if err != nil {
 						return err
 					}
-					var art domain.Artifact
-					if err := withStoreLock(func() error {
-						var impErr error
-						art, impErr = m.ImportSkill(ctx, src, upstream, cmd.String("as"))
-						return impErr
-					}); err != nil {
+					art, err := store.Changed(m.Store, func() (domain.Artifact, error) {
+						return m.ImportSkill(ctx, src, upstream, cmd.String("as"))
+					})
+					if err != nil {
 						return err
 					}
 					if art.SourceName != "" {
-						fmt.Printf("Imported %s as %q — updates keep tracking upstream %q.\n", upstream, art.ID, art.SourceName)
+						say("Imported %s as %q — updates keep tracking upstream %q.\n", upstream, art.ID, art.SourceName)
 					} else {
-						fmt.Printf("Imported %s from source %q.\n", art.ID, src)
+						say("Imported %s from source %q.\n", art.ID, src)
 					}
-					fmt.Println("Run 'loadout sync' to install it.")
+					notices, err := m.Review(art.ID)
+					if err != nil {
+						return err
+					}
+					printReview(notices, true)
+					say("Run 'loadout sync' to install it.\n")
 					return nil
 				},
 			},
 			{
 				Name:  "list",
 				Usage: "List registered sources and their pins",
+				Flags: []cli.Flag{jsonFlag()},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					m, err := newSourceManager(cmd)
 					if err != nil {
@@ -158,12 +192,15 @@ func sourceCmd() *cli.Command {
 					if err != nil {
 						return err
 					}
+					if cmd.Bool("json") {
+						return printSourceListJSON(m, refs)
+					}
 					if len(refs) == 0 {
-						fmt.Println("No sources registered. Add one with 'loadout source add <url>'.")
+						say("No sources registered. Add one with 'loadout source add <url>'.\n")
 						return nil
 					}
-					w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
-					fmt.Fprintln(w, "NAME\tURL\tREF\tPINNED\tSUBDIR\tSTATE")
+					w := table()
+					sayTo(w, "NAME\tURL\tREF\tPINNED\tSUBDIR\tSTATE\n")
 					for _, r := range refs {
 						ref := r.Ref
 						if ref == "" {
@@ -173,11 +210,18 @@ func sourceCmd() *cli.Command {
 						if err != nil {
 							return err
 						}
-						fmt.Fprintf(w, "%s\t%s\t%s\t%.10s\t%s\t%s\n", r.Name, r.URL, ref, r.Commit, r.Subdir, summarizeStates(states))
+						pinned := fmt.Sprintf("%.10s", r.Commit)
+						if r.Held {
+							pinned += " (held at " + r.HeldAt + ")"
+						}
+						sayTo(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Name, r.URL, ref, pinned, r.Subdir, summarizeStates(states))
 					}
 					return w.Flush()
 				},
 			},
+			sourceVersionsCmd(),
+			sourcePinCmd(),
+			sourceUnpinCmd(),
 			{
 				Name:      "remove",
 				Usage:     "Unregister a source (artifacts stay unless --purge)",
@@ -195,23 +239,35 @@ func sourceCmd() *cli.Command {
 						return err
 					}
 					var removed []string
-					if err := withStoreLock(func() error {
+					if err := m.Store.Change(func() error {
 						var rmErr error
 						removed, rmErr = m.Remove(name, cmd.Bool("purge"))
 						return rmErr
 					}); err != nil {
 						return err
 					}
-					fmt.Printf("Removed source %q\n", name)
+					say("Removed source %q\n", name)
 					for _, id := range removed {
-						fmt.Printf("  - purged skill %s (already-installed copies in agent homes are untouched)\n", id)
+						say("  - purged skill %s (already-installed copies in agent homes are untouched)\n", id)
 					}
 					if !cmd.Bool("purge") {
-						fmt.Println("Imported artifacts were kept. Re-run with --purge to remove them from the store.")
+						say("Imported artifacts were kept. Re-run with --purge to remove them from the store.\n")
 					}
 					return nil
 				},
 			},
 		},
 	}
+}
+
+func printSourceListJSON(m *source.Manager, refs []domain.SourceRef) error {
+	doc := listDoc{Sources: []listSourceDoc{}}
+	for _, r := range refs {
+		states, err := m.SkillStates(r.Name)
+		if err != nil {
+			return err
+		}
+		doc.Sources = append(doc.Sources, newListSourceDoc(r, states))
+	}
+	return writeJSON(doc)
 }

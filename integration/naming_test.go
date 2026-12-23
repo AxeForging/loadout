@@ -88,6 +88,8 @@ func TestDoctor_NotesReservedNamesWithoutFailing(t *testing.T) {
 	e := newEnv(t)
 	e.mustRun("init")
 	e.mustRun("new", "command", "plan")
+	// A real description: the scaffold's TODO is a lint error doctor counts.
+	mustWrite(t, e.storePath("commands", "plan.md"), "---\ndescription: Plan the work before coding.\n---\nWrite the plan.\n")
 
 	out := e.mustRun("doctor") // must exit 0 despite the reserved name
 	if !strings.Contains(out, "plan") || !strings.Contains(out, "built-in /plan") {

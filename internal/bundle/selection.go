@@ -28,9 +28,15 @@ type Selection struct {
 
 // ExportSelected writes a filtered bundle directory at dest (which must
 // not exist yet) containing only what sel lists.
-func ExportSelected(s *store.Store, dest, createdBy string, sel Selection) (Meta, error) {
+func ExportSelected(s *store.Store, dest, createdBy string, sel Selection) (_ Meta, err error) {
 	if _, err := os.Stat(dest); err == nil {
 		return Meta{}, fmt.Errorf("destination %s already exists", dest)
+	}
+	defer cleanFailedExport(dest, &err)
+	for _, name := range sel.ProfileNames {
+		if err := store.ValidateProfileName(name); err != nil {
+			return Meta{}, err
+		}
 	}
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return Meta{}, err
@@ -43,7 +49,7 @@ func ExportSelected(s *store.Store, dest, createdBy string, sel Selection) (Meta
 			return Meta{}, fmt.Errorf("unknown artifact %q", id)
 		}
 		artifacts = append(artifacts, art)
-		if err := copyArtifactFiles(s.Root, dest, art); err != nil {
+		if err := store.CopyArtifact(s.Root, dest, art); err != nil {
 			return Meta{}, err
 		}
 	}
@@ -67,7 +73,7 @@ func ExportSelected(s *store.Store, dest, createdBy string, sel Selection) (Meta
 			return Meta{}, err
 		}
 		for _, name := range sel.ProfileNames {
-			raw, err := os.ReadFile(filepath.Join(s.Root, "profiles", name+".yaml"))
+			raw, _, err := store.ReadInside(s.Root, "profiles/"+name+".yaml")
 			if err != nil {
 				return Meta{}, fmt.Errorf("unknown profile %q: %w", name, err)
 			}
@@ -109,7 +115,7 @@ func ExportSelected(s *store.Store, dest, createdBy string, sel Selection) (Meta
 	}
 
 	if sel.Sources {
-		raw, err := os.ReadFile(filepath.Join(s.Root, "sources.lock.yaml"))
+		raw, _, err := store.ReadInside(s.Root, "sources.lock.yaml")
 		if err != nil && !os.IsNotExist(err) {
 			return Meta{}, err
 		}

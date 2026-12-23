@@ -90,3 +90,37 @@ func TestRestore_RecoversForcedOverwriteEndToEnd(t *testing.T) {
 		t.Fatalf("restore did not bring the original back: %q", raw)
 	}
 }
+
+// Without a copy of what is there now, nothing is overwritten or deleted.
+func TestWrites_StopWhenTheSnapshotCannotBeTaken(t *testing.T) {
+	for name, args := range map[string][]string{
+		"sync":   {"sync", "--yes", "--force"},
+		"rm":     {"rm", "a", "--yes", "--force"},
+		"switch": {"loadouts", "switch", "other", "--yes", "--force"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.mustRun("init")
+			e.addToStore(instruction("a", "From the store.\n"), instruction("b", "Other.\n"))
+			e.mustRun("loadouts", "save", "other", "b")
+			e.mustRun("sync", "--yes")
+			file := filepath.Join(e.home, ".claude", "CLAUDE.md")
+			mustWrite(t, file, strings.Replace(mustRead(t, file), "From the store.", "My edit.", 1))
+			before, state := mustRead(t, file), mustRead(t, e.stateFile())
+
+			backups := filepath.Join(e.home, ".local", "share", "loadout", "backups")
+			if err := os.RemoveAll(backups); err != nil {
+				t.Fatal(err)
+			}
+			mustWrite(t, backups, "in the way")
+
+			out, err := e.run("", args...)
+			if err == nil || !strings.Contains(out, "snapshot") {
+				t.Errorf("err = %v, want a failure that names the snapshot:\n%s", err, out)
+			}
+			if mustRead(t, file) != before || mustRead(t, e.stateFile()) != state {
+				t.Error("something was written without a snapshot")
+			}
+		})
+	}
+}

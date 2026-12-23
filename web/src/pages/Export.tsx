@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, type Artifact } from "../api";
+import { BundleImport } from "../components/BundleImport";
 import { PageHeader } from "../components/Layout";
 
 // Selective export: pick exactly which artifacts, profiles and custom
@@ -90,10 +91,18 @@ export function ExportPage() {
   return (
     <div>
       <PageHeader
-        crate="armory / export"
-        title="Export a bundle"
-        sub="Pick exactly what to share — artifacts, profiles, custom instructions — then download a .loadout.tar.gz a teammate can import."
+        crate="armory / share"
+        title="Share"
+        sub="Send part of your store to a teammate as one file, or take in a file they sent you. For a team whose skills keep changing, follow a git repo under Sources instead — that tells you about updates; a bundle is a one-time copy."
       />
+
+      <p className="-mt-4 mb-8 text-sm">
+        <a href="#import" className="text-ember underline-offset-2 hover:underline">
+          Received a bundle? Import it ↓
+        </a>
+      </p>
+
+      <h2 className="mb-6 font-display text-lg font-semibold text-ink">Send: pick what goes in the bundle</h2>
 
       <section>
         <div className="flex items-center justify-between">
@@ -111,7 +120,7 @@ export function ExportPage() {
         {[...byKind.entries()].map(([kind, items]) => (
           <div key={kind} className="mt-3">
             <div className="flex items-center justify-between">
-              <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-ink-faint">{kind}</p>
+              <p className="font-mono text-xs uppercase tracking-[0.14em] text-ink-faint">{kind}</p>
               <button
                 type="button"
                 onClick={() => {
@@ -119,7 +128,7 @@ export function ExportPage() {
                   items.forEach((a) => next.add(a.id));
                   setSelectedArtifacts(next);
                 }}
-                className="font-mono text-[10px] text-ink-faint transition-colors hover:text-ink"
+                className="font-mono text-xs text-ink-dim underline-offset-2 transition-colors hover:text-ink hover:underline"
               >
                 select all
               </button>
@@ -201,7 +210,7 @@ export function ExportPage() {
             </div>
             {(groups.data ?? []).length > 0 ? (
               <div className="mt-3">
-                <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-ink-faint">groups</p>
+                <p className="font-mono text-xs uppercase tracking-[0.14em] text-ink-faint">groups</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {(groups.data ?? []).map((group) => (
                     <button
@@ -310,6 +319,11 @@ export function ExportPage() {
           />
         </div>
       ) : null}
+
+      <section id="import" className="mt-14 max-w-[65ch] scroll-mt-24">
+        <h2 className="font-display text-lg font-semibold text-ink">Receive: import a bundle</h2>
+        <BundleImport />
+      </section>
     </div>
   );
 }

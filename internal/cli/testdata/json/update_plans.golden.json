@@ -1,0 +1,52 @@
+{
+  "plans": [
+    {
+      "source": "team",
+      "from": "1111111111111111111111111111111111111111",
+      "to": "2222222222222222222222222222222222222222",
+      "target": null,
+      "held": false,
+      "upToDate": false,
+      "back": 0,
+      "log": [
+        "2222222 alpha v2"
+      ],
+      "added": [
+        "gamma"
+      ],
+      "changed": [],
+      "locallyEdited": [
+        "beta"
+      ],
+      "conflicts": [],
+      "removed": [],
+      "notAtTarget": [],
+      "ownedElsewhere": [],
+      "legacyBaseline": [],
+      "ambiguous": [],
+      "leftOut": [],
+      "items": []
+    },
+    {
+      "source": "held",
+      "from": "1111111111111111111111111111111111111111",
+      "to": "1111111111111111111111111111111111111111",
+      "target": null,
+      "held": true,
+      "upToDate": true,
+      "back": 0,
+      "log": [],
+      "added": [],
+      "changed": [],
+      "locallyEdited": [],
+      "conflicts": [],
+      "removed": [],
+      "notAtTarget": [],
+      "ownedElsewhere": [],
+      "legacyBaseline": [],
+      "ambiguous": [],
+      "leftOut": [],
+      "items": []
+    }
+  ]
+}

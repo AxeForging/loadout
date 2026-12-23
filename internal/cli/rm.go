@@ -1,11 +1,9 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/AxeForging/loadout/internal/engine"
@@ -59,6 +57,15 @@ func runRemove(ctx context.Context, cmd *cli.Command, eng *engine.Engine, ids []
 	}
 
 	keepStore := cmd.Bool("keep-store")
+	uses, err := eng.Folders(ctx, engine.Filter{Artifacts: ids})
+	if err != nil {
+		return err
+	}
+	for _, u := range uses {
+		if u.Err != nil && len(u.Others) > 0 {
+			return fmt.Errorf("nothing removed — can't tell which %s folder to clean: %w", u.Agent, u.Err)
+		}
+	}
 	rp, err := eng.PlanRemoval(ctx, ids, engine.RemovalOptions{
 		Force:       cmd.Bool("force"),
 		RemoveStore: !keepStore,
@@ -67,48 +74,64 @@ func runRemove(ctx context.Context, cmd *cli.Command, eng *engine.Engine, ids []
 		return err
 	}
 
+	if err := printFolders(ctx, eng, engine.Filter{Artifacts: ids}); err != nil {
+		return err
+	}
+	for _, u := range uses {
+		if len(u.Others) > 0 && !keepStore {
+			say("  ! to remove those too, run 'loadout rm --keep-store' with that folder in use first: it needs the store's copy\n")
+			break
+		}
+	}
 	printRemovals(rp)
 	for _, sk := range rp.Skips {
-		fmt.Printf("  ~ %s skipped: %s\n", sk.Agent, sk.Reason)
+		say("  ~ %s skipped: %s\n", sk.Agent, sk.Reason)
 	}
 	for _, sf := range rp.StoreFiles {
 		if sf.Op == engine.OpDelete {
-			fmt.Printf("  delete store: %s\n", sf.RelPath)
+			say("  delete store: %s\n", sf.RelPath)
 		}
 	}
 	for _, id := range ids {
 		if art, found := s.Artifact(id); found && strings.HasPrefix(art.Origin, "source:") {
 			name := strings.TrimPrefix(art.Origin, "source:")
-			fmt.Printf("  ! %s came from source %q — the next 'loadout update' will re-add it; 'loadout source remove %s' drops the whole source\n", id, name, name)
+			say("  ! %s came from source %q — the next 'loadout update' will re-add it; 'loadout source remove %s' drops the whole source\n", id, name, name)
 		}
 	}
 
 	if len(rp.Items) == 0 && len(rp.StoreFiles) == 0 && len(rp.ClearState) == 0 {
-		fmt.Println("Nothing to remove.")
+		say("Nothing to remove.\n")
 		return nil
 	}
 	if len(rp.Items) == 0 && len(rp.StoreFiles) == 0 {
-		fmt.Println("  (nothing on disk — only stale install records to clear)")
+		say("  (nothing on disk — only stale install records to clear)\n")
 	}
+	printReview(rp.Review(nil), true)
 	if cmd.Bool("dry-run") {
-		fmt.Println("\nDry run — nothing written.")
+		say("\nDry run — nothing written.\n")
 		return nil
 	}
 
 	removed, err := eng.ApplyRemoval(ctx, rp, confirmRemoval(cmd, rp))
 	if errors.Is(err, engine.ErrNotConfirmed) {
-		fmt.Println("Aborted — nothing written.")
+		say("Aborted — nothing written.\n")
 		return nil
 	}
 	if err != nil {
 		return err
 	}
 
+	printHeld(rp.Held)
+	held := map[string]bool{}
+	for _, h := range rp.Held {
+		held[h.Item.Artifact.ID] = true
+	}
+
 	storeRemoved := 0
 	if !keepStore {
 		for _, id := range ids {
-			if _, found := s.Artifact(id); !found {
-				continue
+			if _, found := s.Artifact(id); !found || held[id] {
+				continue // held back: stays in the store so rm can be run again
 			}
 			if err := s.RemoveArtifact(id); err != nil {
 				return fmt.Errorf("store entry for %q: %w (agent homes already cleaned — re-run 'loadout rm %s' to retry)", id, err, id)
@@ -117,11 +140,11 @@ func runRemove(ctx context.Context, cmd *cli.Command, eng *engine.Engine, ids []
 		}
 	}
 
-	fmt.Printf("Removed: %d agent change(s), %d store artifact(s).\n", removed, storeRemoved)
+	say("Removed: %d agent change(s), %d store artifact(s).\n", removed, storeRemoved)
 	if len(rp.Warnings) > 0 {
-		fmt.Printf("%d warning(s) above — those targets were left in place.\n", len(rp.Warnings))
+		say("%d warning(s) above — those targets were left in place.\n", len(rp.Warnings))
 	}
-	fmt.Println("Next: 'loadout status' to verify — 'loadout restore' can undo this.")
+	say("Next: 'loadout status' to verify — 'loadout restore' can undo this.\n")
 	return nil
 }
 
@@ -133,13 +156,6 @@ func confirmRemoval(cmd *cli.Command, rp *engine.RemovalPlan) func(*engine.Remov
 			return true
 		}
 		total := len(rp.Items) + len(rp.StoreFiles)
-		fmt.Printf("\nRemove %d target(s)? [y/N]: ", total)
-		reader := bufio.NewReader(os.Stdin)
-		answer, err := reader.ReadString('\n')
-		if err != nil {
-			return false
-		}
-		answer = strings.ToLower(strings.TrimSpace(answer))
-		return answer == "y" || answer == "yes"
+		return ask("\nRemove %d target(s)?", total)
 	}
 }

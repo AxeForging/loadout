@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/goccy/go-yaml"
 )
 
@@ -35,7 +36,7 @@ func LoadUpdateCache() (UpdateCache, bool) {
 	if err != nil {
 		return c, false
 	}
-	if err := yaml.Unmarshal(raw, &c); err != nil {
+	if err := domain.UnmarshalYAML(raw, &c); err != nil {
 		return c, false
 	}
 	return c, true

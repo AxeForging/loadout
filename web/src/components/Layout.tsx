@@ -10,7 +10,7 @@ const nav = [
   { to: "/mcp", label: "MCP" },
   { to: "/builder", label: "Builder" },
   { to: "/library", label: "Library" },
-  { to: "/export", label: "Export" },
+  { to: "/export", label: "Share" },
 ];
 
 function activeIndex(pathname: string): number {
@@ -49,7 +49,7 @@ export function Layout() {
   return (
     <div className="technical-grid flex min-h-screen flex-col">
       {/* Family topbar: edge-to-edge, sticky, one hairline — see branding kit. */}
-      <header className="sticky top-0 z-40 min-h-[68px] border-b border-line bg-surface/90 py-[14px] backdrop-blur">
+      <header className="top-0 z-40 min-h-[68px] border-b border-line bg-surface/90 py-[14px] backdrop-blur min-[900px]:sticky">
         <div className="flex w-full flex-wrap items-center gap-x-8 gap-y-2 px-6">
           <Link to="/" className="flex select-none items-center gap-3">
             <Mark />
@@ -63,20 +63,26 @@ export function Layout() {
             </span>
           </Link>
 
-          {/* The rack, laid flat: numbered slots, accent marker slides in under the active one. */}
-          <nav className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          {/* The rack, laid flat: numbered slots, accent marker slides in under the active one.
+              Below 900px it drops to its own rows so every section stays in view —
+              a sideways-scrolling strip hid six of eight on a phone. */}
+          <nav
+            aria-label="Sections"
+            className="grid min-w-0 flex-1 basis-full grid-cols-4 gap-x-1 sm:flex sm:flex-wrap sm:items-center min-[900px]:basis-0 min-[900px]:flex-nowrap"
+          >
             {nav.map((item, i) => {
               const on = i === idx;
               return (
                 <Link
                   key={item.to}
                   to={item.to}
-                  className={`group relative flex items-center gap-2 whitespace-nowrap px-3 py-2 text-sm transition-colors ${
+                  aria-current={on ? "page" : undefined}
+                  className={`group relative flex min-h-12 items-center gap-2 whitespace-nowrap px-1 py-2 text-sm transition-colors sm:min-h-0 sm:px-3 ${
                     on ? "text-ink" : "text-ink-dim hover:text-ink"
                   }`}
                 >
                   <span
-                    className={`font-mono text-[10px] tnum transition-colors ${
+                    className={`hidden font-mono text-[10px] tnum transition-colors sm:inline ${
                       on ? "text-ember" : "text-ink-faint group-hover:text-ink-dim"
                     }`}
                   >
@@ -85,7 +91,7 @@ export function Layout() {
                   <span className={on ? "font-medium" : ""}>{item.label}</span>
                   <span
                     aria-hidden
-                    className={`absolute inset-x-3 bottom-0 h-[2px] origin-left bg-ember transition-transform duration-300 ${
+                    className={`absolute inset-x-1 bottom-1 h-[2px] origin-left bg-ember transition-transform duration-300 sm:inset-x-3 sm:bottom-0 ${
                       on ? "scale-x-100" : "scale-x-0"
                     }`}
                     style={{ transitionTimingFunction: "var(--ease-out-expo)" }}
@@ -95,7 +101,7 @@ export function Layout() {
             })}
           </nav>
 
-          <p className="hidden font-mono text-[11px] leading-tight text-ink-faint lg:block">
+          <p className="hidden font-mono text-xs leading-tight text-ink-faint lg:block">
             nothing is written
             <br />
             without asking.
@@ -103,19 +109,22 @@ export function Layout() {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-6 pb-40 pt-10">
+      {/* Fixed to the bottom on screen, but right after the nav in the tab
+          order: a keyboard user reaches "Review changes" without walking the
+          whole page first. */}
+      <SyncDock />
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-44 pt-10 sm:px-6">
         <div key={pathname} className="page">
           <Outlet />
         </div>
       </main>
-      <SyncDock />
     </div>
   );
 }
 
 export function PageHeader({ crate, title, sub }: { crate: string; title: string; sub?: string }) {
   return (
-    <header className="mb-10">
+    <header className="mb-8">
       <p className="crate">{crate}</p>
       <h1 className="wipe mt-2 text-[1.9rem] font-bold leading-tight tracking-tight text-ink">
         {title}

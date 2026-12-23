@@ -18,10 +18,12 @@ export function MCPPage() {
       <PageHeader
         crate="armory / mcp"
         title="MCP servers"
-        sub="One canonical definition per server — sync renders it into each agent's native MCP config (claude-code, gemini-cli, cursor). Secrets stay ${VAR} placeholders; literals never enter the store."
+        sub="Describe an MCP server once; loadout adds it to every agent that supports MCP (claude-code, gemini-cli, cursor). Secrets are written as ${VAR} placeholders and read from your environment — a real token is never saved in the store."
       />
 
-      <AddServerForm onAdded={() => void queryClient.invalidateQueries({ queryKey: ["mcp"] })} />
+      {/* A new server changes what agents need: refresh everything so the
+          pending-changes bar shows up without a reload. */}
+      <AddServerForm onAdded={() => void queryClient.invalidateQueries()} />
 
       <section className="mt-10">
         <h2 className="crate">in the store</h2>
@@ -58,8 +60,7 @@ function AgentServers() {
   const adopt = useMutation({
     mutationFn: ({ agent, name }: { agent: string; name: string }) => api.mcpAdopt(agent, name),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["mcp"] });
-      void queryClient.invalidateQueries({ queryKey: ["mcp-agents"] });
+      void queryClient.invalidateQueries();
     },
   });
 
@@ -70,7 +71,7 @@ function AgentServers() {
       <h2 className="crate">already on this machine</h2>
       <p className="mt-2 max-w-[65ch] text-sm leading-relaxed text-ink-dim">
         MCP servers found in your agents' own configs that loadout doesn't manage yet. Adopt one to
-        make the store its source of truth — then every agent gets it on sync.
+        copy it into your store — then every agent can get it, not only the one it was set up in.
       </p>
       {found.isLoading ? (
         <p className="mt-3 text-sm text-ink-faint">Scanning agent configs…</p>
@@ -90,7 +91,7 @@ function AgentServers() {
               <span className="w-44 truncate font-mono text-sm text-ink" title={u.name}>
                 {u.name}
               </span>
-              <span className="w-24 font-mono text-[11px] text-drift">{u.agent}</span>
+              <span className="w-24 font-mono text-xs text-drift">{u.agent}</span>
               <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-faint">
                 {u.spec.transport === "stdio"
                   ? [u.spec.command, ...(u.spec.args ?? [])].join(" ")
@@ -98,7 +99,7 @@ function AgentServers() {
               </span>
               {(u.maskedKeys ?? []).length > 0 ? (
                 <span
-                  className="font-mono text-[11px] text-warn"
+                  className="font-mono text-xs text-warn"
                   title={`Literal secrets become placeholders: ${(u.maskedKeys ?? []).join(", ")}`}
                 >
                   {(u.maskedKeys ?? []).length} secret → {"${VAR}"}
@@ -159,20 +160,20 @@ function ServerRow({ server, index }: { server: MCPServer; index: number }) {
         </span>
       ) : spec ? (
         <>
-          <span className="w-14 font-mono text-[11px] text-ink-dim">{spec.transport}</span>
+          <span className="w-14 font-mono text-xs text-ink-dim">{spec.transport}</span>
           <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-faint">
             {spec.transport === "stdio" ? [spec.command, ...(spec.args ?? [])].join(" ") : spec.url}
           </span>
           {Object.keys(spec.env ?? {}).length + Object.keys(spec.headers ?? {}).length > 0 ? (
-            <span className="font-mono text-[11px] text-ink-faint">
+            <span className="font-mono text-xs text-ink-faint">
               {Object.keys(spec.env ?? {}).length + Object.keys(spec.headers ?? {}).length} ${"{"}VAR{"}"}
             </span>
           ) : null}
-          <span className="w-16 text-right font-mono text-[11px] text-ink-dim">{spec.scope}</span>
+          <span className="w-16 text-right font-mono text-xs text-ink-dim">{spec.scope}</span>
         </>
       ) : null}
       {server.origin && server.origin !== "local" ? (
-        <span className="font-mono text-[11px] text-drift">{server.origin}</span>
+        <span className="font-mono text-xs text-drift">{server.origin}</span>
       ) : null}
     </li>
   );
@@ -221,7 +222,7 @@ function AddServerForm({ onAdded }: { onAdded: () => void }) {
       <div className="mt-3.5 flex flex-wrap items-end gap-3">
         <Field label="Name" hint="artifact id" value={name} onChange={setName} placeholder="context7" />
         <div className="flex flex-col gap-1.5">
-          <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-ink-faint">
+          <span className="font-mono text-xs uppercase tracking-[0.14em] text-ink-faint">
             Transport
           </span>
           <div className="flex gap-2">
@@ -233,7 +234,7 @@ function AddServerForm({ onAdded }: { onAdded: () => void }) {
           </div>
         </div>
         <div className="flex flex-col gap-1.5">
-          <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-ink-faint">
+          <span className="font-mono text-xs uppercase tracking-[0.14em] text-ink-faint">
             Scope
           </span>
           <div className="flex gap-2">
@@ -266,7 +267,7 @@ function AddServerForm({ onAdded }: { onAdded: () => void }) {
 
       <div className="mt-3">
         <label className="flex flex-col gap-1.5">
-          <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-ink-faint">
+          <span className="font-mono text-xs uppercase tracking-[0.14em] text-ink-faint">
             {transport === "stdio" ? "Env" : "Headers"}{" "}
             <span className="normal-case tracking-normal">
               (one per line — secrets as {"${VAR}"} placeholders only)
@@ -289,15 +290,15 @@ function AddServerForm({ onAdded }: { onAdded: () => void }) {
           {add.isPending ? "Adding…" : "Add to store"}
         </button>
         <span className="text-xs text-ink-faint">
-          writes to the store only — installing into agents stays behind the sync gate
+          Adds it to your store only. Your agents change later, when you review and write in the bar at the bottom.
         </span>
       </div>
       {add.isError ? (
         <p className="stamp mt-2 text-xs text-danger">{String(add.error)}</p>
       ) : add.isSuccess ? (
         <p className="stamp mt-2 text-xs text-sync">
-          ■ added <span className="font-mono">{add.data.id}</span> — run a sync to install it into
-          your agents
+          ■ Added <span className="font-mono">{add.data.id}</span> to your store. Nothing is in your
+          agents yet — use “Review changes” in the bar at the bottom.
         </p>
       ) : null}
     </div>
@@ -321,7 +322,7 @@ function Field({
 }) {
   return (
     <label className={`flex flex-col gap-1.5 ${wide ? "min-w-0 flex-1" : ""}`}>
-      <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-ink-faint">
+      <span className="font-mono text-xs uppercase tracking-[0.14em] text-ink-faint">
         {label}
         {hint ? <span className="normal-case tracking-normal"> ({hint})</span> : null}
       </span>

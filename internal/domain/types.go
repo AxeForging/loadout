@@ -5,8 +5,6 @@ package domain
 
 import (
 	"fmt"
-
-	"github.com/goccy/go-yaml"
 )
 
 // AgentID identifies a supported coding agent.
@@ -79,6 +77,23 @@ type Manifest struct {
 	Description string     `yaml:"description,omitempty"`
 	Defaults    Defaults   `yaml:"defaults,omitempty"`
 	Artifacts   []Artifact `yaml:"artifacts"`
+	// Lint tunes `loadout lint` for this store. Optional: absent means the
+	// built-in defaults, and builds that predate it simply ignore the key.
+	Lint *LintConfig `yaml:"lint,omitempty"`
+}
+
+// LintConfig is the manifest's optional `lint:` section. Rule names are
+// validated by the lint package (an unknown one is an error naming it).
+type LintConfig struct {
+	Disable  []string          `yaml:"disable,omitempty"`
+	Severity map[string]string `yaml:"severity,omitempty"`
+	Limits   LintLimits        `yaml:"limits,omitempty"`
+}
+
+// LintLimits overrides numeric thresholds; zero keeps the default.
+type LintLimits struct {
+	BodyLines      int `yaml:"bodyLines,omitempty"`
+	DescriptionMin int `yaml:"descriptionMin,omitempty"`
 }
 
 // TargetsFor resolves the effective targets of an artifact: the artifact's
@@ -133,6 +148,12 @@ type SourceRef struct {
 	Commit string `yaml:"commit"               json:"commit"`
 	// Subdir limits discovery to a subdirectory of the repository.
 	Subdir string `yaml:"subdir,omitempty"     json:"subdir,omitempty"`
+	// Held marks a source moved with 'loadout source pin': update skips it.
+	Held bool `yaml:"held,omitempty"       json:"held,omitempty"`
+	// HeldAt is the revision the person asked for (tag, branch or commit), for messages.
+	HeldAt string `yaml:"heldAt,omitempty"     json:"heldAt,omitempty"`
+	// Previous is the commit pinned before the last update or pin.
+	Previous string `yaml:"previous,omitempty"   json:"previous,omitempty"`
 }
 
 // OriginSource formats the artifact origin for a named source.
@@ -153,7 +174,7 @@ type HookSpec struct {
 // ParseHookSpec decodes a hook.yaml document and applies defaults.
 func ParseHookSpec(raw []byte) (HookSpec, error) {
 	var h HookSpec
-	if err := yaml.Unmarshal(raw, &h); err != nil {
+	if err := UnmarshalYAML(raw, &h); err != nil {
 		return h, fmt.Errorf("parse hook.yaml: %w", err)
 	}
 	if h.Event == "" {

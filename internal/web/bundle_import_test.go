@@ -49,7 +49,7 @@ func doMultipartUpload(t *testing.T, h http.Handler, path, fieldName string, con
 	if err := mw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest("POST", path, &buf)
+	req := uiRequest("POST", path, &buf)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -60,7 +60,7 @@ func doMultipartUpload(t *testing.T, h http.Handler, path, fieldName string, con
 
 func TestAPI_BundleImportPlan_ValidBundleReturnsDiffWithoutWriting(t *testing.T) {
 	srv, _ := newTestServer(t) // store already has artifact "demo"
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	archive := makeBundleArchive(t, "team-kit", func(s *store.Store) {
 		if _, err := s.New(domain.KindSkill, "extra"); err != nil {
@@ -105,7 +105,7 @@ func TestAPI_BundleImportPlan_ValidBundleReturnsDiffWithoutWriting(t *testing.T)
 
 func TestBundleImportPlan_AcceptsFlatYAMLViaMultipartUpload(t *testing.T) {
 	srv, _ := newTestServer(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	// Build a single-file YAML bundle (not tar.gz) containing a reserved-name
 	// command, then upload it through the multipart file field — the backend
@@ -138,7 +138,7 @@ func TestBundleImportPlan_AcceptsFlatYAMLViaMultipartUpload(t *testing.T) {
 
 func TestAPI_BundleImportPlan_RejectsNonGzipUpload(t *testing.T) {
 	srv, _ := newTestServer(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	rec, out := doMultipartUpload(t, h, "/api/bundle/import/plan", "bundle", []byte("not a real archive"))
 	if rec.Code != http.StatusBadRequest {
@@ -148,7 +148,7 @@ func TestAPI_BundleImportPlan_RejectsNonGzipUpload(t *testing.T) {
 
 func TestAPI_BundleImportPlan_RejectsBundleWithoutMeta(t *testing.T) {
 	srv, _ := newTestServer(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	// A gzip'd tar with no bundle.yaml entry (i.e. not a loadout bundle at all).
 	var gzBuf bytes.Buffer
@@ -176,7 +176,7 @@ func TestAPI_BundleImportPlan_RejectsBundleWithoutMeta(t *testing.T) {
 
 func TestAPI_BundleImportPlan_RejectsOversizedUpload(t *testing.T) {
 	srv, _ := newTestServer(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	oversized := make([]byte, maxBundleUploadSize+1024)
 	rec, _ := doMultipartUpload(t, h, "/api/bundle/import/plan", "bundle", oversized)
@@ -187,7 +187,7 @@ func TestAPI_BundleImportPlan_RejectsOversizedUpload(t *testing.T) {
 
 func TestAPI_BundleImportApply_TokenLifecycle(t *testing.T) {
 	srv, _ := newTestServer(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	// Apply without a token is rejected.
 	rec, _ := doJSON(t, h, "POST", "/api/bundle/import/apply", map[string]any{})
@@ -223,7 +223,11 @@ func TestAPI_BundleImportApply_TokenLifecycle(t *testing.T) {
 	if len(applied) != 1 || applied[0] != "extra" {
 		t.Fatalf("applied = %v", applied)
 	}
-	if _, ok := srv.opts.Engine.Store.Artifact("extra"); !ok {
+	onDisk, err := store.Open(srv.opts.Engine.Store.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := onDisk.Artifact("extra"); !ok {
 		t.Fatal("artifact not written into store after apply")
 	}
 
@@ -236,7 +240,7 @@ func TestAPI_BundleImportApply_TokenLifecycle(t *testing.T) {
 
 func TestAPI_BundleImportApply_ConflictSkipVsOverwrite(t *testing.T) {
 	srv, _ := newTestServer(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	localSkill := filepath.Join(srv.opts.Engine.Store.Root, "skills", "demo", "SKILL.md")
 	if err := os.WriteFile(localSkill, []byte("---\nname: demo\ndescription: local\n---\n\nlocal version\n"), 0o644); err != nil {
@@ -300,7 +304,8 @@ func TestAPI_BundleImportApply_ConflictSkipVsOverwrite(t *testing.T) {
 
 func TestAPI_BundleImportPlan_EvictsExpiredPlansAndReleasesTempFiles(t *testing.T) {
 	srv, _ := newTestServer(t)
-	h := srv.Handler()
+	srv.bundlePlanTTL = 300 * time.Millisecond
+	h := srv.signedIn()
 
 	archive := makeBundleArchive(t, "team-kit", func(s *store.Store) {
 		if _, err := s.New(domain.KindSkill, "extra"); err != nil {
@@ -319,16 +324,17 @@ func TestAPI_BundleImportPlan_EvictsExpiredPlansAndReleasesTempFiles(t *testing.
 	staleToken := planOut["token"].(string)
 
 	srv.mu.Lock()
-	pending := srv.bundlePlans[staleToken]
-	pending.created = pending.created.Add(-11 * time.Minute)
-	srv.bundlePlans[staleToken] = pending
-	tempFile := pending.tempFile
+	tempFile := srv.bundlePlans[staleToken].tempFile
 	srv.mu.Unlock()
+	if _, err := os.Stat(tempFile); err != nil {
+		t.Fatalf("the open review has no file: %v", err)
+	}
 
-	// A second plan call triggers the eviction sweep.
-	rec, _ = doMultipartUpload(t, h, "/api/bundle/import/plan", "bundle", content)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("second plan = %d: %s", rec.Code, rec.Body)
+	// Nothing else has to happen on the server for the plan to go away.
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(tempFile); os.IsNotExist(err) {
+			break
+		}
 	}
 
 	rec, _ = doJSON(t, h, "POST", "/api/bundle/import/apply", map[string]string{"token": staleToken})

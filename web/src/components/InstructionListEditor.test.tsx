@@ -11,19 +11,14 @@ import { api, type LibraryEntry, type LibraryGroup } from "../api";
 // earlier ones.
 afterEach(cleanup);
 
-vi.mock("../api", async () => {
-  const actual = await vi.importActual<typeof import("../api")>("../api");
-  return {
-    ...actual,
-    api: {
-      ...actual.api,
-      libraryInstructions: vi.fn(),
-      libraryAdd: vi.fn(),
-      libraryRemove: vi.fn(),
-      libraryGroups: vi.fn(),
-    },
-  };
-});
+vi.mock("../api", async () =>
+  (await import("../test/api")).apiWith(
+    "libraryInstructions",
+    "libraryAdd",
+    "libraryRemove",
+    "libraryGroups",
+  ),
+);
 
 beforeEach(() => {
   vi.mocked(api.libraryGroups).mockResolvedValue([]);

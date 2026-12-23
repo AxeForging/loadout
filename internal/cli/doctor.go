@@ -10,6 +10,8 @@ import (
 	"github.com/AxeForging/loadout/internal/adapter"
 	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/engine"
+	"github.com/AxeForging/loadout/internal/lint"
+	"github.com/AxeForging/loadout/internal/review"
 	"github.com/AxeForging/loadout/internal/store"
 	"github.com/urfave/cli/v3"
 )
@@ -26,10 +28,10 @@ func doctorCmd() *cli.Command {
 			problems := 0
 			fail := func(format string, args ...any) {
 				problems++
-				fmt.Printf("  ✗ "+format+"\n", args...)
+				say("  ✗ "+format+"\n", args...)
 			}
-			ok := func(format string, args ...any) { fmt.Printf("  ✓ "+format+"\n", args...) }
-			note := func(format string, args ...any) { fmt.Printf("  ~ "+format+"\n", args...) }
+			ok := func(format string, args ...any) { say("  ✓ "+format+"\n", args...) }
+			note := func(format string, args ...any) { say("  ~ "+format+"\n", args...) }
 
 			eng, err := newEngine(cmd)
 			if err != nil {
@@ -37,7 +39,7 @@ func doctorCmd() *cli.Command {
 			}
 			s := eng.Store
 
-			fmt.Println("Store:")
+			say("Store:\n")
 			ok("manifest ok — %d artifact(s) at %s", len(s.Manifest.Artifacts), s.Root)
 			for _, art := range s.Manifest.Artifacts {
 				if err := checkArtifact(s, art); err != nil {
@@ -47,8 +49,20 @@ func doctorCmd() *cli.Command {
 					note("artifact %q: %s", art.ID, w)
 				}
 			}
+			// One line for skills: the details are 'loadout lint's job.
+			// Only lint errors count as doctor problems; source-owned
+			// skills are not counted (they are fixed upstream).
+			if rep, _, err := lint.CheckStore(s); err != nil {
+				fail("skill lint: %v", err)
+			} else if n := rep.Errors + rep.Warnings; n == 0 {
+				ok("skills lint clean")
+			} else if rep.Errors > 0 {
+				fail("%d skill problems (run 'loadout lint')", n)
+			} else {
+				note("%d skill problems (run 'loadout lint')", n)
+			}
 
-			fmt.Println("Agents:")
+			say("Agents:\n")
 			homes := map[string]bool{}
 			for _, ad := range eng.Registry.All() {
 				det, err := ad.Detect(ctx)
@@ -64,7 +78,15 @@ func doctorCmd() *cli.Command {
 				homes[det.Home] = true
 			}
 
-			fmt.Println("Managed blocks:")
+			if err := printFolders(ctx, eng, engine.Filter{}); err != nil {
+				return err
+			}
+
+			for _, file := range eng.OpenConfigFiles(ctx) {
+				note("%s can be read by other users of this machine, and it can hold tokens. Close it: chmod 600 %s", file, "'"+strings.ReplaceAll(file, "'", `'\''`)+"'")
+			}
+
+			say("Managed blocks:\n")
 			blocksChecked := 0
 			for home := range homes {
 				for _, name := range instructionFiles {
@@ -89,7 +111,7 @@ func doctorCmd() *cli.Command {
 				note("no instruction files found yet")
 			}
 
-			fmt.Println("Install state:")
+			say("Install state:\n")
 			orphans, err := eng.OrphanedState()
 			if err != nil {
 				return err
@@ -104,6 +126,11 @@ func doctorCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
+			for _, b := range plan.Broken {
+				for _, line := range activeLines(b) {
+					fail("%s %s can't be used, but is %s", b.Artifact.Kind, b.Artifact.ID, line)
+				}
+			}
 			vanished := 0
 			for _, it := range plan.Items {
 				if it.StateHash != "" && !it.Exists {
@@ -112,14 +139,14 @@ func doctorCmd() *cli.Command {
 						it.RelPath, it.Artifact.ID, it.Agent)
 				}
 			}
-			if len(orphans) == 0 && vanished == 0 {
+			if len(orphans) == 0 && vanished == 0 && len(plan.Broken) == 0 {
 				ok("no orphaned records, all recorded installs present")
 			}
 
 			if problems > 0 {
 				return fmt.Errorf("doctor found %d problem(s)", problems)
 			}
-			fmt.Println("\nAll good.")
+			say("\nAll good.\n")
 			return nil
 		},
 	}
@@ -133,6 +160,9 @@ func checkArtifact(s storeReader, art domain.Artifact) error {
 	}
 	content, err := s.Content(art)
 	if err != nil {
+		return err
+	}
+	if err := review.Check(art, content); err != nil {
 		return err
 	}
 	switch art.Kind {

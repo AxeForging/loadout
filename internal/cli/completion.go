@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/urfave/cli/v3"
 )
@@ -16,7 +15,7 @@ func completionCmd() *cli.Command {
 				Name:  "bash",
 				Usage: "Generate bash completion script",
 				Action: func(ctx context.Context, cmd *cli.Command) error {
-					fmt.Print(bashCompletion)
+					say("%s", multiline(bashCompletion))
 					return nil
 				},
 			},
@@ -24,7 +23,7 @@ func completionCmd() *cli.Command {
 				Name:  "zsh",
 				Usage: "Generate zsh completion script",
 				Action: func(ctx context.Context, cmd *cli.Command) error {
-					fmt.Print(zshCompletion)
+					say("%s", multiline(zshCompletion))
 					return nil
 				},
 			},
@@ -32,7 +31,7 @@ func completionCmd() *cli.Command {
 				Name:  "fish",
 				Usage: "Generate fish completion script",
 				Action: func(ctx context.Context, cmd *cli.Command) error {
-					fmt.Print(fishCompletion)
+					say("%s", multiline(fishCompletion))
 					return nil
 				},
 			},
@@ -43,7 +42,7 @@ func completionCmd() *cli.Command {
 const bashCompletion = `# loadout bash completion
 _loadout() {
     local cur="${COMP_WORDS[COMP_CWORD]}"
-    local commands="init status diff sync install restore new add rm source check update bundle spec wizard profile loadouts tui serve agents doctor version completion"
+    local commands="init status diff sync install restore adopt new add rm source check update bundle spec wizard profile loadouts tui serve agents lint doctor version completion"
     COMPREPLY=($(compgen -W "${commands}" -- "${cur}"))
 }
 complete -F _loadout loadout
@@ -59,6 +58,7 @@ _loadout() {
         'sync:Install or update artifacts in agent homes'
         'install:First-time full install into one agent'
         'restore:List or restore pre-write snapshots'
+        'adopt:Copy local edits of an installed artifact back into the store'
         'new:Scaffold a new artifact in the store'
         'add:Adopt an existing native artifact into the store'
         'rm:Remove artifacts from the store and all agent homes'
@@ -73,6 +73,7 @@ _loadout() {
         'tui:Interactive dashboard'
         'serve:Local web UI'
         'agents:List supported agents'
+        'lint:Check skills and commands before they reach an agent'
         'doctor:Verify store, agent homes, blocks and state'
         'version:Print version information'
         'completion:Generate shell completion scripts'
@@ -90,6 +91,7 @@ complete -c loadout -n '__fish_use_subcommand' -a diff        -d 'Show what sync
 complete -c loadout -n '__fish_use_subcommand' -a sync        -d 'Install or update artifacts in agent homes'
 complete -c loadout -n '__fish_use_subcommand' -a install     -d 'First-time full install into one agent'
 complete -c loadout -n '__fish_use_subcommand' -a restore     -d 'List or restore pre-write snapshots'
+complete -c loadout -n '__fish_use_subcommand' -a adopt       -d 'Copy local edits of an installed artifact back into the store'
 complete -c loadout -n '__fish_use_subcommand' -a new         -d 'Scaffold a new artifact in the store'
 complete -c loadout -n '__fish_use_subcommand' -a add         -d 'Adopt an existing native artifact into the store'
 complete -c loadout -n '__fish_use_subcommand' -a rm          -d 'Remove artifacts from the store and all agent homes'
@@ -104,11 +106,21 @@ complete -c loadout -n '__fish_use_subcommand' -a loadouts    -d 'Named, switcha
 complete -c loadout -n '__fish_use_subcommand' -a tui         -d 'Interactive dashboard'
 complete -c loadout -n '__fish_use_subcommand' -a serve       -d 'Local web UI'
 complete -c loadout -n '__fish_use_subcommand' -a agents      -d 'List supported agents'
+complete -c loadout -n '__fish_use_subcommand' -a lint        -d 'Check skills and commands before they reach an agent'
 complete -c loadout -n '__fish_use_subcommand' -a doctor      -d 'Verify store, agent homes, blocks and state'
 complete -c loadout -n '__fish_use_subcommand' -a version     -d 'Print version information'
 complete -c loadout -n '__fish_use_subcommand' -a completion  -d 'Generate shell completion scripts'
 complete -c loadout -n '__fish_seen_subcommand_from update' -l yes -d 'Apply without the confirmation prompt (never discards local edits)'
 complete -c loadout -n '__fish_seen_subcommand_from update' -l force-discard -d 'Also apply conflicting skills, discarding local edits'
+complete -c loadout -n '__fish_seen_subcommand_from update pin' -l dry-run -d 'Print the plan and write nothing'
+complete -c loadout -n '__fish_seen_subcommand_from update pin check status list versions' -l json -d 'Print a stable JSON document'
+complete -c loadout -n '__fish_seen_subcommand_from pin' -l previous -d 'Go back to the pin before the last update or pin'
 complete -c loadout -n '__fish_seen_subcommand_from diff' -l upstream -d 'Diff a sourced skill against its upstream'
-complete -c loadout -n '__fish_seen_subcommand_from source' -a 'add list remove import' -d 'Source subcommands'
+complete -c loadout -n '__fish_seen_subcommand_from lint' -l json -d 'Print a stable JSON document'
+complete -c loadout -n '__fish_seen_subcommand_from lint' -l strict -d 'Exit 1 on warnings too'
+complete -c loadout -n '__fish_seen_subcommand_from lint' -l fix -d 'Apply mechanical fixes after showing the diff and asking'
+complete -c loadout -n '__fish_seen_subcommand_from lint' -l yes -d 'With --fix: write without the prompt'
+complete -c loadout -n '__fish_seen_subcommand_from lint' -l path -r -F -d 'Lint a skills folder that is not a store'
+complete -c loadout -n '__fish_seen_subcommand_from lint' -l include-upstream -d 'Count findings on source-owned skills'
+complete -c loadout -n '__fish_seen_subcommand_from source' -a 'add list remove import versions pin unpin' -d 'Source subcommands'
 `

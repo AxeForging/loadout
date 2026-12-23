@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/goccy/go-yaml"
+	"github.com/AxeForging/loadout/internal/domain"
 )
 
 // Config is loadout's own configuration. Everything is optional.
@@ -65,7 +65,7 @@ func Load() (Config, error) {
 		}
 		return c, err
 	}
-	if err := yaml.Unmarshal(raw, &c); err != nil {
+	if err := domain.UnmarshalYAML(raw, &c); err != nil {
 		return c, err
 	}
 	return c, nil

@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/AxeForging/loadout/internal/domain"
+	"github.com/AxeForging/loadout/internal/review"
 	"github.com/AxeForging/loadout/internal/runner"
 	"github.com/urfave/cli/v3"
 )
@@ -23,7 +23,7 @@ func newCmd() *cli.Command {
 			},
 			&cli.StringFlag{
 				Name:  "runner",
-				Usage: "Which headless agent to use: claude, codex or gemini (default: first available)",
+				Usage: "Which headless agent to use: claude, codex, agy or gemini (default: first available)",
 			},
 			&cli.BoolFlag{
 				Name:    "yes",
@@ -53,11 +53,14 @@ func newCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("Created %s %q at %s\n", a.Kind, a.ID, filepath.Join(s.Root, a.Path))
+			say("Created %s %q at %s\n", a.Kind, a.ID, filepath.Join(s.Root, a.Path))
 			if w := domain.ReservedNameWarning(a.Kind, a.ID); w != "" {
-				fmt.Printf("  ! %s\n", w)
+				say("  ! %s\n", w)
 			}
-			fmt.Println("Edit it, then run 'loadout sync' to install it.")
+			if a.Kind == domain.KindSkill || a.Kind == domain.KindCommand {
+				say("Its description is still TODO — 'loadout lint' flags it until you write one.\n")
+			}
+			say("Edit it, then run 'loadout sync' to install it.\n")
 			return nil
 		},
 	}
@@ -66,49 +69,33 @@ func newCmd() *cli.Command {
 // newAISkill drafts a SKILL.md with a logged-in headless agent, previews it,
 // and writes only after confirmation.
 func newAISkill(ctx context.Context, cmd *cli.Command, s storeWithSkills, name, description string) error {
-	var r runner.Runner
-	var err error
-	if id := cmd.String("runner"); id != "" {
-		r, err = runner.Get(id)
-		if err == nil && !r.Available() {
-			err = fmt.Errorf("runner %q is not on PATH", id)
-		}
-	} else {
-		r, err = runner.First()
-	}
+	r, err := pickRunner(cmd)
 	if err != nil {
 		return err
 	}
 
-	fmt.Printf("Drafting skill %q with %s (uses your logged-in session)…\n", name, r.ID())
+	say("Drafting skill %q with %s (uses your logged-in session)…\n", name, r.ID())
 	content, err := runner.DraftSkill(ctx, r, name, description)
 	if err != nil {
 		return err
 	}
 
-	fmt.Println("\n──── draft preview ────")
-	lines := strings.Split(content, "\n")
-	preview := lines
-	if len(preview) > 25 {
-		preview = preview[:25]
-	}
-	fmt.Println(strings.Join(preview, "\n"))
-	if len(lines) > 25 {
-		fmt.Printf("… (%d more lines)\n", len(lines)-25)
-	}
-	fmt.Println("───────────────────────")
+	say("\n──── draft preview ────\n")
+	say("%s\n", multiline(content))
+	say("───────────────────────\n")
+	printReview(review.Of(domain.Artifact{ID: name, Kind: domain.KindSkill}, domain.Content{Files: map[string][]byte{"SKILL.md": []byte(content)}}, domain.Content{}, ""), true)
 
-	if !cmd.Bool("yes") && !promptYes("Write this skill to the store?") {
-		fmt.Println("Aborted — nothing written.")
+	if !cmd.Bool("yes") && !ask("Write this skill to the store?") {
+		say("Aborted — nothing written.\n")
 		return nil
 	}
 	a, err := s.CreateSkill(name, []byte(content))
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Created skill %q — review it, then 'loadout sync' to install.\n", a.ID)
+	say("Created skill %q — review it, then 'loadout sync' to install.\n", a.ID)
 	if w := domain.ReservedNameWarning(a.Kind, a.ID); w != "" {
-		fmt.Printf("  ! %s\n", w)
+		say("  ! %s\n", w)
 	}
 	return nil
 }

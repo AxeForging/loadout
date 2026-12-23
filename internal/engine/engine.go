@@ -7,18 +7,22 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/AxeForging/loadout/internal/adapter"
 	"github.com/AxeForging/loadout/internal/domain"
+	"github.com/AxeForging/loadout/internal/review"
 	"github.com/AxeForging/loadout/internal/store"
 )
 
@@ -41,6 +45,19 @@ type Engine struct {
 	// Clock is injectable for deterministic snapshot IDs in tests; nil uses
 	// the wall clock.
 	Clock func() time.Time
+}
+
+// Fresh returns a copy of the engine with the store as it is on disk now:
+// another loadout program may have changed it since this one opened it.
+func (e *Engine) Fresh() (*Engine, error) {
+	s, err := store.Open(e.Store.Root)
+	if err != nil {
+		return nil, err
+	}
+	s.LockDir = e.Store.LockDir
+	fresh := *e
+	fresh.Store = s
+	return &fresh, nil
 }
 
 func (e *Engine) now() time.Time {
@@ -88,11 +105,55 @@ type Item struct {
 	// IsDir is set on OpDelete items whose AbsPath is a whole directory
 	// (e.g. a skill's skills/<id>/ folder) rather than a single file.
 	IsDir bool
+	// DeleteRoot is the folder an IsDir delete must stay strictly inside (the
+	// agent's own skills folder). Empty refuses the delete.
+	DeleteRoot string
 	// Conflict is true when writing Desired would clobber a whole-file
 	// (MergeReplace) target loadout has never installed — or can no longer
 	// prove it owns the current content of. Such items are skipped unless the
 	// plan's OverwriteConflicts is set. See spec 004.
 	Conflict bool
+	// LocalEdit is true when writing Desired would discard edits the user
+	// made on disk to a text target loadout installed (drifted-local, or
+	// both store and disk moved). Skipped unless OverwriteConflicts is set,
+	// and its install record is kept as-is. See spec 010.
+	LocalEdit bool
+	// ChangedKeys names the keys of a settings or MCP file that this item
+	// changes, or, when it is held back, would replace or put back. New keys
+	// only count when the artifact was installed before. Names only: the
+	// values can be secrets.
+	ChangedKeys []string
+	// keys is the install record of this item's part of a JSON file once it
+	// is written, kept what stays recorded when it is held back, and gone what
+	// writing it (or, for a removal, removing it) takes out.
+	keys, kept, gone map[string]any
+	// rendered is the artifact's whole fragment; Fragment is this item's part.
+	rendered []byte
+	// moved: the store changed a held-back value as well.
+	moved bool
+	// seen is the target on disk when the plan was made (Current can already
+	// hold what earlier items of the same plan will write to a shared file).
+	seen onDisk
+	// removes marks an uninstall: the artifact's part leaves the target.
+	// force is the removal's --force, needed again when it is recomputed.
+	removes, force bool
+	// records are the install records a removal item clears, kept when the
+	// item is held back.
+	records map[string]string
+	// readAt is where what the artifact runs can be read in the store.
+	readAt string
+	// held is set when the target was left alone (see Plan.Held).
+	held bool
+	// keepState makes groupFragments record the previous StateHash instead
+	// of the new fragment hash (set only on skipped local edits).
+	keepState bool
+}
+
+// blocked reports whether the item is held back unless the plan is forced.
+func (it Item) blocked() bool { return it.Conflict || it.LocalEdit }
+
+func (it Item) sameTarget(o Item) bool {
+	return it.Agent == o.Agent && it.Artifact.ID == o.Artifact.ID && it.AbsPath == o.AbsPath
 }
 
 // Skip records an agent the plan left out entirely.
@@ -107,25 +168,59 @@ type NotApplicable struct {
 	Artifact string
 }
 
+// Broken is an artifact a plan left out because its files are missing or can't
+// be used. The others are planned as usual, and what is installed from it stays.
+type Broken struct {
+	Artifact domain.Artifact
+	Reason   string
+	// Place is set when not the artifact but the file it goes to is the
+	// problem.
+	Place string
+	// Active are the copies agents still use.
+	Active []ActiveCopy
+}
+
 type Plan struct {
+	Broken        []Broken
 	Items         []Item
 	Skips         []Skip
 	NotApplicable []NotApplicable
 	// OverwriteConflicts, when set by the caller after showing the plan,
-	// promotes conflicting items into Changes so Apply writes them. It is a
-	// per-run opt-in ("--force") and is never persisted.
+	// promotes blocked items (unowned conflicts and local edits) into
+	// Changes so Apply writes them. It is a per-run opt-in ("--force") and
+	// is never persisted.
 	OverwriteConflicts bool
+	// Held is filled by Apply/ApplySwitch: targets left alone because they
+	// changed after the plan was made. OverwriteConflicts doesn't cover them:
+	// it was given for what the plan showed.
+	Held []Held
+}
+
+// holdBack returns the changes that may be written and moves the ones that
+// changed since the plan was made to Held. Their install records stay as
+// they were.
+func (p *Plan) holdBack() []Item {
+	ready, held := splitHeld(p.Changes())
+	p.Held = held
+	for _, h := range held {
+		for i := range p.Items {
+			if p.Items[i].sameTarget(h.Item) {
+				p.Items[i].held = true
+			}
+		}
+	}
+	return ready
 }
 
 // Changes returns the items Apply would write: every non-noop item, minus
-// conflicts that were skipped this run (unless OverwriteConflicts is set).
+// blocked items skipped this run (unless OverwriteConflicts is set).
 func (p *Plan) Changes() []Item {
 	var out []Item
 	for _, it := range p.Items {
 		if it.Op == OpNoop {
 			continue
 		}
-		if it.Conflict && !p.OverwriteConflicts {
+		if it.blocked() && !p.OverwriteConflicts {
 			continue
 		}
 		out = append(out, it)
@@ -133,13 +228,26 @@ func (p *Plan) Changes() []Item {
 	return out
 }
 
-// Conflicts returns the items Apply would refuse to write because they would
-// clobber a file loadout never installed (or can't prove it owns). They become
-// Changes only when OverwriteConflicts is set.
+// Conflicts returns every item Apply refuses to write without
+// OverwriteConflicts: files loadout never installed (Item.Conflict) and
+// local edits it would discard (Item.LocalEdit). Callers that need to tell
+// them apart check the item flags or use LocalEdits.
 func (p *Plan) Conflicts() []Item {
 	var out []Item
 	for _, it := range p.Items {
-		if it.Conflict {
+		if it.blocked() {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// LocalEdits returns the blocked items that carry the user's own edits to a
+// file loadout installed — the subset of Conflicts that `adopt` can keep.
+func (p *Plan) LocalEdits() []Item {
+	var out []Item
+	for _, it := range p.Items {
+		if it.LocalEdit {
 			out = append(out, it)
 		}
 	}
@@ -151,11 +259,18 @@ func (p *Plan) Conflicts() []Item {
 // conflict would make the next plan see it as loadout-installed (drifted-local)
 // and silently overwrite it on the second sync — the exact regression this
 // feature exists to prevent. See spec 004.
+//
+// A skipped local edit is kept but marked keepState: groupFragments records
+// its previous StateHash, so the file stays drifted-local instead of being
+// marked installed or losing its record.
 func (p *Plan) stateItems() []Item {
 	var out []Item
 	for _, it := range p.Items {
 		if it.Conflict && !p.OverwriteConflicts {
 			continue
+		}
+		if it.held || (it.LocalEdit && !p.OverwriteConflicts) {
+			it.keepState = true
 		}
 		out = append(out, it)
 	}
@@ -166,6 +281,9 @@ func (p *Plan) stateItems() []Item {
 type Filter struct {
 	Agents    []domain.AgentID
 	Artifacts []string
+	// Leaving are artifacts the same run removes: their values in shared files
+	// are not in the way.
+	Leaving []string
 }
 
 func (f Filter) wantsAgent(id domain.AgentID) bool {
@@ -195,16 +313,34 @@ func (f Filter) wantsArtifact(id string) bool {
 // Plan computes desired state for every targeted artifact × installed agent.
 // It performs no writes.
 func (e *Engine) Plan(ctx context.Context, f Filter) (*Plan, error) {
-	st, err := loadState(e.StatePath)
+	st, err := e.loadState()
 	if err != nil {
 		return nil, fmt.Errorf("load state: %w", err)
 	}
+	files, err := e.Store.Reader()
+	if err != nil {
+		return nil, fmt.Errorf("open store: %w", err)
+	}
+	defer files.Close()
+	// Every artifact is read once, and all agents get that one version.
+	type result struct {
+		content domain.Content
+		err     error
+	}
+	contents := map[[2]string]result{}
 	p := &Plan{}
 	// pending threads the evolving desired content through plan items that
 	// merge into the same file (e.g. several instruction blocks in one
 	// CLAUDE.md), so later items build on earlier ones instead of clobbering
 	// them at apply time.
 	pending := map[string][]byte{}
+	broken := map[string]bool{}
+	leaveOut := func(art domain.Artifact, err error, place string) {
+		if key := string(art.Kind) + "/" + art.ID + "/" + place; !broken[key] {
+			broken[key] = true
+			p.Broken = append(p.Broken, Broken{Artifact: art, Reason: err.Error(), Place: place})
+		}
+	}
 
 	for _, ad := range e.Registry.All() {
 		if !f.wantsAgent(ad.ID()) {
@@ -216,7 +352,7 @@ func (e *Engine) Plan(ctx context.Context, f Filter) (*Plan, error) {
 			continue
 		}
 		if !det.Installed {
-			p.Skips = append(p.Skips, Skip{Agent: ad.ID(), Reason: "not installed (home directory missing)"})
+			p.Skips = append(p.Skips, Skip{Agent: ad.ID(), Reason: det.WhyNotInstalled()})
 			continue
 		}
 
@@ -228,28 +364,51 @@ func (e *Engine) Plan(ctx context.Context, f Filter) (*Plan, error) {
 				p.NotApplicable = append(p.NotApplicable, NotApplicable{Agent: ad.ID(), Artifact: art.ID})
 				continue
 			}
-			content, err := e.Store.Content(art)
-			if err != nil {
-				return nil, err
+			at := [2]string{art.ID, art.Path}
+			got, ok := contents[at]
+			if !ok {
+				if got.content, got.err = files.Content(art); got.err == nil {
+					got.err = review.Check(art, got.content)
+				}
+				contents[at] = got
 			}
-			targets, err := ad.Render(art, content)
-			if err != nil {
-				return nil, fmt.Errorf("render %s for %s: %w", art.ID, ad.ID(), err)
+			if got.err != nil {
+				leaveOut(art, got.err, "")
+				continue
 			}
+			targets, err := ad.Render(art, got.content)
+			if err != nil {
+				leaveOut(art, fmt.Errorf("render %s for %s: %w", art.ID, ad.ID(), err), "")
+				continue
+			}
+			readAt := review.Place(art, got.content, filepath.Join(e.Store.Root, filepath.FromSlash(art.Path)))
 			for _, tf := range targets {
 				if tf.Root == adapter.RootProject && e.ProjectRoot == "" {
 					p.NotApplicable = append(p.NotApplicable, NotApplicable{Agent: ad.ID(), Artifact: art.ID})
 					continue
 				}
+				if abs, err := e.targetPath(tf, det.Home); err == nil {
+					if err := store.CheckFile(projectOf(tf.Root, abs, tf.RelPath), abs); err != nil {
+						leaveOut(art, err, abs)
+						continue
+					}
+				}
 				item, err := e.buildItem(ad.ID(), det.Home, art, tf, st, pending)
+				item.readAt = readAt
+				if err == nil && tf.Merge == adapter.MergeJSON {
+					var items []Item
+					items, err = e.splitItem(ad, item, st, f, pending)
+					p.Items = append(p.Items, items...)
+				} else if err == nil {
+					p.Items = append(p.Items, item)
+				}
 				if err != nil {
 					return nil, err
 				}
-				p.Items = append(p.Items, item)
 			}
 		}
 	}
-	return p, nil
+	return p, e.findActive(ctx, p, f)
 }
 
 // resolveBase returns the directory a target's RelPath joins against, per
@@ -257,7 +416,7 @@ func (e *Engine) Plan(ctx context.Context, f Filter) (*Plan, error) {
 // (Plan reports it as not applicable); here it is an error.
 func (e *Engine) resolveBase(root adapter.TargetRoot, home string) (string, error) {
 	switch root {
-	case adapter.RootAgentHome:
+	case adapter.RootAgentHome, adapter.RootMovedHome:
 		return home, nil
 	case adapter.RootUserHome:
 		return os.UserHomeDir()
@@ -277,9 +436,11 @@ func (e *Engine) resolveBase(root adapter.TargetRoot, home string) (string, erro
 func (e *Engine) stateKey(root adapter.TargetRoot, relPath string) string {
 	switch root {
 	case adapter.RootUserHome:
-		return "user-home::" + relPath
+		return userHomeKey + relPath
+	case adapter.RootMovedHome:
+		return movedHomeKey + relPath
 	case adapter.RootProject:
-		return "project:" + e.ProjectRoot + "::" + relPath
+		return projectKey + e.ProjectRoot + "::" + relPath
 	}
 	return relPath
 }
@@ -306,29 +467,14 @@ func (e *Engine) buildItem(agent domain.AgentID, home string, art domain.Artifac
 	if err != nil {
 		return Item{}, fmt.Errorf("%s: %w", art.ID, err)
 	}
+	seen, err := readTarget(abs, false, projectOf(tf.Root, abs, tf.RelPath))
+	if err != nil {
+		return Item{}, fmt.Errorf("read %s: %w", abs, err)
+	}
 	current, exists := pending[abs]
 	if !exists {
-		var err error
-		current, err = os.ReadFile(abs)
-		exists = err == nil
-		if err != nil && !os.IsNotExist(err) {
-			return Item{}, fmt.Errorf("read %s: %w", abs, err)
-		}
+		current, exists = seen.data, seen.exists
 	}
-	desired, err := merged(tf.Merge, current, tf.Content)
-	if err != nil {
-		return Item{}, fmt.Errorf("%s (%s): %w", tf.RelPath, art.ID, err)
-	}
-	pending[abs] = desired
-
-	op := OpNoop
-	switch {
-	case !exists:
-		op = OpCreate
-	case !bytes.Equal(current, desired):
-		op = OpUpdate
-	}
-
 	key := e.stateKey(tf.Root, tf.RelPath)
 	it := Item{
 		Agent:     agent,
@@ -340,17 +486,180 @@ func (e *Engine) buildItem(agent domain.AgentID, home string, art domain.Artifac
 		Fragment:  tf.Content,
 		Current:   current,
 		Exists:    exists,
-		Desired:   desired,
-		Op:        op,
 		StateHash: st.get(art.ID, string(agent), key),
 		Root:      tf.Root,
 		StateKey:  key,
+		seen:      seen,
+	}
+	if tf.Merge == adapter.MergeJSON {
+		return it, nil // splitItem does the rest
+	}
+	if err := it.compute(); err != nil {
+		return Item{}, err
 	}
 	// A whole-file target that already exists but loadout can't prove it owns
 	// (never installed, or both store and disk moved since install) is a
 	// conflict: overwriting it would silently destroy user content.
-	it.Conflict = op != OpNoop && tf.Merge == adapter.MergeReplace && classify(it) == domain.StateConflict
+	it.Conflict, it.LocalEdit = blockReason(it)
+	// pending threads desired content into later items sharing this file. A
+	// held-back item must not leak into them: otherwise a second managed
+	// block in the same CLAUDE.md would carry the store version of the
+	// skipped block and overwrite the local edit anyway.
+	if it.blocked() {
+		pending[abs] = current
+	} else {
+		pending[abs] = it.Desired
+	}
 	return it, nil
+}
+
+// compute fills in the item's result for Current.
+func (it *Item) compute() (err error) {
+	if it.Desired, err = it.merge(it.Current); err != nil {
+		return fmt.Errorf("%s (%s): %w", it.RelPath, it.Artifact.ID, err)
+	}
+	switch {
+	case !it.Exists:
+		it.Op = OpCreate
+	case !bytes.Equal(it.Current, it.Desired):
+		it.Op = OpUpdate
+	default:
+		it.Op = OpNoop
+	}
+	return nil
+}
+
+// merge puts the item's part into the target's content.
+func (it Item) merge(current []byte) ([]byte, error) {
+	out, err := merged(it.Merge, current, it.Fragment)
+	if err == nil && len(it.gone) > 0 {
+		out, _, _, err = jsonRemove(out, it.gone, removeValues)
+	}
+	return out, err
+}
+
+// about is the part of a JSON file the item is about.
+func (it Item) about() map[string]any {
+	if it.removes {
+		return it.gone
+	}
+	return joinRecords(it.keys, it.gone)
+}
+
+// splitItem divides an artifact's part of a JSON file by whose the values are
+// on disk now. The first item is what follows the store. What the person
+// edited, and what was set before loadout came, are items of their own, held
+// back like an edited or unknown file is.
+func (e *Engine) splitItem(ad adapter.Adapter, it Item, st state, f Filter, pending map[string][]byte) ([]Item, error) {
+	fail := func(err error) ([]Item, error) {
+		return nil, fmt.Errorf("%s (%s): %w", it.RelPath, it.Artifact.ID, err)
+	}
+	var want map[string]any
+	if err := json.Unmarshal(it.Fragment, &want); err != nil {
+		return fail(fmt.Errorf("invalid JSON fragment: %w", err))
+	}
+	disk, err := parseObject(it.Current)
+	if err != nil {
+		return fail(err)
+	}
+	leaving := func(id string) bool { return slices.Contains(f.Leaving, id) }
+	var s splitter
+	var installed map[string]any
+	if disk == nil {
+		s.known = true // no file: everything is new
+	} else {
+		installed, s.known = recordedKeys(it.StateHash, it.Fragment)
+	}
+	if len(f.Leaving) > 0 {
+		s.leaving = e.otherKeys(st, ad, it.StateKey, func(id string) bool { return !leaving(id) })
+	}
+	// A hook is one thing, under whichever event: when its entry was edited or
+	// taken out, the store's next version of it stays away.
+	hookEdited := it.Artifact.Kind == domain.KindHook && s.known && installed != nil &&
+		len(withoutShared(installed, []map[string]any{hashKeys(disk, false)})) > 0
+	if hookEdited {
+		s.known = false
+	}
+	var parts keySplit
+	s.split(want, installed, disk, nil, &parts)
+	if hookEdited {
+		parts.moved = !reflect.DeepEqual(installed, hashKeys(want, false))
+	}
+	if len(parts.gone) > 0 {
+		parts.gone = withoutShared(parts.gone, e.otherKeys(st, ad, it.StateKey, func(id string) bool {
+			return id == it.Artifact.ID || leaving(id)
+		}))
+	}
+
+	it.rendered = it.Fragment
+	part := func(it Item, values map[string]any) (Item, error) {
+		if values == nil {
+			values = map[string]any{}
+		}
+		it.keys = hashKeys(values, false)
+		it.Fragment, _ = json.Marshal(values)
+		return it, it.compute()
+	}
+	main := it
+	main.gone = parts.gone
+	if main, err = part(main, parts.write); err != nil {
+		return nil, err
+	}
+	before, _ := parseObject(it.seen.data)
+	after, _ := main.merge(it.seen.data)
+	now, _ := parseObject(after)
+	if main.Op == OpUpdate {
+		main.ChangedKeys = changedNames(before, now, it.StateHash != "", nil)
+	}
+	pending[it.AbsPath] = main.Desired
+	out := []Item{main}
+
+	it.Current, it.Exists = main.Desired, true
+	if parts.edited != nil {
+		held := it
+		held.LocalEdit, held.moved, held.kept, held.ChangedKeys = true, parts.moved, parts.kept, parts.editedNames
+		if held, err = part(held, parts.edited); err != nil {
+			return nil, err
+		}
+		out = append(out, held)
+	}
+	if parts.first != nil {
+		held := it
+		held.Conflict, held.ChangedKeys = true, parts.firstNames
+		if held, err = part(held, parts.first); err != nil {
+			return nil, err
+		}
+		out = append(out, held)
+	}
+	return out, nil
+}
+
+// blockReason decides whether an item must be held back by default.
+//
+//   - conflict: a whole-file (MergeReplace) target exists on disk and loadout
+//     has no install record for it — someone else's file (spec 004).
+//   - localEdit: a text target (MergeReplace or MergeBlock) whose on-disk
+//     content is the user's edit of something loadout installed, or a
+//     managed block loadout has no record of (spec 010).
+//
+// MergeJSON targets are decided key by key in splitItem.
+func blockReason(it Item) (conflict, localEdit bool) {
+	if it.Op != OpUpdate {
+		return false, false
+	}
+	if it.Merge != adapter.MergeReplace && it.Merge != adapter.MergeBlock {
+		return false, false
+	}
+	switch classify(it) {
+	case domain.StateDriftedLocal:
+		return false, true
+	case domain.StateConflict:
+		if it.Merge == adapter.MergeReplace && it.StateHash == "" {
+			return true, false
+		}
+		return false, true
+	}
+	return false, false
 }
 
 // Apply writes every non-noop item, then records install state. The confirm
@@ -363,43 +672,21 @@ func (e *Engine) Apply(ctx context.Context, p *Plan, confirm func(*Plan) bool) (
 	if confirm == nil || !confirm(p) {
 		return 0, ErrNotConfirmed
 	}
-
-	// Snapshot everything about to be overwritten BEFORE the first write, so a
-	// clobber is always recoverable. Fail closed: a safety feature that fails
-	// silently is worse than an aborted apply.
-	if e.BackupDir != "" {
-		if _, err := takeSnapshot(e.BackupDir, "sync", changes, e.now()); err != nil {
-			return 0, fmt.Errorf("snapshot before apply: %w", err)
-		}
-		if err := pruneSnapshots(e.BackupDir, e.KeepBackups); err != nil {
-			return 0, err
-		}
-	}
-
-	for _, it := range changes {
-		if err := os.MkdirAll(filepath.Dir(it.AbsPath), 0o755); err != nil {
-			return 0, err
-		}
-		if err := os.WriteFile(it.AbsPath, it.Desired, it.Mode); err != nil {
-			return 0, fmt.Errorf("write %s: %w", it.AbsPath, err)
-		}
-		// WriteFile only applies the mode on creation; enforce it on updates.
-		if err := os.Chmod(it.AbsPath, it.Mode); err != nil {
-			return 0, err
-		}
-	}
-
-	st, err := loadState(e.StatePath)
+	err := e.alone(func() error {
+		changes = p.holdBack()
+		write := func() error { return each(changes, writeChange) }
+		return e.carryOut("sync", itemSnapTargets(changes), write, p.record)
+	})
 	if err != nil {
 		return 0, err
 	}
+	return len(changes), nil
+}
+
+func (p *Plan) record(st *state) {
 	for key, files := range groupFragments(p.stateItems()) {
 		st.setGroup(key.artifact, key.agent, files)
 	}
-	if err := st.save(e.StatePath); err != nil {
-		return 0, fmt.Errorf("save state: %w", err)
-	}
-	return len(changes), nil
 }
 
 // InstalledArtifactIDs returns the artifact IDs state.yaml currently has an
@@ -409,7 +696,7 @@ func (e *Engine) Apply(ctx context.Context, p *Plan, confirm func(*Plan) bool) (
 // so switching stays correct even if the machine drifted (manual syncs,
 // crashes, hand edits) since the last switch.
 func (e *Engine) InstalledArtifactIDs() ([]string, error) {
-	st, err := loadState(e.StatePath)
+	st, err := e.loadState()
 	if err != nil {
 		return nil, fmt.Errorf("load state: %w", err)
 	}
@@ -422,6 +709,11 @@ type groupKey struct{ artifact, agent string }
 // noop items so unchanged files keep their state records.
 func groupFragments(items []Item) map[groupKey]map[string]string {
 	groups := map[groupKey]map[string]string{}
+	type jsonFile struct {
+		groupKey
+		file string
+	}
+	written := map[jsonFile]map[string]any{}
 	for _, it := range items {
 		key := groupKey{artifact: it.Artifact.ID, agent: string(it.Agent)}
 		if groups[key] == nil {
@@ -430,6 +722,22 @@ func groupFragments(items []Item) map[groupKey]map[string]string {
 		fileKey := it.StateKey
 		if fileKey == "" {
 			fileKey = it.RelPath
+		}
+		if it.Merge == adapter.MergeJSON && !it.held {
+			// The items of one file share its record.
+			keys, at := it.keys, jsonFile{key, fileKey}
+			if it.keepState {
+				keys = it.kept
+			}
+			written[at] = joinRecords(written[at], keys)
+			groups[key][fileKey] = keysRecord(it.rendered, written[at])
+			continue
+		}
+		if it.keepState {
+			if it.StateHash != "" {
+				groups[key][fileKey] = it.StateHash
+			}
+			continue
 		}
 		groups[key][fileKey] = fragmentHash(it.Merge, it.Fragment)
 	}
@@ -521,6 +829,18 @@ func classify(it Item) domain.SyncState {
 		return domain.StateMissing
 	}
 
+	if it.Merge == adapter.MergeJSON {
+		switch {
+		case it.Conflict || it.LocalEdit && it.moved:
+			return domain.StateConflict
+		case it.LocalEdit:
+			return domain.StateDriftedLocal
+		case it.StateHash == "":
+			return domain.StateMissing
+		}
+		return domain.StateDriftedStore
+	}
+
 	fragHash := fragmentHash(it.Merge, it.Fragment)
 	if it.StateHash == "" {
 		// Never installed by loadout, yet the file exists and differs.
@@ -531,8 +851,6 @@ func classify(it Item) domain.SyncState {
 					return domain.StateConflict
 				}
 			}
-			return domain.StateMissing
-		case adapter.MergeJSON:
 			return domain.StateMissing
 		default:
 			return domain.StateConflict
@@ -560,8 +878,6 @@ func classify(it Item) domain.SyncState {
 				return domain.StateDriftedStore
 			}
 		}
-		return domain.StateConflict
-	default:
-		return domain.StateDriftedStore
 	}
+	return domain.StateConflict
 }

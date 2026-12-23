@@ -2,9 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
-	"os"
-	"text/tabwriter"
 
 	"github.com/urfave/cli/v3"
 )
@@ -14,34 +11,51 @@ func statusCmd() *cli.Command {
 		Name:      "status",
 		Usage:     "Show the drift matrix: every artifact's sync state per agent",
 		ArgsUsage: "[artifact...]",
-		Flags:     []cli.Flag{agentFlag(), projectFlag()},
+		Flags:     []cli.Flag{agentFlag(), projectFlag(), jsonFlag()},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			eng, err := newEngine(cmd)
 			if err != nil {
 				return err
 			}
-			rows, plan, err := eng.Status(ctx, filterFromFlags(cmd, cmd.Args().Slice()))
+			f := filterFromFlags(cmd, cmd.Args().Slice())
+			rows, plan, err := eng.Status(ctx, f)
 			if err != nil {
 				return err
 			}
-
-			if len(rows) == 0 {
-				fmt.Println("Nothing to report — the store has no artifacts targeting an installed agent.")
-				printSkips(plan)
-				return nil
+			if cmd.Bool("json") {
+				if err := writeJSON(newStatusDoc(rows, plan)); err != nil {
+					return err
+				}
+				return brokenError(plan)
 			}
 
-			w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "ARTIFACT\tKIND\tAGENT\tSTATE")
+			if len(rows) == 0 {
+				if len(plan.Broken) == 0 {
+					say("Nothing to report — the store has no artifacts targeting an installed agent.\n")
+				}
+				printBroken(plan)
+				printSkips(plan)
+				if err := printFolders(ctx, eng, f); err != nil {
+					return err
+				}
+				return brokenError(plan)
+			}
+
+			w := table()
+			sayTo(w, "ARTIFACT\tKIND\tAGENT\tSTATE\n")
 			for _, r := range rows {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.Artifact, r.Kind, r.Agent, r.State)
+				sayTo(w, "%s\t%s\t%s\t%s\n", r.Artifact, r.Kind, r.Agent, r.State)
 			}
 			if err := w.Flush(); err != nil {
 				return err
 			}
+			printBroken(plan)
 			printSkips(plan)
+			if err := printFolders(ctx, eng, f); err != nil {
+				return err
+			}
 			maybeUpdateHint(ctx, cmd)
-			return nil
+			return brokenError(plan)
 		},
 	}
 }

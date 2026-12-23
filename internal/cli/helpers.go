@@ -1,11 +1,15 @@
 package cli
 
 import (
-	"bufio"
+	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/AxeForging/loadout/internal/adapter"
@@ -17,6 +21,8 @@ import (
 	"github.com/AxeForging/loadout/internal/config"
 	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/engine"
+	"github.com/AxeForging/loadout/internal/review"
+	"github.com/AxeForging/loadout/internal/source"
 	"github.com/AxeForging/loadout/internal/store"
 	"github.com/urfave/cli/v3"
 )
@@ -31,22 +37,6 @@ func newRegistry() *adapter.Registry {
 	r.Register(antigravity.New())
 	r.Register(cursor.New())
 	return r
-}
-
-// withStoreLock runs fn holding the machine-wide store mutation lock, so
-// concurrent loadout processes (CLI, TUI, serve) cannot interleave store
-// writes. Reads never take it.
-func withStoreLock(fn func() error) error {
-	data, err := config.DataDir()
-	if err != nil {
-		return err
-	}
-	unlock, err := store.Lock(data)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	return fn()
 }
 
 // snapshotStorePaths takes the fail-closed pre-write backup of store files a
@@ -84,7 +74,12 @@ func openStore(cmd *cli.Command) (*store.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return store.Open(path)
+	s, err := store.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	s.LockDir, err = config.DataDir()
+	return s, err
 }
 
 func newEngine(cmd *cli.Command) (*engine.Engine, error) {
@@ -116,6 +111,21 @@ func newEngine(cmd *cli.Command) (*engine.Engine, error) {
 		KeepBackups: cfg.BackupsKeep(),
 		ProjectRoot: projectRoot,
 	}, nil
+}
+
+// newEngineAndSources is for the programs that stay open: both work on the
+// same opened store, so their views agree.
+func newEngineAndSources(cmd *cli.Command) (*engine.Engine, *source.Manager, error) {
+	eng, err := newEngine(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
+	mgr, err := newSourceManager(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
+	mgr.Store = eng.Store
+	return eng, mgr, nil
 }
 
 // resolveProjectRoot decides what project-scoped artifacts resolve against:
@@ -167,27 +177,222 @@ func agentFlag() cli.Flag {
 	}
 }
 
-// printSkips reports agents the plan left out.
-func printSkips(p *engine.Plan) {
-	for _, s := range p.Skips {
-		fmt.Printf("  ~ %s skipped: %s\n", s.Agent, s.Reason)
+// onEnd runs cleanup if Ctrl-C or a kill ends the program, which skips every
+// defer. The returned function stops waiting for that.
+func onEnd(cleanup func()) (stop func()) {
+	sigs := make(chan os.Signal, 1)
+	done := make(chan struct{})
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		select {
+		case <-sigs:
+			cleanup()
+			os.Exit(130)
+		case <-done:
+		}
+	}()
+	return func() {
+		signal.Stop(sigs)
+		close(done)
 	}
 }
 
-// printChanges lists what Apply would write, plus any conflicting files it
-// would refuse to overwrite (or, with --force, overwrite after snapshotting).
-func printChanges(p *engine.Plan) {
-	for _, it := range p.Changes() {
-		if it.Conflict { // only present when OverwriteConflicts is set
-			fmt.Printf("  ! force  %s: %s  (%s) — overwrites a file loadout never installed (snapshotted first)\n", it.Agent, it.RelPath, it.Artifact.ID)
+// printReview shows what the change lets run or allows, as the last thing
+// before a question. replacing includes what only counts when files or items
+// of the person are replaced.
+func printReview(notices []review.Notice, replacing bool) {
+	title := false
+	for _, n := range notices {
+		if n.OnlyIfReplaced && !replacing {
 			continue
 		}
-		fmt.Printf("  %-6s %s: %s  (%s)\n", it.Op, it.Agent, it.RelPath, it.Artifact.ID)
-	}
-	if !p.OverwriteConflicts {
-		for _, it := range p.Conflicts() {
-			fmt.Printf("  ! skip   %s: %s  (%s) — exists on disk, never installed by loadout\n", it.Agent, it.RelPath, it.Artifact.ID)
+		where := ""
+		if len(n.Agents) > 0 {
+			where = " (" + strings.Join(n.Agents, ", ") + ")"
 		}
+		if n.Does == review.Sets {
+			say("  ~ %s %s%s: %s\n", n.Kind, n.Artifact, where, n.What)
+			continue
+		}
+		if !title {
+			title = true
+			say("\nWhat this can run or allow — check it before you agree:\n")
+		}
+		read := ""
+		if n.Read != "" {
+			read = " — read it first: " + n.Read
+		}
+		say("  ! %-7s %s %s%s: %s%s\n", n.Does, n.Kind, n.Artifact, where, n.What, read)
+	}
+}
+
+// printBroken names the artifacts a plan left out because their files in the
+// store can't be used.
+func printBroken(p *engine.Plan) {
+	for _, b := range p.Broken {
+		if b.Place != "" {
+			say("  ! %s %s is left out: %s\n    put a real file there, or a link that stays inside\n", b.Artifact.Kind, b.Artifact.ID, b.Reason)
+			continue
+		}
+		say("  ! %s %s can't be used and is left out: %s\n    fix its files in the store, or drop it with 'loadout rm %s'\n", b.Artifact.Kind, b.Artifact.ID, b.Reason, b.Artifact.ID)
+		for _, line := range activeLines(b) {
+			say("    %s\n", line)
+		}
+	}
+}
+
+// activeLines says for each installed copy of an artifact that can't be used
+// that the agent still uses it, and how to remove it.
+func activeLines(b engine.Broken) []string {
+	var lines []string
+	for _, c := range b.Active {
+		switch {
+		case c.Unsure != "":
+			lines = append(lines, fmt.Sprintf("may be still active in %s: look into %s yourself — %s", c.Agent, c.Path, c.Unsure))
+		case c.Edited:
+			lines = append(lines, fmt.Sprintf("still active in %s, and you changed it: %s — remove that copy with 'loadout rm --force %s'", c.Agent, c.Path, b.Artifact.ID))
+		default:
+			lines = append(lines, fmt.Sprintf("still active in %s: %s — remove that copy with 'loadout rm %s'", c.Agent, c.Path, b.Artifact.ID))
+		}
+	}
+	return lines
+}
+
+// offerRemovals asks, for each artifact that can't be used, whether its
+// installed copies should go. No flag answers this: --yes is for the plan.
+func offerRemovals(ctx context.Context, eng *engine.Engine, plan *engine.Plan, f engine.Filter) error {
+	for _, b := range plan.Broken {
+		var where []string
+		for _, c := range b.Active {
+			if c.Unsure == "" && !slices.Contains(where, string(c.Agent)) {
+				where = append(where, string(c.Agent))
+			}
+		}
+		if len(where) == 0 {
+			continue
+		}
+		rp, err := eng.PlanCopyRemoval(ctx, b.Artifact.ID, f.Agents)
+		if err != nil {
+			return err
+		}
+		say("\nStill active, though it can't be used any more:\n")
+		for _, it := range rp.Items {
+			say("  - remove %s\n", it.AbsPath)
+		}
+		n, err := eng.ApplyRemoval(ctx, rp, func(*engine.RemovalPlan) bool {
+			return ask("Remove the copy of %s %s from %s? (The store keeps its files; 'loadout restore' brings the copy back.)", b.Artifact.Kind, b.Artifact.ID, strings.Join(where, " and "))
+		})
+		if errors.Is(err, engine.ErrNotConfirmed) {
+			say("  left as it is, still active.\n")
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		printHeld(rp.Held)
+		say("  removed: %d change(s).\n", n)
+	}
+	return nil
+}
+
+// brokenError makes a command that did the rest of its work still end as
+// failed, so a script notices.
+func brokenError(p *engine.Plan) error {
+	if len(p.Broken) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d artifact(s) left out (named above)", len(p.Broken))
+}
+
+// printSkips reports agents the plan left out.
+func printSkips(p *engine.Plan) {
+	for _, s := range p.Skips {
+		say("  ~ %s skipped: %s\n", s.Agent, s.Reason)
+	}
+}
+
+// printChanges lists what Apply would write, plus every item it holds back
+// by default — files loadout never installed and local edits it would
+// discard — or, with --force, overwrites after snapshotting.
+func printChanges(p *engine.Plan) {
+	for _, it := range p.Changes() {
+		switch {
+		case it.LocalEdit: // only present when OverwriteConflicts is set
+			say("  ! overwrite-local %s: %s  (%s) — discards your local edits (snapshotted first)\n", it.Agent, it.RelPath, it.Artifact.ID)
+		case it.Conflict && it.Merge == adapter.MergeJSON:
+			say("  ! force  %s: %s  (%s) — overwrites values that were there before (snapshotted first)\n", it.Agent, it.RelPath, it.Artifact.ID)
+		case it.Conflict:
+			say("  ! force  %s: %s  (%s) — overwrites a file loadout never installed (snapshotted first)\n", it.Agent, it.RelPath, it.Artifact.ID)
+		default:
+			say("  %-6s %s: %s  (%s)\n", it.Op, it.Agent, it.RelPath, it.Artifact.ID)
+		}
+		if len(it.ChangedKeys) > 0 {
+			say("         changes on disk: %s\n", strings.Join(it.ChangedKeys, ", "))
+		}
+	}
+	if p.OverwriteConflicts {
+		return
+	}
+	for _, it := range p.Conflicts() {
+		if names := strings.Join(it.ChangedKeys, ", "); it.Merge == adapter.MergeJSON {
+			if it.LocalEdit {
+				say("  ! keep   %s: %s  (%s) — yours is kept: %s\n", it.Agent, it.RelPath, it.Artifact.ID, names)
+			} else {
+				say("  ! skip   %s: %s  (%s) — already set: %s\n", it.Agent, it.RelPath, it.Artifact.ID, names)
+			}
+			continue
+		}
+		if it.LocalEdit {
+			say("  ! keep   %s: %s  (%s) — edited locally since install; not overwritten\n", it.Agent, it.RelPath, it.Artifact.ID)
+			continue
+		}
+		say("  ! skip   %s: %s  (%s) — exists on disk, never installed by loadout\n", it.Agent, it.RelPath, it.Artifact.ID)
+	}
+}
+
+// printHeldBack explains the items a non-forced plan skipped and how to
+// resolve them. It prints nothing for a forced plan or one with no blocked
+// items.
+func printHeldBack(p *engine.Plan) {
+	if p.OverwriteConflicts {
+		return
+	}
+	var texts, keys, unowned, set []engine.Item
+	for _, it := range p.Conflicts() {
+		switch isJSON := it.Merge == adapter.MergeJSON; {
+		case isJSON && it.LocalEdit:
+			keys = append(keys, it)
+		case isJSON:
+			set = append(set, it)
+		case it.LocalEdit:
+			texts = append(texts, it)
+		default:
+			unowned = append(unowned, it)
+		}
+	}
+	if len(texts) > 0 {
+		ex := texts[0]
+		say("\n%d file(s) have local edits that are not in the store — kept as-is.\n"+
+			"  inspect:  loadout diff %s --agent %s\n"+
+			"  keep:     loadout adopt %s --agent %s   (copies the edits into the store)\n"+
+			"  discard:  re-run with --force           (a snapshot is taken first)\n",
+			len(texts), ex.Artifact.ID, ex.Agent, ex.Artifact.ID, ex.Agent)
+	}
+	if len(keys) > 0 {
+		ex := keys[0]
+		say("\n%d shared file(s) have values you changed or took out — kept as-is.\n"+
+			"  inspect:  loadout diff %s --agent %s\n"+
+			"  keep:     nothing to do; to have them everywhere, change them in the store too\n"+
+			"  discard:  loadout sync %s --agent %s --force   (a snapshot is taken first)\n",
+			len(keys), ex.Artifact.ID, ex.Agent, ex.Artifact.ID, ex.Agent)
+	}
+	if len(unowned) > 0 {
+		say("\n%d conflicting file(s) exist on disk but were never installed by loadout — skipped.\n"+
+			"Re-run with --force to overwrite them (a snapshot is taken first).\n", len(unowned))
+	}
+	if len(set) > 0 {
+		say("\n%d shared file(s) already had another value where the store sets one — left as they are.\n"+
+			"Re-run with --force to use the store's (a snapshot is taken first).\n", len(set))
 	}
 }
 
@@ -195,7 +400,7 @@ func printChanges(p *engine.Plan) {
 func forceFlag() cli.Flag {
 	return &cli.BoolFlag{
 		Name:  "force",
-		Usage: "Overwrite conflicting files loadout never installed (a snapshot is taken first)",
+		Usage: "Overwrite held-back files — ones loadout never installed and local edits (a snapshot is taken first)",
 	}
 }
 
@@ -206,14 +411,7 @@ func confirmApply(cmd *cli.Command) func(*engine.Plan) bool {
 		if cmd.Bool("yes") {
 			return true
 		}
-		fmt.Printf("\nApply %d change(s)? [y/N]: ", len(p.Changes()))
-		reader := bufio.NewReader(os.Stdin)
-		answer, err := reader.ReadString('\n')
-		if err != nil {
-			return false
-		}
-		answer = strings.ToLower(strings.TrimSpace(answer))
-		return answer == "y" || answer == "yes"
+		return ask("\nApply %d change(s)?", len(p.Changes()))
 	}
 }
 
@@ -221,10 +419,21 @@ func confirmApply(cmd *cli.Command) func(*engine.Plan) bool {
 // artifact×file pairs the engine could not safely remove automatically.
 func printRemovals(rp *engine.RemovalPlan) {
 	for _, it := range rp.Items {
-		fmt.Printf("  %-6s %s: %s  (%s)\n", it.Op, it.Agent, it.RelPath, it.Artifact.ID)
+		say("  %-6s %s: %s  (%s)\n", it.Op, it.Agent, it.RelPath, it.Artifact.ID)
 	}
 	for _, w := range rp.Warnings {
-		fmt.Printf("  ! %s %s: %s — %s\n", w.Agent, w.Artifact, w.RelPath, w.Reason)
+		say("  ! %s %s: %s — %s\n", w.Agent, w.Artifact, w.RelPath, w.Reason)
+	}
+}
+
+// printHeld lists the targets a write pass left alone because they changed
+// after the plan was shown.
+func printHeld(held []engine.Held) {
+	for _, h := range held {
+		say("  ! kept   %s: %s  (%s) — %s\n", h.Item.Agent, h.Item.RelPath, h.Item.Artifact.ID, h.Reason)
+	}
+	if len(held) > 0 {
+		say("%d target(s) left as they are — run the command again to see the new plan.\n", len(held))
 	}
 }
 
@@ -236,13 +445,21 @@ func confirmSwitch(cmd *cli.Command, install *engine.Plan, removal *engine.Remov
 			return true
 		}
 		total := len(install.Changes()) + len(removal.Items)
-		fmt.Printf("\nApply %d change(s)? [y/N]: ", total)
-		reader := bufio.NewReader(os.Stdin)
-		answer, err := reader.ReadString('\n')
-		if err != nil {
-			return false
+		return ask("\nApply %d change(s)?", total)
+	}
+}
+
+// withName opens the store for a command that needs one name.
+func withName(usage string, run func(ctx context.Context, cmd *cli.Command, s *store.Store, name string) error) cli.ActionFunc {
+	return func(ctx context.Context, cmd *cli.Command) error {
+		name := cmd.Args().First()
+		if name == "" {
+			return fmt.Errorf("usage: %s", usage)
 		}
-		answer = strings.ToLower(strings.TrimSpace(answer))
-		return answer == "y" || answer == "yes"
+		s, err := openStore(cmd)
+		if err != nil {
+			return err
+		}
+		return run(ctx, cmd, s, name)
 	}
 }

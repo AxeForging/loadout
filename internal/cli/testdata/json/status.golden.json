@@ -1,0 +1,36 @@
+{
+  "artifacts": [
+    {
+      "artifact": "review",
+      "kind": "skill",
+      "agent": "claude-code",
+      "state": "in-sync"
+    },
+    {
+      "artifact": "conventions",
+      "kind": "instruction",
+      "agent": "claude-code",
+      "state": "drifted-local"
+    }
+  ],
+  "skipped": [
+    {
+      "agent": "codex",
+      "reason": "not installed"
+    }
+  ],
+  "broken": [
+    {
+      "artifact": "gone",
+      "kind": "skill",
+      "reason": "no such folder",
+      "active": [
+        {
+          "agent": "claude-code",
+          "path": "/h/.claude/skills/gone",
+          "edited": true
+        }
+      ]
+    }
+  ]
+}

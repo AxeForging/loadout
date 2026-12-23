@@ -9,6 +9,7 @@ dir_structure:
     - "dist/**"
     - "docs/**"
     - "web/**"
+    - "scripts/**"
   requiredPaths:
     - "cmd/loadout/main.go"
     - "internal/app/app.go"
@@ -48,11 +49,14 @@ file_naming_pattern:
     - "LICENSE*"
     - "Makefile"
     - ".gitignore"
+    - ".gitleaksignore"
     - ".golangci.yml"
     - ".goreleaser.yml"
     - ".structlint.yaml"
     - ".impeccable.md"
     - "lefthook.yml"
+    - "flake.nix"
+    - "flake.lock"
   disallowed:
     - "*.env*"
     - ".env*"
@@ -70,6 +74,8 @@ file_naming_pattern:
 
 ignore:
   - ".git"
+  - ".envrc" # direnv's `use flake`, not a secrets file (".env*" is disallowed above)
+  - ".direnv"
   - ".claude"
   - "vendor"
   - "node_modules"

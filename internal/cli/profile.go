@@ -2,8 +2,8 @@ package cli
 
 import (
 	"context"
-	"fmt"
 
+	"github.com/AxeForging/loadout/internal/store"
 	"github.com/AxeForging/loadout/internal/wizard"
 	"github.com/urfave/cli/v3"
 )
@@ -26,11 +26,11 @@ func profileCmd() *cli.Command {
 						return err
 					}
 					if len(names) == 0 {
-						fmt.Println("No profiles saved. Create one with 'loadout wizard --save-profile <name>'.")
+						say("No profiles saved. Create one with 'loadout wizard --save-profile <name>'.\n")
 						return nil
 					}
 					for _, name := range names {
-						fmt.Println(name)
+						say("%s\n", name)
 					}
 					return nil
 				},
@@ -39,42 +39,26 @@ func profileCmd() *cli.Command {
 				Name:      "show",
 				Usage:     "Print a saved profile's answers",
 				ArgsUsage: "<name>",
-				Action: func(ctx context.Context, cmd *cli.Command) error {
-					name := cmd.Args().First()
-					if name == "" {
-						return fmt.Errorf("usage: loadout profile show <name>")
-					}
-					s, err := openStore(cmd)
-					if err != nil {
-						return err
-					}
+				Action: withName("loadout profile show <name>", func(ctx context.Context, cmd *cli.Command, s *store.Store, name string) error {
 					a, err := wizard.LoadProfile(s, name)
 					if err != nil {
 						return err
 					}
-					fmt.Print(a.Summary())
+					say("%s", multiline(a.Summary()))
 					return nil
-				},
+				}),
 			},
 			{
 				Name:      "rm",
 				Usage:     "Delete a saved profile",
 				ArgsUsage: "<name>",
-				Action: func(ctx context.Context, cmd *cli.Command) error {
-					name := cmd.Args().First()
-					if name == "" {
-						return fmt.Errorf("usage: loadout profile rm <name>")
-					}
-					s, err := openStore(cmd)
-					if err != nil {
-						return err
-					}
+				Action: withName("loadout profile rm <name>", func(ctx context.Context, cmd *cli.Command, s *store.Store, name string) error {
 					if err := wizard.RemoveProfile(s, name); err != nil {
 						return err
 					}
-					fmt.Printf("Removed profile %q\n", name)
+					say("Removed profile %q\n", name)
 					return nil
-				},
+				}),
 			},
 		},
 	}

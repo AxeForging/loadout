@@ -1,26 +1,84 @@
 // Sync-state encoding: every state gets a color AND a distinct marker glyph,
 // so state is never communicated by color alone (checklist, not traffic lights).
-export const stateSpec: Record<string, { color: string; mark: string; dim: string }> = {
-  "in-sync": { color: "text-sync", mark: "■", dim: "bg-sync" },
-  missing: { color: "text-warn", mark: "□", dim: "bg-warn" },
-  "drifted-local": { color: "text-warn", mark: "◧", dim: "bg-warn" },
-  "drifted-store": { color: "text-drift", mark: "◨", dim: "bg-drift" },
-  conflict: { color: "text-danger", mark: "✕", dim: "bg-danger" },
-  "n/a": { color: "text-ink-faint", mark: "·", dim: "bg-ink-faint" },
+//
+// The words are the UI's vocabulary — one plain label per state, used
+// everywhere (overview, matrix, store, dock). The CLI's own id stays the key
+// and shows in the tooltip, so `loadout status` output still maps 1:1.
+// `next` is the three-word answer to "so what do I do?", shown beside the
+// label wherever there is no room for `meaning`.
+type StateSpec = { color: string; mark: string; dim: string; label: string; meaning: string; next?: string };
+
+export const stateSpec: Record<string, StateSpec> = {
+  "in-sync": {
+    color: "text-sync",
+    mark: "■",
+    dim: "bg-sync",
+    label: "up to date",
+    meaning: "Installed, and identical to your store.",
+  },
+  missing: {
+    color: "text-warn",
+    mark: "□",
+    dim: "bg-warn",
+    label: "not installed",
+    meaning: "In your store, not in this agent yet. Applying installs it.",
+    next: "review to install",
+  },
+  "drifted-local": {
+    color: "text-warn",
+    mark: "◧",
+    dim: "bg-warn",
+    label: "edited here",
+    meaning: "You changed the installed copy by hand. Applying keeps your version — it is not overwritten.",
+    next: "your edit is kept",
+  },
+  "drifted-store": {
+    color: "text-drift",
+    mark: "◨",
+    dim: "bg-drift",
+    label: "update ready",
+    meaning: "Your store has a newer version. Applying updates the installed copy.",
+    next: "review to update",
+  },
+  conflict: {
+    color: "text-danger",
+    mark: "✕",
+    dim: "bg-danger",
+    label: "conflict",
+    meaning:
+      "Changed here and in your store — or a file of your own was already in that place. Kept exactly as it is until you decide.",
+    next: "yours is kept — you decide",
+  },
+  "n/a": {
+    color: "text-ink-faint",
+    mark: "·",
+    dim: "bg-ink-faint",
+    label: "not supported",
+    meaning: "This agent has no place for this kind of item.",
+  },
 };
 
-export function stateOf(state: string) {
-  return stateSpec[state] ?? { color: "text-ink-dim", mark: "■", dim: "bg-ink-dim" };
+// Most urgent first — the order people should look at things.
+export const stateOrder = ["conflict", "drifted-local", "drifted-store", "missing", "in-sync"];
+
+// States where something differs between the store and an agent.
+export const needsAttention = (state: string) => state !== "in-sync" && state !== "n/a";
+
+export function stateOf(state: string): StateSpec {
+  return stateSpec[state] ?? { color: "text-ink-dim", mark: "■", dim: "bg-ink-dim", label: state, meaning: "" };
 }
 
 export function StateBadge({ state }: { state: string }) {
   const s = stateOf(state);
   return (
-    <span className={`inline-flex items-center gap-1.5 font-mono text-xs ${s.color}`}>
+    <span
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-xs ${s.color}`}
+      title={s.meaning ? `${s.meaning} (CLI: ${state})` : state}
+    >
       <span aria-hidden className="text-[10px] leading-none">
         {s.mark}
       </span>
-      {state}
+      {s.label}
     </span>
   );
 }
@@ -58,7 +116,7 @@ export function KindGlyph({ kind, className = "" }: { kind: string; className?: 
 
 export function KindTag({ kind }: { kind: string }) {
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-lg border border-line px-1.5 py-0.5 font-mono text-[11px] text-ink-dim">
+    <span className="inline-flex items-center gap-1.5 rounded-lg border border-line px-1.5 py-0.5 font-mono text-xs text-ink-dim">
       <KindGlyph kind={kind} className="text-ink-faint" />
       {kind}
     </span>

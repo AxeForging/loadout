@@ -7,21 +7,16 @@ import { api, type Artifact, type LibraryEntry, type LibraryGroup } from "../api
 
 afterEach(cleanup);
 
-vi.mock("../api", async () => {
-  const actual = await vi.importActual<typeof import("../api")>("../api");
-  return {
-    ...actual,
-    api: {
-      ...actual.api,
-      artifacts: vi.fn(),
-      profiles: vi.fn(),
-      libraryInstructions: vi.fn(),
-      libraryGroups: vi.fn(),
-      bundleExportSelected: vi.fn(),
-      bundleExportFlat: vi.fn(),
-    },
-  };
-});
+vi.mock("../api", async () =>
+  (await import("../test/api")).apiWith(
+    "artifacts",
+    "profiles",
+    "libraryInstructions",
+    "libraryGroups",
+    "bundleExportSelected",
+    "bundleExportFlat",
+  ),
+);
 
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

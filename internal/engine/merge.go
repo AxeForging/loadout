@@ -33,7 +33,7 @@ func merged(strategy adapter.MergeStrategy, current, fragment []byte) ([]byte, e
 // whitespace), so a shared file like ~/.claude.json — which holds a lot of
 // user state loadout has no business touching — stays as the user wrote it.
 // Maps merge recursively; arrays union (fragment items appended unless already
-// present); fragment scalars win. If the merge is a semantic no-op the
+// present), except in an MCP server; fragment scalars win. If the merge is a semantic no-op the
 // existing bytes are returned untouched so user formatting never causes
 // phantom drift.
 func jsonMerge(existing, fragment []byte) ([]byte, error) {
@@ -107,7 +107,7 @@ func applyFragment(existing []byte, path string, frag any) ([]byte, bool, error)
 func setLeaf(existing []byte, path string, value any) ([]byte, bool, error) {
 	existingAt := gjson.GetBytes(existing, path)
 
-	if arr, ok := value.([]any); ok && existingAt.Exists() && existingAt.IsArray() {
+	if arr, ok := value.([]any); ok && !strings.HasPrefix(path, serversKey+".") && existingAt.Exists() && existingAt.IsArray() {
 		var current []any
 		if err := json.Unmarshal([]byte(existingAt.Raw), &current); err != nil {
 			return nil, false, err
@@ -139,30 +139,26 @@ func setLeaf(existing []byte, path string, value any) ([]byte, bool, error) {
 	return out, true, nil
 }
 
-// jsonRemove computes the inverse of jsonMerge: the current bytes with exactly
-// the fragment's contribution removed, surgically — bytes outside the removed
-// keys are preserved, and the file itself is never emptied to nothing the
-// caller wouldn't expect (the root object always survives). Returns the drifted
-// paths: places where the on-disk value no longer matches the fragment, which
-// are left in place unless force is set.
-func jsonRemove(existing, fragment []byte, force bool) (out []byte, changed bool, drifted []string, err error) {
-	var frag any
-	if err := json.Unmarshal(fragment, &frag); err != nil {
-		return nil, false, nil, fmt.Errorf("invalid JSON fragment: %w", err)
-	}
-	if len(bytes.TrimSpace(existing)) == 0 {
-		return existing, false, nil, nil
-	}
+// removeMode says what an edited value means for a removal.
+type removeMode int
+
+const (
+	removeUnits  removeMode = iota // it stays, with everything next to it
+	removeValues                   // it stays
+	removeForced                   // it goes too
+)
+
+// jsonRemove takes the values loadout installed (keys, see hashes) out of a
+// document: bytes outside the removed keys are preserved and the root object
+// always survives. Returns the drifted paths: places where the value on disk
+// is not the one installed, which are left in place unless how is removeForced.
+func jsonRemove(existing []byte, keys map[string]any, how removeMode) (out []byte, changed bool, drifted []string, err error) {
 	// Reject a corrupt existing file loudly — same discipline as jsonMerge.
-	var probe any
-	if err := json.Unmarshal(existing, &probe); err != nil {
-		return nil, false, nil, fmt.Errorf("existing file is not valid JSON: %w", err)
+	doc, err := parseObject(existing)
+	if err != nil || doc == nil {
+		return existing, false, nil, err
 	}
-	fm, ok := frag.(map[string]any)
-	if !ok {
-		return nil, false, nil, fmt.Errorf("fragment root must be a JSON object")
-	}
-	result, changed, drifted, err := removeMapKeys(existing, "", fm, force)
+	result, changed, drifted, err := removeKeys(existing, "", doc, keys, how)
 	if err != nil {
 		return nil, false, nil, err
 	}
@@ -172,121 +168,115 @@ func jsonRemove(existing, fragment []byte, force bool) (out []byte, changed bool
 	return result, true, drifted, nil
 }
 
-// removeMapKeys deletes this map's fragment-defined keys from existing.
-// Removal is atomic within the object that directly contains an edited value:
-// if any of this map's own keys drifted (value differs and the shapes don't
-// allow recursing), every deletion inside this map is rolled back and the
-// drift reported — a partially-edited unit (e.g. one MCP server entry) is
-// removed whole under force or left whole, never gutted.
-func removeMapKeys(existing []byte, path string, frag map[string]any, force bool) ([]byte, bool, []string, error) {
-	pre := existing
+// removeKeys deletes this map's recorded keys from existing. Removal is atomic
+// within the object that directly contains an edited value: if any of this
+// map's own keys drifted, every deletion inside this map is rolled back and
+// the drift reported — a partially-edited unit (e.g. one MCP server entry) is
+// removed whole when forced or left whole, never gutted. (removeValues is for
+// single values the store dropped: there the unit stays anyway.)
+func removeKeys(existing []byte, path string, doc, keys map[string]any, how removeMode) ([]byte, bool, []string, error) {
+	inServers := path == serversKey || strings.HasPrefix(path, serversKey+".")
 	result := existing
 	anyChange := false
 	var drifts []string
 	directDrift := false
 
-	for _, k := range sortedKeys(frag) {
-		sub := joinPath(path, k)
-		existingAt := gjson.GetBytes(result, sub)
-		if !existingAt.Exists() {
+	for _, k := range sortedKeys(keys) {
+		v, there := doc[k]
+		if !there {
 			continue // already absent — nothing of ours here
 		}
-		if jsonEqual(existingAt.Raw, frag[k]) {
-			next, err := sjson.DeleteBytes(result, sub)
-			if err != nil {
-				return nil, false, nil, fmt.Errorf("remove %q: %w", sub, err)
-			}
-			result = next
-			anyChange = true
-			continue
-		}
-		if subMap, ok := frag[k].(map[string]any); ok && existingAt.IsObject() {
-			next, subChanged, subDrifts, err := removeMapKeys(result, sub, subMap, force)
-			if err != nil {
-				return nil, false, nil, err
-			}
-			// Prune the object when our removals emptied it — an empty
-			// "mcpServers": {} left behind is noise, not user content.
-			if subChanged {
-				if at := gjson.GetBytes(next, sub); at.IsObject() && len(at.Map()) == 0 {
-					if next, err = sjson.DeleteBytes(next, sub); err != nil {
-						return nil, false, nil, fmt.Errorf("prune %q: %w", sub, err)
+		sub := joinPath(path, k)
+		whole := inServers || k == serversKey
+		remove := reflect.DeepEqual(hashes(v, whole), keys[k])
+		if !remove {
+			subKeys, isMap := keys[k].(map[string]any)
+			subDoc, docIsMap := v.(map[string]any)
+			if isMap && docIsMap {
+				next, changed, subDrifts, err := removeKeys(result, sub, subDoc, subKeys, how)
+				if err != nil {
+					return nil, false, nil, err
+				}
+				// Prune the object when our removals emptied it — an empty
+				// "mcpServers": {} left behind is noise, not user content.
+				if changed {
+					if at := gjson.GetBytes(next, sub); at.IsObject() && len(at.Map()) == 0 {
+						if next, err = sjson.DeleteBytes(next, sub); err != nil {
+							return nil, false, nil, fmt.Errorf("prune %q: %w", sub, err)
+						}
 					}
 				}
+				result = next
+				anyChange = anyChange || changed
+				drifts = append(drifts, subDrifts...)
+				continue
 			}
-			result = next
-			anyChange = anyChange || subChanged
-			drifts = append(drifts, subDrifts...)
-			continue
-		}
-		if arr, ok := frag[k].([]any); ok && existingAt.IsArray() {
-			next, subChanged, missing, err := removeArrayItems(result, sub, arr)
-			if err != nil {
-				return nil, false, nil, err
+			items, isList := keys[k].([]any)
+			list, docIsList := v.([]any)
+			if isList && docIsList {
+				next, changed, missing, err := removeItems(result, sub, list, items)
+				if err != nil {
+					return nil, false, nil, err
+				}
+				result = next
+				anyChange = anyChange || changed
+				if missing {
+					// An installed entry was edited or taken out by hand; it
+					// can't be identified anymore, so it stays, also forced.
+					drifts = append(drifts, sub)
+					directDrift = true
+				}
+				continue
 			}
-			result = next
-			anyChange = anyChange || subChanged
-			if missing {
-				// An installed array item was edited or hand-removed; it can't
-				// be identified anymore, so it stays — even under force.
+			// The value differs and the shapes don't allow recursion: an edit.
+			if how != removeForced {
 				drifts = append(drifts, sub)
 				directDrift = true
+				continue
 			}
-			continue
 		}
-		// Value differs and the shapes don't allow recursion: a user edit.
-		if force {
-			next, err := sjson.DeleteBytes(result, sub)
-			if err != nil {
-				return nil, false, nil, fmt.Errorf("remove %q: %w", sub, err)
-			}
-			result = next
-			anyChange = true
-			continue
+		next, err := sjson.DeleteBytes(result, sub)
+		if err != nil {
+			return nil, false, nil, fmt.Errorf("remove %q: %w", sub, err)
 		}
-		drifts = append(drifts, sub)
-		directDrift = true
+		result = next
+		anyChange = true
 	}
 
-	if directDrift && !force {
-		return pre, false, drifts, nil
+	if directDrift && how == removeUnits {
+		return existing, false, drifts, nil
 	}
 	return result, anyChange, drifts, nil
 }
 
-// removeArrayItems removes elements deep-equal to the fragment's items — the
-// inverse of setLeaf's array union. User-added elements survive; an emptied
-// array is deleted outright. missing reports fragment items with no deep-equal
-// element left (edited or already removed by hand — unidentifiable).
-func removeArrayItems(existing []byte, path string, fragItems []any) (out []byte, changed, missing bool, err error) {
-	existingAt := gjson.GetBytes(existing, path)
-	var current []any
-	if err := json.Unmarshal([]byte(existingAt.Raw), &current); err != nil {
-		return nil, false, false, err
-	}
-	for _, item := range fragItems {
-		if !containsDeep(current, item) {
-			missing = true
+// removeItems removes a list's entries with the given hashes — the inverse of
+// setLeaf's union. The person's entries survive; an emptied list is deleted
+// outright. missing reports hashes with no entry left (edited or already
+// removed by hand — unidentifiable).
+func removeItems(existing []byte, path string, list, items []any) (out []byte, changed, missing bool, err error) {
+	present := map[any]bool{}
+	kept := make([]any, 0, len(list))
+	for _, v := range list {
+		h := hashValue(v)
+		present[h] = true
+		if !containsDeep(items, h) {
+			kept = append(kept, v)
 		}
 	}
-	kept := make([]any, 0, len(current))
-	for _, cur := range current {
-		if !containsDeep(fragItems, cur) {
-			kept = append(kept, cur)
-		}
+	for _, h := range items {
+		missing = missing || !present[h]
 	}
-	if len(kept) == len(current) {
+	switch len(kept) {
+	case len(list):
 		return existing, false, missing, nil
+	case 0:
+		out, err = sjson.DeleteBytes(existing, path)
+	default:
+		var raw []byte
+		if raw, err = json.Marshal(kept); err == nil {
+			out, err = sjson.SetRawBytes(existing, path, raw)
+		}
 	}
-	if len(kept) == 0 {
-		out, err := sjson.DeleteBytes(existing, path)
-		return out, err == nil, missing, err
-	}
-	raw, err := json.Marshal(kept)
-	if err != nil {
-		return nil, false, false, err
-	}
-	out, err = sjson.SetRawBytes(existing, path, raw)
 	if err != nil {
 		return nil, false, false, fmt.Errorf("remove from %q: %w", path, err)
 	}
@@ -303,10 +293,13 @@ func jsonEqual(raw string, want any) bool {
 	return reflect.DeepEqual(got, want)
 }
 
-// joinPath composes an sjson path, escaping dots inside individual keys so a
-// key that contains a "." (rare but legal) isn't treated as a path separator.
+// joinPath composes an sjson path, escaping what has a meaning there, so any
+// key name is just a name.
 func joinPath(prefix, key string) string {
-	escaped := strings.ReplaceAll(key, `.`, `\.`)
+	escaped := gjson.Escape(key)
+	if strings.HasPrefix(key, ":") {
+		escaped = `\` + escaped
+	}
 	if prefix == "" {
 		return escaped
 	}

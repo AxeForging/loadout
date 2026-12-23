@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/AxeForging/loadout/internal/lint"
 )
 
 // DraftSkill asks a runner to write an Agent Skills-standard SKILL.md from a
-// short description. The output is validated before anyone gets to write it.
+// short description. The output must pass `loadout lint`'s rules (errors
+// reject it) before anyone gets to write it.
 func DraftSkill(ctx context.Context, r Runner, name, description string) (string, error) {
 	prompt := fmt.Sprintf(`Write a SKILL.md file following the Agent Skills standard (agentskills.io) for a skill named %q.
 
@@ -24,7 +27,7 @@ Requirements:
 		return "", err
 	}
 	content := StripFences(out)
-	if err := ValidateSkillMD(content, name); err != nil {
+	if err := lint.ValidateDraft(name, []byte(content)); err != nil {
 		return "", fmt.Errorf("runner %s returned invalid SKILL.md: %w", r.ID(), err)
 	}
 	return content, nil
@@ -77,31 +80,6 @@ func StripFences(s string) string {
 		lines = lines[:len(lines)-1]
 	}
 	return ensureTrailingNewline(strings.Join(lines, "\n"))
-}
-
-// ValidateSkillMD checks the minimal Agent Skills contract: frontmatter with
-// the right name and a description, plus a body.
-func ValidateSkillMD(content, name string) error {
-	if !strings.HasPrefix(content, "---\n") {
-		return fmt.Errorf("missing frontmatter opening ---")
-	}
-	rest := content[4:]
-	end := strings.Index(rest, "\n---")
-	if end < 0 {
-		return fmt.Errorf("missing frontmatter closing ---")
-	}
-	header := rest[:end]
-	if !strings.Contains(header, "name: "+name) {
-		return fmt.Errorf("frontmatter must contain %q", "name: "+name)
-	}
-	if !strings.Contains(header, "description:") {
-		return fmt.Errorf("frontmatter missing description")
-	}
-	body := strings.TrimSpace(rest[end+len("\n---"):])
-	if body == "" {
-		return fmt.Errorf("empty skill body")
-	}
-	return nil
 }
 
 func ensureTrailingNewline(s string) string {

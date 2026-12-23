@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/AxeForging/loadout/internal/domain"
+	"github.com/AxeForging/loadout/internal/store"
 	"github.com/goccy/go-yaml"
 )
 
@@ -41,14 +43,14 @@ const (
 // LoadConfig reads <dir>/sdd.yaml; a missing file means the local backend.
 func LoadConfig(dir string) (Config, error) {
 	cfg := Config{Backend: BackendLocal}
-	raw, err := os.ReadFile(filepath.Join(dir, ConfigFile))
+	raw, err := readIn(dir, filepath.Join(dir, ConfigFile))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return cfg, nil
 		}
 		return cfg, err
 	}
-	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+	if err := domain.UnmarshalYAML(raw, &cfg); err != nil {
 		return cfg, fmt.Errorf("parse %s: %w", ConfigFile, err)
 	}
 	if cfg.Backend == "" {
@@ -66,7 +68,25 @@ func (c Config) Save(dir string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, ConfigFile), raw, 0o644)
+	return writeIn(dir, filepath.Join(dir, ConfigFile), raw, 0o644)
+}
+
+// ReadSpec reads a spec file. Its text can end up in a public issue, so it has
+// to be a file of the project.
+func ReadSpec(spec SpecInfo) ([]byte, error) { return readIn(filepath.Dir(spec.Path), spec.Path) }
+
+func readIn(dir, file string) ([]byte, error) {
+	if err := store.CheckFile(dir, file); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(file)
+}
+
+func writeIn(dir, file string, raw []byte, mode os.FileMode) error {
+	if err := store.CheckFile(dir, file); err != nil {
+		return err
+	}
+	return os.WriteFile(file, raw, mode)
 }
 
 // SpecInfo identifies one spec.

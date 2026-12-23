@@ -27,26 +27,17 @@ func NewWithHome(home string) *Adapter { return &Adapter{homeOverride: home} }
 func (a *Adapter) ID() domain.AgentID  { return domain.AgentAntigravity }
 func (a *Adapter) DisplayName() string { return "Antigravity" }
 
-func (a *Adapter) home() (string, error) {
-	if a.homeOverride != "" {
-		return a.homeOverride, nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".gemini"), nil
-}
+var homeRule = adapter.HomeRule{Dir: ".gemini"}
 
 func (a *Adapter) Detect(ctx context.Context) (adapter.Detection, error) {
-	home, err := a.home()
+	det, err := homeRule.DetectAt(a.homeOverride)
 	if err != nil {
-		return adapter.Detection{}, err
+		return det, err
 	}
 	// Antigravity is present when its CLI directory exists inside ~/.gemini.
-	info, err := os.Stat(filepath.Join(home, "antigravity-cli"))
-	installed := err == nil && info.IsDir()
-	return adapter.Detection{Installed: installed, Home: home}, nil
+	info, err := os.Stat(filepath.Join(det.Home, "antigravity-cli"))
+	det.Installed = err == nil && info.IsDir()
+	return det, nil
 }
 
 func (a *Adapter) Supports(kind domain.ArtifactKind) bool {

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/AxeForging/loadout/internal/store"
 )
 
 func TestJSONMerge_MergesNestedMapsWithFragmentScalarsWinning(t *testing.T) {
@@ -157,9 +159,9 @@ func TestJSONRemove_DeletesExactMatchKeyPreservesSiblingBytes(t *testing.T) {
 	existing := []byte("{\n    \"mine\": true,\n    \"managed\": {\"a\": 1}\n}\n")
 	fragment := []byte(`{"managed": {"a": 1}}`)
 
-	out, changed, drifted, err := jsonRemove(existing, fragment, false)
+	out, changed, drifted, err := removeFragment(existing, fragment, false)
 	if err != nil {
-		t.Fatalf("jsonRemove() error = %v", err)
+		t.Fatalf("removeFragment() error = %v", err)
 	}
 	if !changed || len(drifted) != 0 {
 		t.Fatalf("changed=%v drifted=%v, want changed with no drift", changed, drifted)
@@ -176,9 +178,9 @@ func TestJSONRemove_RemovesOneServerEntryKeepsUserServers(t *testing.T) {
 	existing := []byte(`{"mcpServers": {"user-own": {"command": "deno"}, "gh": {"command": "npx", "args": ["-y"]}}}`)
 	fragment := []byte(`{"mcpServers": {"gh": {"command": "npx", "args": ["-y"]}}}`)
 
-	out, changed, drifted, err := jsonRemove(existing, fragment, false)
+	out, changed, drifted, err := removeFragment(existing, fragment, false)
 	if err != nil {
-		t.Fatalf("jsonRemove() error = %v", err)
+		t.Fatalf("removeFragment() error = %v", err)
 	}
 	if !changed || len(drifted) != 0 {
 		t.Fatalf("changed=%v drifted=%v, want clean removal", changed, drifted)
@@ -200,9 +202,9 @@ func TestJSONRemove_PrunesEmptiedParentObjects(t *testing.T) {
 	existing := []byte(`{"model": "opus", "hooks": {"Stop": [{"matcher": "a"}]}}`)
 	fragment := []byte(`{"hooks": {"Stop": [{"matcher": "a"}]}}`)
 
-	out, changed, _, err := jsonRemove(existing, fragment, false)
+	out, changed, _, err := removeFragment(existing, fragment, false)
 	if err != nil {
-		t.Fatalf("jsonRemove() error = %v", err)
+		t.Fatalf("removeFragment() error = %v", err)
 	}
 	if !changed {
 		t.Fatal("want a change")
@@ -219,9 +221,9 @@ func TestJSONRemove_ArrayRemovesOnlyInstalledItemsKeepsUserItems(t *testing.T) {
 	existing := []byte(`{"hooks": {"Stop": [{"matcher": "user"}, {"matcher": "ours"}]}}`)
 	fragment := []byte(`{"hooks": {"Stop": [{"matcher": "ours"}]}}`)
 
-	out, changed, drifted, err := jsonRemove(existing, fragment, false)
+	out, changed, drifted, err := removeFragment(existing, fragment, false)
 	if err != nil {
-		t.Fatalf("jsonRemove() error = %v", err)
+		t.Fatalf("removeFragment() error = %v", err)
 	}
 	if !changed || len(drifted) != 0 {
 		t.Fatalf("changed=%v drifted=%v, want clean partial removal", changed, drifted)
@@ -238,9 +240,9 @@ func TestJSONRemove_EditedArrayItemReportsDriftChangesNothing(t *testing.T) {
 	existing := []byte(`{"hooks": {"Stop": [{"matcher": "edited-by-user"}]}}`)
 	fragment := []byte(`{"hooks": {"Stop": [{"matcher": "ours"}]}}`)
 
-	out, changed, drifted, err := jsonRemove(existing, fragment, false)
+	out, changed, drifted, err := removeFragment(existing, fragment, false)
 	if err != nil {
-		t.Fatalf("jsonRemove() error = %v", err)
+		t.Fatalf("removeFragment() error = %v", err)
 	}
 	if changed {
 		t.Errorf("edited array item must not be touched:\n%s", out)
@@ -259,9 +261,9 @@ func TestJSONRemove_DriftRollsBackSiblingRemovalsInSameObject(t *testing.T) {
 	existing := []byte(`{"mcpServers": {"gh": {"command": "my-custom-wrapper", "args": ["-y"]}}}`)
 	fragment := []byte(`{"mcpServers": {"gh": {"command": "npx", "args": ["-y"]}}}`)
 
-	out, changed, drifted, err := jsonRemove(existing, fragment, false)
+	out, changed, drifted, err := removeFragment(existing, fragment, false)
 	if err != nil {
-		t.Fatalf("jsonRemove() error = %v", err)
+		t.Fatalf("removeFragment() error = %v", err)
 	}
 	if changed {
 		t.Errorf("partially-edited entry must be left whole:\n%s", out)
@@ -278,9 +280,9 @@ func TestJSONRemove_ForceRemovesDriftedValuesAndPrunes(t *testing.T) {
 	existing := []byte(`{"keep": 1, "mcpServers": {"gh": {"command": "my-custom-wrapper", "args": ["-y"]}}}`)
 	fragment := []byte(`{"mcpServers": {"gh": {"command": "npx", "args": ["-y"]}}}`)
 
-	out, changed, _, err := jsonRemove(existing, fragment, true)
+	out, changed, _, err := removeFragment(existing, fragment, true)
 	if err != nil {
-		t.Fatalf("jsonRemove() error = %v", err)
+		t.Fatalf("removeFragment() error = %v", err)
 	}
 	if !changed {
 		t.Fatal("force must remove the drifted entry")
@@ -297,9 +299,9 @@ func TestJSONRemove_FragmentAbsentIsNoopWithIdenticalBytes(t *testing.T) {
 	existing := []byte("{\n  \"only\": \"user stuff\"\n}\n")
 	fragment := []byte(`{"mcpServers": {"gh": {"command": "npx"}}}`)
 
-	out, changed, drifted, err := jsonRemove(existing, fragment, false)
+	out, changed, drifted, err := removeFragment(existing, fragment, false)
 	if err != nil {
-		t.Fatalf("jsonRemove() error = %v", err)
+		t.Fatalf("removeFragment() error = %v", err)
 	}
 	if changed || len(drifted) != 0 {
 		t.Errorf("changed=%v drifted=%v, want pure no-op", changed, drifted)
@@ -310,14 +312,20 @@ func TestJSONRemove_FragmentAbsentIsNoopWithIdenticalBytes(t *testing.T) {
 }
 
 func TestJSONRemove_InvalidExistingFileErrorsLoudly(t *testing.T) {
-	if _, _, _, err := jsonRemove([]byte("{broken"), []byte(`{"a": 1}`), false); err == nil {
+	if _, _, _, err := removeFragment([]byte("{broken"), []byte(`{"a": 1}`), false); err == nil {
 		t.Fatal("want an error for a corrupt existing file")
 	}
 }
 
 func TestJSONRemove_EmptyExistingIsNoop(t *testing.T) {
-	out, changed, _, err := jsonRemove(nil, []byte(`{"a": 1}`), false)
+	out, changed, _, err := removeFragment(nil, []byte(`{"a": 1}`), false)
 	if err != nil || changed || len(out) != 0 {
 		t.Fatalf("out=%q changed=%v err=%v, want empty no-op", out, changed, err)
 	}
+}
+
+// removeFragment takes out what installing the fragment put there.
+func removeFragment(existing, fragment []byte, force bool) ([]byte, bool, []string, error) {
+	keys, _ := recordedKeys(store.HashBytes(fragment), fragment)
+	return jsonRemove(existing, keys, removalMode(force))
 }

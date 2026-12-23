@@ -65,16 +65,18 @@ release:
     go install github.com/AxeForging/loadout/cmd/loadout@{{ .Tag }}
     ```
 
-    ### Linux/macOS (AMD64)
+    ### Linux/macOS
+    The installer checks the SHA-256 checksum before it installs:
     ```bash
-    curl -L https://github.com/AxeForging/loadout/releases/download/{{ .Tag }}/loadout-linux-amd64.tar.gz | tar xz
-    chmod +x loadout-linux-amd64
-    sudo mv loadout-linux-amd64 /usr/local/bin/loadout
+    curl -fsSL https://raw.githubusercontent.com/AxeForging/loadout/{{ .Tag }}/install.sh | LOADOUT_VERSION={{ .Tag }} sh
     ```
 
-    ### Linux/macOS (ARM64)
+    By hand (pick `linux` or `darwin`, `amd64` or `arm64`):
     ```bash
-    curl -L https://github.com/AxeForging/loadout/releases/download/{{ .Tag }}/loadout-linux-arm64.tar.gz | tar xz
-    chmod +x loadout-linux-arm64
-    sudo mv loadout-linux-arm64 /usr/local/bin/loadout
+    file=loadout-linux-amd64.tar.gz
+    curl -fLO https://github.com/AxeForging/loadout/releases/download/{{ .Tag }}/$file
+    curl -fLO https://github.com/AxeForging/loadout/releases/download/{{ .Tag }}/checksums.txt
+    grep " $file$" checksums.txt | sha256sum -c -   # macOS: shasum -a 256 -c -
+    tar xzf $file loadout
+    sudo mv loadout /usr/local/bin/loadout
     ```

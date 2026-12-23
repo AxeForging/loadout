@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"sort"
 
 	"github.com/AxeForging/loadout/internal/domain"
@@ -67,7 +66,7 @@ func (e *Engine) DiscoverUnmanagedMCP(ctx context.Context) ([]UnmanagedMCPServer
 		if err != nil {
 			continue
 		}
-		raw, err := os.ReadFile(abs)
+		raw, err := readFile(abs, projectOf(targets[0].Root, abs, targets[0].RelPath))
 		if err != nil {
 			continue // no MCP config on this machine — nothing to adopt
 		}

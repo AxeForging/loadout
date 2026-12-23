@@ -1,165 +1,195 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import type { CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useSearch } from "@tanstack/react-router";
 import { api } from "../api";
-import { DiffView } from "../components/DiffView";
 import { PageHeader } from "../components/Layout";
-import { StateBadge, stateOf, KindGlyph } from "../components/StateBadge";
+import { LoadError } from "../components/LoadError";
+import { ATTENTION, matches, pivot } from "../components/matrix";
+import { StateDetail } from "../components/StateDetail";
+import { KindGlyph, needsAttention, stateOf, stateOrder } from "../components/StateBadge";
 
-// The drift matrix as an actual matrix: artifacts down, agents across,
-// every cell a state marker. Click a drifted cell to open its diff.
+// What is installed where: store items down, agents across, every cell a
+// state marker. The legend doubles as the filter, and a cell opens its
+// comparison right under its own row — never somewhere off-screen.
 export function AgentsPage() {
   const status = useQuery({ queryKey: ["status"], queryFn: api.status });
-  const [diffFor, setDiffFor] = useState<{ artifact: string; agent: string } | null>(null);
-  const diff = useQuery({
-    queryKey: ["diff", diffFor],
-    queryFn: () => api.diff(diffFor!),
-    enabled: diffFor !== null,
-  });
+  const search = useSearch({ strict: false }) as { state?: string };
+  const [filter, setFilter] = useState<string | null>(search.state ?? null);
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState<{ artifact: string; agent: string } | null>(null);
 
   const rows = status.data?.rows ?? [];
   const skips = status.data?.skips ?? [];
+  const { agents, items } = pivot(rows);
+  const shown = items.filter((it) => matches(it, filter, query));
 
-  const agents = [...new Set(rows.map((r) => r.agent))];
-  const artifacts: { id: string; kind: string; cells: Record<string, string> }[] = [];
-  {
-    const byId = new Map<string, { id: string; kind: string; cells: Record<string, string> }>();
-    for (const r of rows) {
-      let a = byId.get(r.artifact);
-      if (!a) {
-        a = { id: r.artifact, kind: r.kind, cells: {} };
-        byId.set(r.artifact, a);
-        artifacts.push(a);
-      }
-      a.cells[r.agent] = r.state;
-    }
-  }
-  const presentStates = [...new Set(rows.map((r) => r.state))];
+  const count = (f: string | null) => items.filter((it) => matches(it, f, "")).length;
+  const chips: { key: string | null; label: string; mark?: string; color?: string }[] = [
+    { key: null, label: "all" },
+    { key: ATTENTION, label: "needs attention" },
+    ...stateOrder
+      .filter((s) => s !== "in-sync" && count(s) > 0)
+      .map((s) => ({ key: s, label: stateOf(s).label, mark: stateOf(s).mark, color: stateOf(s).color })),
+  ];
 
-  const cols = `minmax(200px, 300px) repeat(${Math.max(agents.length, 1)}, minmax(104px, 148px))`;
+  const cols = `minmax(9.5rem, 300px) repeat(${Math.max(agents.length, 1)}, minmax(5.5rem, 148px))`;
 
   return (
     <div>
       <PageHeader
         crate="armory / agents"
-        title="Drift matrix"
-        sub="Every artifact × every installed agent. Select a drifted cell to see the exact diff before anything moves."
+        title="Installed where"
+        sub="Every item in your store, per agent on this machine. Pick a marker to see exactly what differs and what applying would do — nothing changes from this page."
       />
 
       {status.isLoading ? (
         <p className="text-sm text-ink-faint">Loading…</p>
+      ) : status.isError ? (
+        <LoadError what="the install status" error={status.error} onRetry={() => void status.refetch()} />
       ) : rows.length === 0 ? (
         <p className="max-w-[65ch] text-sm text-ink-dim">
-          No rows — either the store is empty or no supported agent is installed.
+          Nothing to compare yet — the store has no items, or none of the supported agents is
+          installed on this machine.
         </p>
       ) : (
-        <div className="overflow-x-auto">
-          <div className="min-w-fit">
-            {/* column heads */}
-            <div
-              className="grid items-end gap-x-2 border-b border-line-strong pb-2"
-              style={{ gridTemplateColumns: cols }}
-            >
-              <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-ink-faint">
-                artifact ▸ agent
-              </span>
-              {agents.map((a) => (
-                <span key={a} className="text-center font-mono text-xs text-ink-dim">
-                  {a}
-                </span>
-              ))}
-            </div>
-
-            {artifacts.map((art, i) => (
-              <div
-                key={art.id}
-                className="wipe grid items-center gap-x-2 border-b border-line"
-                style={{ gridTemplateColumns: cols, "--i": Math.min(i, 12) } as CSSProperties}
+        <>
+          <div className="mb-5 flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter by name or kind…"
+              aria-label="Filter items by name or kind"
+              className="field w-full sm:w-64"
+            />
+            {chips.map((c) => (
+              <button
+                key={c.key ?? "all"}
+                type="button"
+                className="chip inline-flex items-center gap-1.5 font-mono text-xs"
+                data-on={filter === c.key}
+                aria-pressed={filter === c.key}
+                onClick={() => setFilter(filter === c.key ? null : c.key)}
               >
-                <span className="flex min-w-0 items-center gap-2.5 py-2 pr-3">
-                  <KindGlyph kind={art.kind} className="flex-none text-ink-faint" />
-                  <span className="truncate font-mono text-sm text-ink">{art.id}</span>
-                </span>
-                {agents.map((agent) => {
-                  const state = art.cells[agent] ?? "n/a";
-                  const s = stateOf(state);
-                  const clickable = state !== "in-sync" && state !== "n/a";
-                  const isOpen = diffFor?.artifact === art.id && diffFor?.agent === agent;
-                  return (
-                    <button
-                      key={agent}
-                      onClick={() =>
-                        clickable
-                          ? setDiffFor(isOpen ? null : { artifact: art.id, agent })
-                          : undefined
-                      }
-                      disabled={!clickable}
-                      aria-label={`${art.id} on ${agent}: ${state}`}
-                      title={`${state}${clickable ? " — view diff" : ""}`}
-                      data-active={isOpen}
-                      className={`brk mx-auto my-1 flex h-8 w-full max-w-[9rem] items-center justify-center font-mono text-sm transition-colors ${
-                        s.color
-                      } ${clickable ? "cursor-pointer hover:bg-surface" : ""} ${
-                        isOpen ? "bg-surface" : ""
-                      }`}
-                    >
-                      <span aria-hidden>{s.mark}</span>
-                    </button>
-                  );
-                })}
-              </div>
+                {c.mark ? (
+                  <span aria-hidden className={`text-[10px] ${c.color}`}>
+                    {c.mark}
+                  </span>
+                ) : null}
+                {c.label} <span className="tnum text-ink-faint">{count(c.key)}</span>
+              </button>
             ))}
-
-            {/* legend */}
-            <div className="mt-4 flex flex-wrap gap-x-7 gap-y-2">
-              {presentStates.map((s) => (
-                <StateBadge key={s} state={s} />
-              ))}
-            </div>
           </div>
-        </div>
+
+          {shown.length === 0 ? (
+            <p className="max-w-[65ch] text-sm text-ink-dim">
+              {filter === ATTENTION && !query
+                ? "Everything is up to date on every agent."
+                : "No item matches this filter."}{" "}
+              <button
+                type="button"
+                className="text-ember underline-offset-2 hover:underline"
+                onClick={() => {
+                  setFilter(null);
+                  setQuery("");
+                }}
+              >
+                Show all {items.length}
+              </button>
+            </p>
+          ) : (
+            <div className="overflow-x-auto" tabIndex={-1}>
+              <div className="min-w-fit">
+                <div
+                  className="grid items-end gap-x-2 border-b border-line-strong pb-2"
+                  style={{ gridTemplateColumns: cols }}
+                >
+                  <span className="sticky left-0 z-[1] bg-bg font-mono text-xs uppercase tracking-[0.14em] text-ink-faint">
+                    item
+                  </span>
+                  {agents.map((a) => (
+                    <span key={a} className="text-center font-mono text-xs text-ink-dim">
+                      {a}
+                    </span>
+                  ))}
+                </div>
+
+                {shown.map((item, i) => (
+                  <Fragment key={item.id}>
+                    <div
+                      className="wipe grid items-center gap-x-2 border-b border-line"
+                      style={{ gridTemplateColumns: cols, "--i": Math.min(i, 12) } as CSSProperties}
+                    >
+                      <span
+                        className="sticky left-0 z-[1] flex min-w-0 items-center gap-2.5 bg-bg py-2 pr-3"
+                        title={item.id}
+                      >
+                        <KindGlyph kind={item.kind} className="flex-none text-ink-faint" />
+                        <span className="truncate font-mono text-sm text-ink">{item.id}</span>
+                      </span>
+                      {agents.map((agent) => {
+                        const state = item.cells[agent] ?? "n/a";
+                        const s = stateOf(state);
+                        const clickable = needsAttention(state);
+                        const isOpen = open?.artifact === item.id && open?.agent === agent;
+                        return (
+                          <button
+                            key={agent}
+                            type="button"
+                            onClick={() => setOpen(isOpen ? null : { artifact: item.id, agent })}
+                            disabled={!clickable}
+                            aria-expanded={clickable ? isOpen : undefined}
+                            aria-label={`${item.id} on ${agent}: ${s.label}`}
+                            title={clickable ? `${s.label} — show what differs` : s.label}
+                            data-active={isOpen}
+                            className={`brk mx-auto my-1 flex h-8 w-full max-w-[9rem] items-center justify-center gap-1.5 rounded-lg font-mono text-xs transition-colors ${
+                              s.color
+                            } ${clickable ? "cursor-pointer hover:bg-surface" : ""} ${isOpen ? "bg-surface" : ""}`}
+                          >
+                            <span aria-hidden>{s.mark}</span>
+                            {clickable ? <span className="hidden lg:inline">{s.label}</span> : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {open && open.artifact === item.id ? (
+                      <div className="sticky left-0 max-w-[calc(100vw-3rem)] border-b border-line py-3">
+                        <StateDetail
+                          artifact={open.artifact}
+                          agent={open.agent}
+                          state={item.cells[open.agent] ?? "n/a"}
+                          onClose={() => setOpen(null)}
+                        />
+                      </div>
+                    ) : null}
+                  </Fragment>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <dl className="mt-6 grid max-w-3xl gap-x-6 gap-y-1.5 text-xs sm:grid-cols-[max-content_1fr]">
+            {[...stateOrder, "n/a"]
+              .filter((s) => rows.some((r) => r.state === s))
+              .map((s) => (
+                <Fragment key={s}>
+                  <dt className={`whitespace-nowrap font-mono ${stateOf(s).color}`}>
+                    <span aria-hidden className="mr-1.5 text-[10px]">
+                      {stateOf(s).mark}
+                    </span>
+                    {stateOf(s).label}
+                  </dt>
+                  <dd className="mb-1.5 text-ink-dim sm:mb-0">{stateOf(s).meaning}</dd>
+                </Fragment>
+              ))}
+          </dl>
+        </>
       )}
 
-      <div className="expander" data-open={diffFor !== null}>
-        <div>
-          {diffFor ? (
-            <section className="mt-8 overflow-hidden rounded-2xl border border-line bg-surface/40">
-              <div className="flex items-baseline justify-between border-b border-line px-4 py-2.5">
-                <h2 className="font-display text-sm font-semibold text-ink">
-                  {diffFor.artifact} <span className="text-ink-faint">→</span> {diffFor.agent}
-                </h2>
-                <button
-                  onClick={() => setDiffFor(null)}
-                  className="text-xs text-ink-faint transition-colors hover:text-ink"
-                >
-                  close
-                </button>
-              </div>
-              <div className="px-4 py-3">
-                {diff.isLoading ? (
-                  <p className="text-sm text-ink-faint">Computing diff…</p>
-                ) : (diff.data ?? []).length === 0 ? (
-                  <p className="text-sm text-ink-dim">
-                    Nothing to change — the drift is local-only (the agent file was edited; syncing
-                    would not overwrite it unless the store changes too).
-                  </p>
-                ) : (
-                  (diff.data ?? []).map((d) => (
-                    <div key={d.relPath} className="mb-3 last:mb-0">
-                      <p className="mb-1.5 font-mono text-xs text-ink-faint">{d.relPath}</p>
-                      <DiffView diff={d.diff} />
-                    </div>
-                  ))
-                )}
-              </div>
-            </section>
-          ) : null}
-        </div>
-      </div>
-
       {skips.length > 0 ? (
-        <p className="mt-6 font-mono text-xs text-ink-faint">
-          skipped: {skips.map((s) => `${s.agent} (${s.reason})`).join(" · ")}
+        <p className="mt-6 text-xs text-ink-faint">
+          Not on this machine, so not shown: {skips.map((s) => s.agent).join(", ")}.
         </p>
       ) : null}
     </div>

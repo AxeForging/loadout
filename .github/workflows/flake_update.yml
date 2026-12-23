@@ -1,0 +1,36 @@
+name: Flake update
+
+# Weekly look for newer tools (Go itself is pinned in flake.nix). It changes nothing: the job summary
+# says what is waiting and how to take it.
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays, 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+
+      - name: Look for updates
+        run: |
+          nix flake update
+          if git diff --quiet -- flake.lock; then
+            echo "flake.lock is current; nothing to do." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "::notice::Newer tools are waiting; the job summary says how to take them."
+          {
+            echo "### Newer tools are waiting"
+            echo
+            echo '```diff'
+            git diff --unified=0 -- flake.lock
+            echo '```'
+            echo
+            echo "To take them: run \`nix flake update\` and \`nix develop -c make ci\`, then open a PR with \`flake.lock\`."
+          } >> "$GITHUB_STEP_SUMMARY"

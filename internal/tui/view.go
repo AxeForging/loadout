@@ -6,24 +6,59 @@ import (
 	"strings"
 
 	"github.com/AxeForging/loadout/internal/domain"
+	"github.com/AxeForging/loadout/internal/review"
+	"github.com/AxeForging/loadout/internal/safetext"
 	"github.com/charmbracelet/lipgloss"
 )
 
+// screen is text ready for the terminal. sprintf and style.Render make it and
+// clean what the store, a source or an agent's file says on the way.
+type screen string
+
+type style struct{ look lipgloss.Style }
+
+func (s style) Render(text string) screen { return screen(s.look.Render(safetext.Text(text))) }
+
+// sprintf is fmt.Sprintf for the screen.
+func sprintf(format string, args ...any) screen {
+	clean := make([]any, len(args))
+	for i, a := range args {
+		switch v := a.(type) {
+		case screen, int:
+			clean[i] = v
+		default:
+			clean[i] = safetext.Line(fmt.Sprint(v))
+		}
+	}
+	return screen(fmt.Sprintf(format, clean...))
+}
+
+func join(parts []screen, sep screen) screen {
+	var all screen
+	for i, p := range parts {
+		if i > 0 {
+			all += sep
+		}
+		all += p
+	}
+	return all
+}
+
 var (
-	styleTabActive = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212")).Padding(0, 1)
-	styleTab       = lipgloss.NewStyle().Foreground(lipgloss.Color("241")).Padding(0, 1)
-	styleTitle     = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
-	styleDim       = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
-	styleCursor    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
-	styleErr       = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
+	styleTabActive = style{lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212")).Padding(0, 1)}
+	styleTab       = style{lipgloss.NewStyle().Foreground(lipgloss.Color("241")).Padding(0, 1)}
+	styleTitle     = style{lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))}
+	styleDim       = style{lipgloss.NewStyle().Foreground(lipgloss.Color("241"))}
+	styleCursor    = style{lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))}
+	styleErr       = style{lipgloss.NewStyle().Foreground(lipgloss.Color("203"))}
 	styleModal     = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("212")).Padding(1, 2)
 
-	stateStyles = map[domain.SyncState]lipgloss.Style{
-		domain.StateInSync:       lipgloss.NewStyle().Foreground(lipgloss.Color("42")),
-		domain.StateMissing:      lipgloss.NewStyle().Foreground(lipgloss.Color("214")),
-		domain.StateDriftedLocal: lipgloss.NewStyle().Foreground(lipgloss.Color("214")),
-		domain.StateDriftedStore: lipgloss.NewStyle().Foreground(lipgloss.Color("39")),
-		domain.StateConflict:     lipgloss.NewStyle().Foreground(lipgloss.Color("203")),
+	stateStyles = map[domain.SyncState]style{
+		domain.StateInSync:       {lipgloss.NewStyle().Foreground(lipgloss.Color("42"))},
+		domain.StateMissing:      {lipgloss.NewStyle().Foreground(lipgloss.Color("214"))},
+		domain.StateDriftedLocal: {lipgloss.NewStyle().Foreground(lipgloss.Color("214"))},
+		domain.StateDriftedStore: {lipgloss.NewStyle().Foreground(lipgloss.Color("39"))},
+		domain.StateConflict:     {lipgloss.NewStyle().Foreground(lipgloss.Color("203"))},
 		domain.StateUnsupported:  styleDim,
 	}
 )
@@ -33,37 +68,37 @@ func (m *Model) View() string {
 		return "loading..."
 	}
 
-	var b strings.Builder
-	b.WriteString(m.renderTabs())
-	b.WriteString("\n\n")
+	var b screen
+	b += m.renderTabs()
+	b += "\n\n"
 
 	switch m.mode {
 	case modeDiff:
-		b.WriteString(m.renderDiff())
+		b += m.renderDiff()
 	case modeConfirm:
-		b.WriteString(m.renderConfirm())
+		b += m.renderConfirm()
 	default:
 		switch m.tab {
 		case tabOverview:
-			b.WriteString(m.renderOverview())
+			b += m.renderOverview()
 		case tabStore:
-			b.WriteString(m.renderStore())
+			b += m.renderStore()
 		case tabAgents:
-			b.WriteString(m.renderAgents())
+			b += m.renderAgents()
 		case tabSources:
-			b.WriteString(m.renderSources())
+			b += m.renderSources()
 		case tabLog:
-			b.WriteString(m.renderLog())
+			b += m.renderLog()
 		}
 	}
 
-	b.WriteString("\n")
-	b.WriteString(m.renderFooter())
-	return b.String()
+	b += "\n"
+	b += m.renderFooter()
+	return string(b)
 }
 
-func (m *Model) renderTabs() string {
-	parts := make([]string, 0, tabCount)
+func (m *Model) renderTabs() screen {
+	parts := make([]screen, 0, tabCount)
 	for i, name := range tabNames {
 		label := fmt.Sprintf("%d %s", i+1, name)
 		if tab(i) == m.tab {
@@ -72,12 +107,12 @@ func (m *Model) renderTabs() string {
 			parts = append(parts, styleTab.Render(label))
 		}
 	}
-	return " " + strings.Join(parts, "·")
+	return " " + join(parts, "·")
 }
 
-func (m *Model) renderFooter() string {
+func (m *Model) renderFooter() screen {
 	if m.err != nil {
-		return " " + styleErr.Render("error: "+m.err.Error())
+		return " " + styleErr.Render(safetext.Line("error: "+m.err.Error()))
 	}
 	help := "q quit · tab/1-5 switch · r refresh · j/k move"
 	switch m.mode {
@@ -104,9 +139,9 @@ func (m *Model) renderFooter() string {
 	return " " + styleDim.Render(help)
 }
 
-func (m *Model) renderOverview() string {
-	var b strings.Builder
-	b.WriteString(" " + styleTitle.Render(fmt.Sprintf("Store %q — %d artifact(s)", m.deps.Engine.Store.Manifest.Name, len(m.deps.Engine.Store.Manifest.Artifacts))) + "\n\n")
+func (m *Model) renderOverview() screen {
+	var b screen
+	b += " " + styleTitle.Render(fmt.Sprintf("Store %q — %d artifact(s)", m.deps.Engine.Store.Manifest.Name, len(m.deps.Engine.Store.Manifest.Artifacts))) + "\n\n"
 
 	counts := map[domain.AgentID]map[domain.SyncState]int{}
 	for _, r := range m.rows {
@@ -119,7 +154,7 @@ func (m *Model) renderOverview() string {
 		status := styleDim.Render("not installed")
 		if a.Installed {
 			c := counts[a.ID]
-			parts := []string{}
+			parts := []screen{}
 			for _, s := range []domain.SyncState{domain.StateInSync, domain.StateMissing, domain.StateDriftedLocal, domain.StateDriftedStore, domain.StateConflict} {
 				if c[s] > 0 {
 					parts = append(parts, stateStyles[s].Render(fmt.Sprintf("%d %s", c[s], s)))
@@ -128,49 +163,55 @@ func (m *Model) renderOverview() string {
 			if len(parts) == 0 {
 				parts = append(parts, styleDim.Render("no artifacts targeted"))
 			}
-			status = strings.Join(parts, styleDim.Render(" · "))
+			status = join(parts, styleDim.Render(" · "))
 		}
-		fmt.Fprintf(&b, "  %-14s %s\n", a.ID, status)
+		b += sprintf("  %-14s %s\n", a.ID, status)
 	}
 
 	if m.plan != nil {
 		changes := len(m.plan.Changes())
-		b.WriteString("\n")
+		b += "\n"
+		for _, br := range m.plan.Broken {
+			b += sprintf("  %s\n", styleErr.Render(string(sprintf("%s %s can't be used and is left out: %s", br.Artifact.Kind, br.Artifact.ID, br.Reason))))
+			for _, c := range br.Active {
+				b += sprintf("    %s\n", styleErr.Render(string(sprintf("still active in %s: %s — remove that copy with: loadout rm %s", c.Agent, c.Path, br.Artifact.ID))))
+			}
+		}
 		if changes > 0 {
-			fmt.Fprintf(&b, "  %s\n", styleTitle.Render(fmt.Sprintf("%d pending change(s) — press s to sync (asks first)", changes)))
+			b += sprintf("  %s\n", styleTitle.Render(fmt.Sprintf("%d pending change(s) — press s to sync (asks first)", changes)))
 		} else {
-			b.WriteString("  " + styleDim.Render("everything in sync") + "\n")
+			b += "  " + styleDim.Render("everything in sync") + "\n"
 		}
 	}
 	if m.updateHint > 0 {
-		fmt.Fprintf(&b, "  %s\n", styleDim.Render(fmt.Sprintf("%d source update(s) available — run: loadout update", m.updateHint)))
+		b += sprintf("  %s\n", styleDim.Render(fmt.Sprintf("%d source update(s) available — run: loadout update", m.updateHint)))
 	}
-	return b.String()
+	return b
 }
 
-func (m *Model) renderStore() string {
+func (m *Model) renderStore() screen {
 	arts := m.deps.Engine.Store.Manifest.Artifacts
 	if len(arts) == 0 {
 		return " " + styleDim.Render("store is empty — 'loadout new' or 'loadout wizard' to create artifacts")
 	}
-	var list strings.Builder
+	var list screen
 	for i, a := range arts {
-		cursor := "  "
-		line := fmt.Sprintf("%-24s %-12s %s", a.ID, a.Kind, styleDim.Render(a.Origin))
+		cursor := screen("  ")
+		line := sprintf("%-24s %-12s %s", a.ID, a.Kind, styleDim.Render(safetext.Line(a.Origin)))
 		if i == m.storeCursor {
 			cursor = styleCursor.Render("> ")
-			line = styleCursor.Render(fmt.Sprintf("%-24s %-12s ", a.ID, a.Kind)) + styleDim.Render(a.Origin)
+			line = styleCursor.Render(fmt.Sprintf("%-24s %-12s ", a.ID, a.Kind)) + styleDim.Render(safetext.Line(a.Origin))
 		}
-		list.WriteString(" " + cursor + line + "\n")
+		list += " " + cursor + line + "\n"
 	}
 
 	preview := ""
 	if m.storeCursor < len(arts) {
 		preview = m.previewArtifact(arts[m.storeCursor])
 	}
-	left := lipgloss.NewStyle().Width(m.width/2 - 2).Render(list.String())
+	left := lipgloss.NewStyle().Width(m.width/2 - 2).Render(string(list))
 	right := styleDim.Render(preview)
-	return lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+	return screen(lipgloss.JoinHorizontal(lipgloss.Top, left, string(right)))
 }
 
 func (m *Model) previewArtifact(a domain.Artifact) string {
@@ -197,31 +238,31 @@ func (m *Model) previewArtifact(a domain.Artifact) string {
 	return paths[0] + "\n\n" + strings.Join(lines, "\n")
 }
 
-func (m *Model) renderAgents() string {
+func (m *Model) renderAgents() screen {
 	if len(m.rows) == 0 {
 		return " " + styleDim.Render("no artifact × agent rows — is anything installed and targeted?")
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "   %-24s %-12s %-14s %s\n", "ARTIFACT", "KIND", "AGENT", "STATE")
+	var b screen
+	b += sprintf("   %-24s %-12s %-14s %s\n", "ARTIFACT", "KIND", "AGENT", "STATE")
 	for i, r := range m.rows {
-		cursor := "  "
+		cursor := screen("  ")
 		if i == m.agentCursor {
 			cursor = styleCursor.Render("> ")
 		}
 		state := stateStyles[r.State].Render(string(r.State))
-		fmt.Fprintf(&b, " %s%-24s %-12s %-14s %s\n", cursor, r.Artifact, r.Kind, r.Agent, state)
+		b += sprintf(" %s%-24s %-12s %-14s %s\n", cursor, r.Artifact, r.Kind, r.Agent, state)
 	}
-	return b.String()
+	return b
 }
 
-func (m *Model) renderSources() string {
+func (m *Model) renderSources() screen {
 	if len(m.sources) == 0 {
 		return " " + styleDim.Render("no sources registered — 'loadout source add <url>'")
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "   %-18s %-10s %-12s %s\n", "SOURCE", "REF", "PINNED", "REMOTE")
+	var b screen
+	b += sprintf("   %-18s %-10s %-12s %s\n", "SOURCE", "REF", "PINNED", "REMOTE")
 	for i, s := range m.sources {
-		cursor := "  "
+		cursor := screen("  ")
 		if i == m.sourceCursor {
 			cursor = styleCursor.Render("> ")
 		}
@@ -233,19 +274,19 @@ func (m *Model) renderSources() string {
 		if r, ok := m.checks[s.Name]; ok {
 			switch {
 			case r.Err != nil:
-				remote = styleErr.Render("error: " + r.Err.Error())
+				remote = styleErr.Render(safetext.Line("error: " + r.Err.Error()))
 			case r.HasUpdate:
 				remote = stateStyles[domain.StateDriftedStore].Render("update available — 'loadout update'")
 			default:
 				remote = stateStyles[domain.StateInSync].Render("up-to-date")
 			}
 		}
-		fmt.Fprintf(&b, " %s%-18s %-10s %-12.10s %s\n", cursor, s.Name, ref, s.Commit, remote)
+		b += sprintf(" %s%-18s %-10s %-12.10s %s\n", cursor, s.Name, ref, s.Commit, remote)
 	}
-	return b.String()
+	return b
 }
 
-func (m *Model) renderLog() string {
+func (m *Model) renderLog() screen {
 	if len(m.logLines) == 0 {
 		return " " + styleDim.Render("no activity yet this session")
 	}
@@ -254,10 +295,10 @@ func (m *Model) renderLog() string {
 	if maxLines > 0 && len(visible) > maxLines {
 		visible = visible[len(visible)-maxLines:]
 	}
-	return " " + strings.Join(visible, "\n ")
+	return " " + join(visible, "\n ")
 }
 
-func (m *Model) renderDiff() string {
+func (m *Model) renderDiff() screen {
 	maxLines := m.height - 6
 	if maxLines < 5 {
 		maxLines = 5
@@ -266,25 +307,75 @@ func (m *Model) renderDiff() string {
 	if end > len(m.diffLines) {
 		end = len(m.diffLines)
 	}
-	body := strings.Join(m.diffLines[m.diffOffset:end], "\n")
+	body := screen(safetext.Text(strings.Join(m.diffLines[m.diffOffset:end], "\n")))
 	position := fmt.Sprintf(" %d-%d/%d", m.diffOffset+1, end, len(m.diffLines))
 	return body + "\n" + styleDim.Render(position)
 }
 
-func (m *Model) renderConfirm() string {
+// confirmLines is the review: what can run first, then the files.
+func (m *Model) confirmLines() []screen {
 	changes := m.plan.Changes()
-	var lines []string
-	lines = append(lines, styleTitle.Render(fmt.Sprintf("Apply %d change(s)?", len(changes))), "")
+	var lines, others []screen
+	title := false
+	for _, n := range m.plan.Review() {
+		if n.OnlyIfReplaced {
+			continue // this dialog never replaces files of the person
+		}
+		if n.Does == review.Sets {
+			others = append(others, sprintf("~ %s %s (%s): %s", n.Kind, n.Artifact, strings.Join(n.Agents, ", "), n.What))
+			continue
+		}
+		if !title {
+			title = true
+			lines = append(lines, styleErr.Render("What this can run or allow — check it before you agree:"))
+		}
+		lines = append(lines, sprintf("! %-7s %s %s (%s): %s", n.Does, n.Kind, n.Artifact, strings.Join(n.Agents, ", "), n.What))
+	}
+	lines = append(lines, others...)
+	if len(lines) > 0 {
+		lines = append(lines, "")
+	}
 	shown := changes
 	if len(shown) > 12 {
 		shown = shown[:12]
 	}
 	for _, it := range shown {
-		lines = append(lines, fmt.Sprintf("%-6s %s: %s  (%s)", it.Op, it.Agent, it.RelPath, it.Artifact.ID))
+		lines = append(lines, sprintf("%-6s %s: %s  (%s)", it.Op, it.Agent, it.RelPath, it.Artifact.ID))
+		if len(it.ChangedKeys) > 0 {
+			lines = append(lines, sprintf("       changes %s", strings.Join(it.ChangedKeys, ", ")))
+		}
 	}
 	if len(changes) > len(shown) {
 		lines = append(lines, styleDim.Render(fmt.Sprintf("… and %d more", len(changes)-len(shown))))
 	}
-	lines = append(lines, "", "y apply · n cancel")
-	return lipgloss.Place(m.width, m.height-4, lipgloss.Center, lipgloss.Center, styleModal.Render(strings.Join(lines, "\n")))
+	return lines
+}
+
+func (m *Model) renderConfirm() screen {
+	rows, end := m.confirmRows()
+	from := min(m.confirmOffset, end) // the window may have grown
+	hint := screen("y apply · n cancel")
+	if from < end {
+		hint = sprintf("j/k scroll — %d more line(s) to see before you can apply · n cancel", end-from)
+	}
+	head := styleTitle.Render(fmt.Sprintf("Apply %d change(s)?", len(m.plan.Changes())))
+	body := join(rows[from:min(len(rows), from+m.confirmHeight())], "\n")
+	box := styleModal.Render(string(head + "\n\n" + body + "\n\n" + hint))
+	return screen(lipgloss.Place(m.width, m.height-4, lipgloss.Center, lipgloss.Center, box))
+}
+
+// confirmHeight is how many rows of the review fit: the screen without tabs,
+// footer, the box and its own title and hint.
+func (m *Model) confirmHeight() int { return max(3, m.height-14) }
+
+// confirmRows wraps the review to the screen, so that nothing runs off its
+// edge, and returns the offset at which its last row is visible.
+func (m *Model) confirmRows() (rows []screen, end int) {
+	wrap := lipgloss.NewStyle().Width(max(20, m.width-10))
+	for _, line := range m.confirmLines() {
+		for _, row := range strings.Split(wrap.Render(string(line)), "\n") {
+			rows = append(rows, screen(row))
+		}
+	}
+	return rows, max(0, len(rows)-m.confirmHeight())
 }

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/store"
 	"github.com/goccy/go-yaml"
 )
@@ -14,10 +15,17 @@ import (
 // install time. It lives in the platform data dir, never in the store repo.
 type state struct {
 	// Artifacts: artifact ID → agent ID → target rel path → fragment hash.
+	// Holds the agent folders in use; see folders.go for the others.
 	Artifacts map[string]map[string]map[string]string `yaml:"artifacts"`
+	// elsewhere holds, by the same keys as the file, the records of agent
+	// folders that are not in use; save writes them back unchanged.
+	elsewhere map[string]map[string]map[string]string
+	folders   map[string]agentFolder
 }
 
-func loadState(path string) (state, error) {
+// readState reads the state file as it is. Engine code uses Engine.loadState,
+// which sets the records of other agent folders apart.
+func readState(path string) (state, error) {
 	st := state{Artifacts: map[string]map[string]map[string]string{}}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -26,7 +34,7 @@ func loadState(path string) (state, error) {
 		}
 		return st, err
 	}
-	if err := yaml.Unmarshal(raw, &st); err != nil {
+	if err := domain.UnmarshalYAML(raw, &st); err != nil {
 		return st, err
 	}
 	if st.Artifacts == nil {
@@ -39,7 +47,7 @@ func (s state) save(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	raw, err := yaml.Marshal(s)
+	raw, err := yaml.Marshal(s.inFileForm())
 	if err != nil {
 		return err
 	}
@@ -50,8 +58,13 @@ func (s state) get(artifact, agent, relPath string) string {
 	return s.Artifacts[artifact][agent][relPath]
 }
 
-// setGroup replaces the full file map for one artifact × agent.
+// setGroup replaces the full file map for one artifact × agent. No files
+// means nothing is installed, so there is no record.
 func (s state) setGroup(artifact, agent string, files map[string]string) {
+	if len(files) == 0 {
+		s.removeGroup(artifact, agent)
+		return
+	}
 	if s.Artifacts[artifact] == nil {
 		s.Artifacts[artifact] = map[string]map[string]string{}
 	}

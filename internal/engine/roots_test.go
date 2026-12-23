@@ -63,7 +63,7 @@ func TestApply_MCPUserScope_WritesAndRecordsRootQualifiedState(t *testing.T) {
 		t.Errorf("placeholder not written verbatim:\n%s", raw)
 	}
 
-	st, err := loadState(env.eng.StatePath)
+	st, err := env.eng.loadState()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestApply_MCPProjectScope_WritesIntoProjectRoot(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(project, ".mcp.json")); err != nil {
 		t.Fatalf(".mcp.json not written into project root: %v", err)
 	}
-	st, _ := loadState(env.eng.StatePath)
+	st, _ := env.eng.loadState()
 	key := "project:" + project + "::.mcp.json"
 	if st.get("search", "claude-code", key) == "" {
 		t.Errorf("state missing project-qualified key %q; state = %+v", key, st.Artifacts)
