@@ -47,6 +47,8 @@ type RemovalOptions struct {
 	// store deletion stays with store.RemoveArtifact — the engine never writes
 	// into the store.
 	RemoveStore bool
+	// Unrecorded also looks for what is in an agent without an install record.
+	Unrecorded bool
 	// Agents limits the uninstall to these agents (empty = all).
 	Agents []domain.AgentID
 }
@@ -108,6 +110,7 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 	rp := &RemovalPlan{RetainState: map[StateKey]map[string]string{}}
 	skippedAgents := map[domain.AgentID]bool{}
 	dirQueued := map[string]bool{}
+	startedIn := map[StateKey]string{}
 	storeTouched := false
 	if opts.RemoveStore {
 		// Before anything is uninstalled: may these store files be deleted?
@@ -129,13 +132,22 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 				agentIDs = append(agentIDs, a)
 			}
 		}
+		if _, found := e.Store.Artifact(artID); found && opts.Unrecorded {
+			for _, ad := range e.Registry.All() {
+				if !slices.Contains(agentIDs, string(ad.ID())) {
+					agentIDs = append(agentIDs, string(ad.ID()))
+				}
+			}
+		}
 		sort.Strings(agentIDs)
 
 		for _, agentStr := range agentIDs {
 			agentID := domain.AgentID(agentStr)
-			relPaths := agents[agentStr]
+			relPaths, recorded := agents[agentStr]
 			skey := StateKey{Artifact: artID, Agent: agentID}
-			rp.ClearState = append(rp.ClearState, skey)
+			if recorded {
+				rp.ClearState = append(rp.ClearState, skey)
+			}
 			// retain keeps a drift-skipped target's install record alive so a
 			// later `rm --force` still recognizes it as loadout-installed.
 			retain := func(rels ...string) {
@@ -157,7 +169,7 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 			}
 			det, err := ad.Detect(ctx)
 			if err != nil || !det.Installed {
-				if !skippedAgents[agentID] {
+				if recorded && !skippedAgents[agentID] {
 					reason := det.WhyNotInstalled()
 					if err != nil {
 						reason = fmt.Sprintf("detect failed: %v", err)
@@ -177,6 +189,15 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 							// State records are keyed the same way Plan keys
 							// them, so non-default roots resolve here too.
 							rendered[e.stateKey(tf.Root, tf.RelPath)] = tf
+						}
+					}
+					if opts.Unrecorded {
+						more, file := e.findUnrecorded(rp, ad, det.Home, art, content, relPaths, opts.Force)
+						if maps.Copy(more, relPaths); len(more) > 0 {
+							relPaths = more
+						}
+						if file != "" {
+							startedIn[skey] = file
 						}
 					}
 				}
@@ -370,6 +391,15 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 						unreadable(abs, err)
 						continue
 					}
+					if art.Kind == domain.KindHook {
+						if newContent, err = (Item{Agent: agentID, Artifact: art, Merge: tf.Merge}).withNeeds(newContent); err != nil {
+							unreadable(abs, err)
+							continue
+						}
+						for _, id := range startsScriptOf(agentID, art.ID, newContent) {
+							startedIn[StateKey{Artifact: artID, Agent: id}] = abs
+						}
+					}
 					for _, p := range drifted {
 						reason := fmt.Sprintf("value at %q differs from what loadout installed — left in place (re-run with --force to remove; a snapshot is taken first)", p)
 						if art.Kind == domain.KindSettings && !opts.Force {
@@ -419,6 +449,9 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 			}
 		}
 	}
+
+	e.startedElsewhere(rp, startedIn)
+	rp.keepStartedScripts(startedIn)
 
 	// All of an artifact or nothing: an entry in a file that can't be read
 	// still starts the hook's script.
@@ -504,14 +537,10 @@ func ownsPath(owned []string, relPath string) bool {
 	return false
 }
 
-// ApplySwitch performs an install Plan and a RemovalPlan as one write pass
-// followed by one state.yaml save, gated by a single confirm call covering
-// both — so a crash mid-apply can never leave state.yaml reflecting only
-// half of a switch. Mirrors Apply's own crash-safety shape exactly (write
-// everything to agent homes first, save state once at the end): a partial
-// write leaves state.yaml stale relative to disk, surfaced as drift by
-// status/doctor, and re-running the same switch is always safe since both
-// Plan and PlanRemoval re-diff from real disk + state.
+// ApplySwitch performs an install Plan and a RemovalPlan as one write pass,
+// gated by a single confirm call covering both. Like every write pass it can
+// end anywhere and the state file still knows what is there (see
+// unfinished.go), so the same switch can be run again, or everything removed.
 func (e *Engine) ApplySwitch(ctx context.Context, install *Plan, removal *RemovalPlan, confirm func(*Plan, *RemovalPlan) bool) (installed, removed int, err error) {
 	instChanges := install.Changes()
 	remChanges := removal.Items
@@ -546,7 +575,7 @@ func (e *Engine) ApplySwitch(ctx context.Context, install *Plan, removal *Remova
 		}
 		again := slices.DeleteFunc(inPlace, func(it Item) bool { return !rewritten[it.AbsPath] })
 		targets := append(itemSnapTargets(instChanges), itemSnapTargets(remChanges)...)
-		return e.carryOut("switch", targets, func() error {
+		return e.carryOut("switch", slices.Concat(install.Items, remChanges), targets, func() error {
 			if err := each(remChanges, removeItem); err != nil {
 				return err
 			}
@@ -565,10 +594,15 @@ func (e *Engine) ApplySwitch(ctx context.Context, install *Plan, removal *Remova
 // holdBack returns the plan's items that may be removed and moves the ones
 // that changed since the plan was made to Held, keeping their install records.
 func (rp *RemovalPlan) holdBack() []Item {
-	ready, held := splitHeld(rp.Items)
+	ready, held := splitHeld(entriesFirst(rp.Items))
 	rp.Held = held
 	for _, h := range held {
 		rp.retain(h.Item)
+		for i := range rp.Items {
+			if rp.Items[i].sameTarget(h.Item) {
+				rp.Items[i].held = true
+			}
+		}
 	}
 	return ready
 }
@@ -622,11 +656,7 @@ func removeItem(it Item) error {
 		return fmt.Errorf("read %s: %w", it.AbsPath, err)
 	}
 	var changed bool
-	if it.Merge == adapter.MergeBlock {
-		it.Desired, changed, err = adapter.RemoveBlock(current, it.Artifact.ID)
-	} else {
-		it.Desired, changed, _, err = jsonRemove(current, it.gone, removalMode(it.Artifact.Kind, it.force), it.back)
-	}
+	it.Desired, changed, err = it.takeOut(current)
 	if err != nil {
 		return fmt.Errorf("%s (%s): %w", it.RelPath, it.Artifact.ID, err)
 	}
@@ -634,6 +664,18 @@ func removeItem(it Item) error {
 		return nil
 	}
 	return writeItem(it)
+}
+
+// takeOut returns a file without the artifact's part.
+func (it Item) takeOut(current []byte) (left []byte, changed bool, err error) {
+	if it.Merge == adapter.MergeBlock {
+		return adapter.RemoveBlock(current, it.Artifact.ID)
+	}
+	left, changed, _, err = jsonRemove(current, it.gone, removalMode(it.Artifact.Kind, it.force), it.back)
+	if err == nil {
+		left, err = it.withNeeds(left)
+	}
+	return left, changed, err
 }
 
 // ApplyRemoval performs a RemovalPlan as one confirmed write pass: snapshot
@@ -665,7 +707,7 @@ func (e *Engine) ApplyRemoval(ctx context.Context, rp *RemovalPlan, confirm func
 			})
 		}
 		remove := func() error { return each(items, removeItem) }
-		return e.carryOut("rm", targets, remove, func(st *state) { clearState(*st, rp) })
+		return e.carryOut("rm", items, targets, remove, func(st *state) { clearState(*st, rp) })
 	})
 	if err != nil {
 		return 0, err
@@ -725,6 +767,7 @@ func writeItem(it Item) error {
 	if err := os.MkdirAll(filepath.Dir(it.AbsPath), 0o755); err != nil {
 		return err
 	}
+	checkpoint()
 	mode := it.Mode
 	if it.Merge == adapter.MergeJSON {
 		mode = 0o600
@@ -733,6 +776,7 @@ func writeItem(it Item) error {
 	if err := os.WriteFile(it.AbsPath, it.Desired, mode); err != nil {
 		return fmt.Errorf("write %s: %w", it.AbsPath, err)
 	}
+	checkpoint()
 	if statErr != nil || it.Merge != adapter.MergeReplace {
 		return nil
 	}

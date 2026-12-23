@@ -178,13 +178,35 @@ func addItem(doc []byte, path []string, v any) ([]byte, error) {
 	return insert(doc, s, "", v)
 }
 
+// setItem puts another value in a list entry's place.
+func setItem(doc []byte, path []string, index int, v any) ([]byte, error) {
+	s, err := findEntry(doc, path, index)
+	if err != nil {
+		return nil, err
+	}
+	m := s.list[index]
+	text, err := layOut(v, lineIndent(doc, m.start), step(doc, s), bytes.ContainsRune(doc, '\n'))
+	return splice(doc, m.value, m.end, text), err
+}
+
 func deleteItem(doc []byte, path []string, index int) ([]byte, error) {
+	s, err := findEntry(doc, path, index)
+	if err != nil {
+		return nil, err
+	}
+	return remove(doc, s), nil
+}
+
+func findEntry(doc []byte, path []string, index int) (spot, error) {
 	s, err := findList(doc, path)
-	if err != nil || index >= len(s.list) {
-		return nil, fmt.Errorf("%s has no entry %d: %w", domain.KeyName(path), index, err)
+	if err != nil {
+		return spot{}, err
+	}
+	if index >= len(s.list) {
+		return spot{}, fmt.Errorf("%s has no entry %d", domain.KeyName(path), index)
 	}
 	s.index = index
-	return remove(doc, s), nil
+	return s, nil
 }
 
 func findList(doc []byte, path []string) (spot, error) {

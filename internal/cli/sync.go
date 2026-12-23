@@ -17,7 +17,8 @@ func syncCmd() *cli.Command {
 			"In settings and MCP files that goes for each value you changed or took out.\n\n" +
 			"What runs something or loosens permissions (hooks, MCP servers, skills with scripts,\n" +
 			"some settings) is asked for one by one. The yes is for exactly that content and is\n" +
-			"kept on this machine only. --yes doesn't answer it: use --allow <item>.\n\n" +
+			"kept on this machine only. --yes doesn't answer it: use --allow <item>.\n" +
+			"Hooks go to Claude Code, Codex, Gemini CLI and Cursor. Who doesn't get one is said, with the reason.\n\n" +
 			"When two items set the same setting differently, neither is written until you say\n" +
 			"whose value counts, with --use. Your answer is kept on this machine. A value of your\n" +
 			"own that a setting replaces comes back when the item goes.",
@@ -30,8 +31,12 @@ func syncCmd() *cli.Command {
 			allowFlag(),
 			forceFlag(),
 			useFlag(),
+			jsonFlag(),
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
+			if cmd.Bool("json") && !cmd.Bool("dry-run") {
+				return errors.New("--json prints what a sync would do, so it needs --dry-run")
+			}
 			eng, err := newEngine(cmd)
 			if err != nil {
 				return err
@@ -39,7 +44,7 @@ func syncCmd() *cli.Command {
 			f := filterFromFlags(cmd, cmd.Args().Slice())
 			f.Use = cmd.StringSlice("use")
 			err = runSync(ctx, cmd, eng, f)
-			if err == nil {
+			if err == nil && !cmd.Bool("json") {
 				printNews(ctx, cmd)
 			}
 			return err
@@ -49,9 +54,17 @@ func syncCmd() *cli.Command {
 
 // runSync is shared by sync and install: plan, print, confirm, apply.
 func runSync(ctx context.Context, cmd *cli.Command, eng *engine.Engine, f engine.Filter) error {
+	f.Force = cmd.Bool("force")
 	plan, err := eng.Plan(ctx, f)
 	if err != nil {
 		return err
+	}
+	if cmd.Bool("json") {
+		plan.OverwriteConflicts = cmd.Bool("force")
+		if err := writeJSON(plan.Doc()); err != nil {
+			return err
+		}
+		return brokenError(plan)
 	}
 	left, err := applySync(ctx, cmd, eng, f, plan)
 	if err != nil {
@@ -80,6 +93,7 @@ func applySync(ctx context.Context, cmd *cli.Command, eng *engine.Engine, f engi
 	}
 	printBroken(plan)
 	printSkips(plan)
+	printNotFor(plan)
 	changes := plan.Changes()
 	if len(changes) == 0 {
 		if !cmd.Bool("dry-run") {
@@ -119,5 +133,8 @@ func applySync(ctx context.Context, cmd *cli.Command, eng *engine.Engine, f engi
 	}
 	printHeld(plan.Held)
 	say("Applied %d change(s).\n", n)
+	if n > 0 {
+		printTodos(plan.Todos()...)
+	}
 	return errors.Join(waitingError(cmd, plan, nil), undecidedError(cmd, plan)), nil
 }

@@ -113,7 +113,7 @@ func (m *Manager) look(ctx context.Context, ref domain.SourceRef, res *CheckResu
 	if err := m.classify(ctx, plan); err != nil {
 		return err
 	}
-	m.remember(plan)
+	m.remember(plan, res.NewerTag)
 	for _, sk := range plan.Added {
 		plan.LeftOut = append(plan.LeftOut, leftOut(sk, LeftOutNew))
 	}

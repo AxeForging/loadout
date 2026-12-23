@@ -5,12 +5,13 @@ import { api } from "../api";
 import { BrokenItems } from "../components/BrokenItems";
 import { PageHeader } from "../components/Layout";
 import { LoadError } from "../components/LoadError";
-import { StateBadge, stateOf, stateOrder } from "../components/StateBadge";
+import { StateBadge, needsAttention, stateOf, stateOrder } from "../components/StateBadge";
 import { Num } from "../components/motion";
 import { AddToStore } from "./Store";
 
 const segColor: Record<string, string> = {
   "in-sync": "var(--color-sync-dim)",
+  unrecorded: "var(--color-sync-dim)",
   missing: "var(--color-warn-dim)",
   "drifted-local": "var(--color-warn-dim)",
   "drifted-store": "var(--color-drift-dim)",
@@ -18,6 +19,7 @@ const segColor: Record<string, string> = {
 };
 const segEdge: Record<string, string> = {
   "in-sync": "var(--color-sync)",
+  unrecorded: "var(--color-sync)",
   missing: "var(--color-warn)",
   "drifted-local": "var(--color-warn)",
   "drifted-store": "var(--color-drift)",
@@ -35,7 +37,7 @@ export function Dashboard() {
   const installed = data.agents.filter((a) => a.installed);
   const present = stateOrder.filter((s) => (data.states[s] ?? 0) > 0);
   const total = present.reduce((n, s) => n + (data.states[s] ?? 0), 0);
-  const differing = total - (data.states["in-sync"] ?? 0);
+  const differing = present.filter(needsAttention).reduce((n, s) => n + (data.states[s] ?? 0), 0);
 
   return (
     <div>

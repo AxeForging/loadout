@@ -24,12 +24,18 @@ func makeUpstream2(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
+	firstCommit(t, dir)
+	return dir
+}
+
+// firstCommit makes a folder a repo with all that is in it.
+func firstCommit(t *testing.T, dir string) {
+	t.Helper()
 	gitIn(t, dir, "init", "-b", "main")
 	gitIn(t, dir, "config", "user.email", "t@example.com")
 	gitIn(t, dir, "config", "user.name", "t")
 	gitIn(t, dir, "add", "-A")
 	gitIn(t, dir, "commit", "-m", "initial")
-	return dir
 }
 
 func commitUpstreamSkill(t *testing.T, upstream, name, body, msg string) {

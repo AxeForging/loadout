@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/AxeForging/loadout/internal/adapter"
 	"github.com/AxeForging/loadout/internal/domain"
@@ -135,6 +136,15 @@ func (p *Plan) Allow(artifact string) {
 	p.allowed[artifact] = true
 }
 
+// Where names the agents an ask is about: a yes never goes further.
+func (a Ask) Where() string {
+	names := make([]string, len(a.Agents))
+	for i, id := range a.Agents {
+		names[i] = string(id)
+	}
+	return strings.Join(names, ", ")
+}
+
 // Asks lists what the plan would write and has no yes for.
 func (p *Plan) Asks() []Ask {
 	var out []Ask
@@ -156,6 +166,37 @@ func (p *Plan) Asks() []Ask {
 		a.Agents = append(a.Agents, it.Agent)
 		a.Again = a.Again || q.again
 		a.Review = addNotices(a.Review, p.notices(q.facts, it.Artifact), it.Agent)
+	}
+	// A new version of a script counts for all that start it.
+	for i, a := range out {
+		out[i].Review = p.together(a.Review)
+		for _, id := range p.alsoIn[a.Artifact.ID] {
+			if slices.Contains(a.Agents, adapter.HookAgents[id].Reads) && !slices.Contains(a.Agents, id) {
+				out[i].Agents = append(out[i].Agents, id)
+			}
+		}
+	}
+	return out
+}
+
+// together shows each script once. Its title also names an agent that starts it
+// in another's folder and has nothing to write itself.
+func (p *Plan) together(notices []review.Notice) []review.Notice {
+	out := review.Together(notices)
+	for _, n := range out {
+		for i := range n.Files {
+			f := &n.Files[i]
+			agents := f.Agents
+			if agents == nil {
+				agents = n.Agents
+			}
+			for _, id := range p.alsoIn[n.Artifact] {
+				if slices.Contains(agents, string(adapter.HookAgents[id].Reads)) && !slices.Contains(agents, string(id)) {
+					agents = append(slices.Clone(agents), string(id))
+					f.Agents = agents
+				}
+			}
+		}
 	}
 	return out
 }
@@ -184,7 +225,7 @@ func addNotices(to, notices []review.Notice, agent domain.AgentID) []review.Noti
 next:
 	for _, n := range notices {
 		for i := range to {
-			if to[i].Artifact == n.Artifact && to[i].Does == n.Does && to[i].What == n.What {
+			if to[i].Artifact == n.Artifact && to[i].Does == n.Does && to[i].What == n.What && review.SameFiles(to[i], n) {
 				to[i].Agents = append(to[i].Agents, string(agent))
 				continue next
 			}

@@ -1,10 +1,11 @@
 import { word } from "../word";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type Change, type Diff, type SyncPlan } from "../api";
+import { api, type Change, type Diff, type SyncPlan, type Todo } from "../api";
 import { BrokenItems } from "./BrokenItems";
 import { SettingChoices, SettingLines } from "./SettingChoices";
 import { Asks, WhatRuns, alarming, applying } from "./WhatRuns";
+import { NotForEveryone } from "./NotForEveryone";
 import { DiffView, type DiffLegend } from "./DiffView";
 
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
@@ -77,7 +78,7 @@ const READY = ["missing", "drifted-store"];
 export function SyncDock() {
   const queryClient = useQueryClient();
   const [plan, setPlan] = useState<SyncPlan | null>(null);
-  const [done, setDone] = useState<{ written: number; kept: number; replaced: number; held: Change[]; waiting: string[] } | null>(null);
+  const [done, setDone] = useState<{ written: number; kept: number; replaced: number; held: Change[]; waiting: string[]; todos: Todo[] } | null>(null);
   const [overwrite, setOverwrite] = useState(false);
   // The items that run something and got their own yes, for this plan only.
   const [allowed, setAllowed] = useState<string[]>([]);
@@ -119,6 +120,7 @@ export function SyncDock() {
         replaced: vars.overwriteConflicts ? mine.filter((c) => !wasHeld(c)).length : 0,
         held,
         waiting: (res.waiting ?? []).map((a) => a.artifact),
+        todos: res.todos ?? [],
       });
       setPlan(null);
       setOpenRow(null);
@@ -313,6 +315,11 @@ export function SyncDock() {
                 <code className="font-mono text-xs text-ink">loadout restore</code> in a terminal brings
                 it back.
               </p>
+              {done.todos.map((t) => (
+                <p key={t.agent} role="alert" className="mt-2 text-sm leading-relaxed text-warn">
+                  Left to do: {t.text}
+                </p>
+              ))}
               </div>
               <button type="button" onClick={() => setDone(null)} className="btn-ghost flex-none !px-2.5 !py-1 text-xs">
                 Dismiss
@@ -351,6 +358,7 @@ export function SyncDock() {
                 <Asks asks={asks} allowed={allowed} onChange={setAllowed} />
                 <WhatRuns notices={notices} />
                 <BrokenItems items={plan.broken} />
+                <NotForEveryone items={plan.notFor ?? []} />
                 {kept.length > 0 ? (
                   <div>
                     <h3 className={`font-mono text-xs uppercase tracking-[0.14em] ${overwrite ? "text-danger" : "text-sync"}`}>

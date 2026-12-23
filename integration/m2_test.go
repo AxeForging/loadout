@@ -101,23 +101,12 @@ func TestAdd_AdoptsNativeSkillIntoStore(t *testing.T) {
 	e.mustRun("init")
 
 	native := filepath.Join(e.home, ".claude", "skills", "imported")
-	if err := os.MkdirAll(native, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(native, "SKILL.md"), []byte("---\nname: imported\ndescription: adopted skill\n---\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	out := e.mustRun("add", native)
-	if !strings.Contains(out, `Adopted skill "imported"`) {
-		t.Fatalf("add output:\n%s", out)
-	}
-
-	// The claude copy is already identical → in-sync for claude-code.
-	out = e.mustRun("status", "imported", "--agent", "claude-code")
-	if !strings.Contains(out, "in-sync") {
-		t.Fatalf("adopted skill should be in-sync on its source agent:\n%s", out)
-	}
+	mustWrite(t, filepath.Join(native, "SKILL.md"), "---\nname: imported\ndescription: adopted skill\n---\n")
+	wantContains(t, e.mustRun("add", native), `Adopted skill "imported"`)
+	// The claude copy is already identical, but loadout didn't put it there.
+	wantContains(t, e.mustRun("status", "imported", "--agent", "claude-code"), "unrecorded")
+	e.mustRun("sync", "--yes", "--agent", "claude-code")
+	wantContains(t, e.mustRun("status", "imported", "--agent", "claude-code"), "in-sync")
 }
 
 func TestDoctor_HealthyThenDetectsBrokenStoreAndBlocks(t *testing.T) {

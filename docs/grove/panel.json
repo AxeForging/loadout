@@ -1,0 +1,286 @@
+{
+  "blocks": [
+    {
+      "tabs": [
+        {
+          "blocks": [
+            {
+              "actions": [
+                {
+                  "id": "check"
+                }
+              ],
+              "text": "Last checked today at 09:14. This panel shows what loadout wrote down then; it doesn't ask the repos itself.",
+              "tone": "info",
+              "type": "notice"
+            },
+            {
+              "rows": [
+                {
+                  "actions": [
+                    {
+                      "id": "update",
+                      "values": {
+                        "source": "team-skills"
+                      }
+                    },
+                    {
+                      "id": "previous",
+                      "values": {
+                        "source": "team-skills"
+                      }
+                    }
+                  ],
+                  "badge": {
+                    "text": "update ready",
+                    "tone": "warn"
+                  },
+                  "detail": "https://github.com/acme/team-skills · the default branch · at 1111111111 · 2 items · 1 update",
+                  "title": "team-skills"
+                },
+                {
+                  "actions": [
+                    {
+                      "id": "unpin",
+                      "values": {
+                        "source": "house-rules"
+                      }
+                    }
+                  ],
+                  "badge": {
+                    "text": "held",
+                    "tone": "info"
+                  },
+                  "detail": "https://github.com/acme/house-rules · held at v1.2.0 · v1.3.0 is available · 1 item",
+                  "title": "house-rules"
+                },
+                {
+                  "actions": [],
+                  "badge": {
+                    "text": "up to date",
+                    "tone": "ok"
+                  },
+                  "detail": "git@example.com:me/notes.git · the default branch · at 2222222222 · 1 item",
+                  "title": "notes"
+                },
+                {
+                  "actions": [],
+                  "badge": {
+                    "text": "could not be reached",
+                    "tone": "error"
+                  },
+                  "detail": "https://github.com/acme/old-kit · the default branch · at 3333333333 · 1 item",
+                  "title": "old-kit"
+                }
+              ],
+              "title": "Repos you follow",
+              "type": "list"
+            },
+            {
+              "actions": [
+                {
+                  "id": "update-all"
+                }
+              ],
+              "type": "buttons"
+            },
+            {
+              "blocks": [
+                {
+                  "action": "pin",
+                  "defaults": {
+                    "source": "team-skills"
+                  },
+                  "options": {
+                    "source": [
+                      "team-skills",
+                      "house-rules",
+                      "notes",
+                      "old-kit"
+                    ]
+                  },
+                  "type": "form"
+                }
+              ],
+              "folded": true,
+              "title": "Stay on a version, or go back to one",
+              "type": "section"
+            }
+          ],
+          "title": "Sources"
+        },
+        {
+          "blocks": [
+            {
+              "rows": [
+                {
+                  "name": "Store",
+                  "value": "~/.local/share/loadout/store"
+                },
+                {
+                  "name": "Agents",
+                  "value": "claude-code, codex"
+                },
+                {
+                  "name": "To install or update",
+                  "value": "4"
+                },
+                {
+                  "name": "Edited by hand, kept",
+                  "value": "1"
+                }
+              ],
+              "type": "facts"
+            },
+            {
+              "columns": [
+                {
+                  "kind": "text",
+                  "title": "Item"
+                },
+                {
+                  "kind": "text",
+                  "title": "Kind"
+                },
+                {
+                  "kind": "text",
+                  "title": "Agent"
+                },
+                {
+                  "kind": "text",
+                  "title": "State"
+                }
+              ],
+              "rows": [
+                [
+                  "commit-style",
+                  "skill",
+                  "claude-code",
+                  {
+                    "text": "update ready",
+                    "tone": "warn"
+                  }
+                ],
+                [
+                  "commit-style",
+                  "skill",
+                  "codex",
+                  {
+                    "text": "update ready",
+                    "tone": "warn"
+                  }
+                ],
+                [
+                  "release-notes",
+                  "command",
+                  "claude-code",
+                  {
+                    "text": "new",
+                    "tone": "warn"
+                  }
+                ],
+                [
+                  "release-notes",
+                  "command",
+                  "codex",
+                  {
+                    "text": "new",
+                    "tone": "warn"
+                  }
+                ],
+                [
+                  "review-checklist",
+                  "skill",
+                  "claude-code",
+                  {
+                    "text": "yours is kept",
+                    "tone": "info"
+                  }
+                ],
+                [
+                  "naming",
+                  "skill",
+                  "claude-code",
+                  {
+                    "text": "up to date",
+                    "tone": "ok"
+                  }
+                ],
+                [
+                  "naming",
+                  "skill",
+                  "codex",
+                  {
+                    "text": "up to date",
+                    "tone": "ok"
+                  }
+                ],
+                [
+                  "note-taking",
+                  "skill",
+                  "claude-code",
+                  {
+                    "text": "up to date",
+                    "tone": "ok"
+                  }
+                ],
+                [
+                  "note-taking",
+                  "skill",
+                  "codex",
+                  {
+                    "text": "up to date",
+                    "tone": "ok"
+                  }
+                ],
+                [
+                  "old-habits",
+                  "skill",
+                  "claude-code",
+                  {
+                    "text": "up to date",
+                    "tone": "ok"
+                  }
+                ],
+                [
+                  "old-habits",
+                  "skill",
+                  "codex",
+                  {
+                    "text": "up to date",
+                    "tone": "ok"
+                  }
+                ],
+                [
+                  "review-checklist",
+                  "skill",
+                  "codex",
+                  {
+                    "text": "up to date",
+                    "tone": "ok"
+                  }
+                ]
+              ],
+              "title": "What a sync would do",
+              "type": "table"
+            },
+            {
+              "actions": [
+                {
+                  "id": "sync-plan"
+                },
+                {
+                  "id": "sync"
+                }
+              ],
+              "type": "buttons"
+            }
+          ],
+          "title": "Sync"
+        }
+      ],
+      "type": "tabs"
+    }
+  ],
+  "format": 1
+}

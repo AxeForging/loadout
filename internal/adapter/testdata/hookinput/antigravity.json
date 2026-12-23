@@ -1,0 +1,207 @@
+{
+  "agent": "antigravity",
+  "version": "1.6.2",
+  "from": "run",
+  "events": {
+    "prompt-submit": [
+      {
+        "artifactDirectoryPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000",
+        "conversationId": "00000000-0000-0000-0000-000000000000",
+        "cwd": "/home/you/work",
+        "hookEventName": "PreInvocation",
+        "initialNumSteps": 1,
+        "invocationNum": 0,
+        "lastUserInput": "say done",
+        "modelName": "gemini-4-neon-high",
+        "rootConversationId": "00000000-0000-0000-0000-000000000000",
+        "transcriptPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000/.system_generated/logs/transcript_full.jsonl",
+        "workspacePaths": [
+          "/home/you/work"
+        ]
+      },
+      {
+        "artifactDirectoryPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000",
+        "conversationId": "00000000-0000-0000-0000-000000000000",
+        "cwd": "/home/you/work",
+        "hookEventName": "PreInvocation",
+        "initialNumSteps": 3,
+        "invocationNum": 1,
+        "lastUserInput": "say done",
+        "modelName": "gemini-4-neon-high",
+        "rootConversationId": "00000000-0000-0000-0000-000000000000",
+        "transcriptPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000/.system_generated/logs/transcript_full.jsonl",
+        "workspacePaths": [
+          "/home/you/work"
+        ]
+      }
+    ],
+    "pre-tool": [
+      {
+        "artifactDirectoryPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000",
+        "conversationId": "00000000-0000-0000-0000-000000000000",
+        "cwd": "/home/you/work",
+        "hookEventName": "PreToolUse",
+        "lastUserInput": "say done",
+        "modelName": "gemini-4-neon-high",
+        "rootConversationId": "00000000-0000-0000-0000-000000000000",
+        "stepIdx": 2,
+        "toolCall": {
+          "args": {
+            "CommandLine": "echo hi >> /home/you/work/ran.txt",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "x"
+          },
+          "id": "call_1",
+          "name": "run_command"
+        },
+        "transcriptPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000/.system_generated/logs/transcript_full.jsonl",
+        "workspacePaths": [
+          "/home/you/work"
+        ]
+      },
+      {
+        "artifactDirectoryPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000",
+        "conversationId": "00000000-0000-0000-0000-000000000000",
+        "cwd": "/home/you/work",
+        "hookEventName": "PreToolUse",
+        "lastUserInput": "say done",
+        "modelName": "gemini-4-neon-high",
+        "rootConversationId": "00000000-0000-0000-0000-000000000000",
+        "stepIdx": 4,
+        "toolCall": {
+          "args": {
+            "Content": "one\n",
+            "Overwrite": false,
+            "Path": "/home/you/work/new.txt"
+          },
+          "id": "call_2",
+          "name": "write_file"
+        },
+        "transcriptPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000/.system_generated/logs/transcript_full.jsonl",
+        "workspacePaths": [
+          "/home/you/work"
+        ]
+      },
+      {
+        "artifactDirectoryPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000",
+        "conversationId": "00000000-0000-0000-0000-000000000000",
+        "cwd": "/home/you/work",
+        "hookEventName": "PreToolUse",
+        "lastUserInput": "say done",
+        "modelName": "gemini-4-neon-high",
+        "rootConversationId": "00000000-0000-0000-0000-000000000000",
+        "stepIdx": 6,
+        "toolCall": {
+          "args": {
+            "Path": "/home/you/work/new.txt",
+            "Replacement": "two",
+            "Target": "one"
+          },
+          "id": "call_3",
+          "name": "edit_file"
+        },
+        "transcriptPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000/.system_generated/logs/transcript_full.jsonl",
+        "workspacePaths": [
+          "/home/you/work"
+        ]
+      }
+    ],
+    "post-tool": [
+      {
+        "artifactDirectoryPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000",
+        "conversationId": "00000000-0000-0000-0000-000000000000",
+        "cwd": "/home/you/work",
+        "error": "",
+        "hookEventName": "PostToolUse",
+        "lastUserInput": "say done",
+        "modelName": "gemini-4-neon-high",
+        "result": "Command exited with code 0.\n\nNo output from the command.",
+        "rootConversationId": "00000000-0000-0000-0000-000000000000",
+        "stepIdx": 2,
+        "toolCall": {
+          "args": {
+            "CommandLine": "echo hi >> /home/you/work/ran.txt",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "x"
+          },
+          "id": "call_1",
+          "name": "run_command"
+        },
+        "transcriptPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000/.system_generated/logs/transcript_full.jsonl",
+        "workspacePaths": [
+          "/home/you/work"
+        ]
+      },
+      {
+        "artifactDirectoryPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000",
+        "conversationId": "00000000-0000-0000-0000-000000000000",
+        "cwd": "/home/you/work",
+        "error": "",
+        "hookEventName": "PostToolUse",
+        "lastUserInput": "say done",
+        "modelName": "gemini-4-neon-high",
+        "result": "Created file.",
+        "rootConversationId": "00000000-0000-0000-0000-000000000000",
+        "stepIdx": 4,
+        "toolCall": {
+          "args": {
+            "Content": "one\n",
+            "Overwrite": false,
+            "Path": "/home/you/work/new.txt"
+          },
+          "id": "call_2",
+          "name": "write_file"
+        },
+        "transcriptPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000/.system_generated/logs/transcript_full.jsonl",
+        "workspacePaths": [
+          "/home/you/work"
+        ]
+      },
+      {
+        "artifactDirectoryPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000",
+        "conversationId": "00000000-0000-0000-0000-000000000000",
+        "cwd": "/home/you/work",
+        "error": "",
+        "hookEventName": "PostToolUse",
+        "lastUserInput": "say done",
+        "modelName": "gemini-4-neon-high",
+        "result": "Made 1 replacement in /home/you/work/new.txt starting at line 1 (+1/-1 lines).",
+        "rootConversationId": "00000000-0000-0000-0000-000000000000",
+        "stepIdx": 6,
+        "toolCall": {
+          "args": {
+            "Path": "/home/you/work/new.txt",
+            "Replacement": "two",
+            "Target": "one"
+          },
+          "id": "call_3",
+          "name": "edit_file"
+        },
+        "transcriptPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000/.system_generated/logs/transcript_full.jsonl",
+        "workspacePaths": [
+          "/home/you/work"
+        ]
+      }
+    ],
+    "stop": [
+      {
+        "artifactDirectoryPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000",
+        "continuationActive": false,
+        "conversationId": "00000000-0000-0000-0000-000000000000",
+        "cwd": "/home/you/work",
+        "error": "",
+        "executionNum": 0,
+        "fullyIdle": true,
+        "hookEventName": "Stop",
+        "lastUserInput": "say done",
+        "modelName": "gemini-4-neon-high",
+        "rootConversationId": "00000000-0000-0000-0000-000000000000",
+        "terminationReason": "NO_TOOL_CALL",
+        "transcriptPath": "/home/you/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000/.system_generated/logs/transcript_full.jsonl",
+        "workspacePaths": [
+          "/home/you/work"
+        ]
+      }
+    ]
+  }
+}

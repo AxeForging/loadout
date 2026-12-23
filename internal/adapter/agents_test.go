@@ -51,8 +51,8 @@ func TestCodex_RendersSkillInstructionAndCommandAsSkill(t *testing.T) {
 		t.Errorf("command→skill lost description:\n%s", cmdT[0].Content)
 	}
 
-	if a.Supports(domain.KindHook) || a.Supports(domain.KindSettings) {
-		t.Error("codex must not support hooks or settings yet")
+	if a.Supports(domain.KindSettings) {
+		t.Error("codex must not support settings yet")
 	}
 }
 
@@ -112,7 +112,7 @@ func TestAntigravity_DetectRequiresAntigravityCLIDir(t *testing.T) {
 	}
 }
 
-func TestCursor_RendersSkillsAndCommandsOnly(t *testing.T) {
+func TestCursor_RendersSkillsAndCommands(t *testing.T) {
 	a := cursor.New()
 	skill, err := a.Render(domain.Artifact{ID: "demo", Kind: domain.KindSkill}, skillContent())
 	if err != nil || skill[0].RelPath != "skills/demo/SKILL.md" {

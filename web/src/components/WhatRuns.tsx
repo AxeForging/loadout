@@ -60,7 +60,7 @@ export function Asks({ asks, allowed, onChange }: { asks: Ask[]; allowed: string
                 className="mt-0.5 h-4 w-4 flex-none"
               />
               <span className="min-w-0 break-words">
-                Install {a.kind} <span className="font-medium">{a.artifact}</span>
+                Install {a.kind} <span className="font-medium">{a.artifact}</span> in {a.agents.join(", ")}
                 {a.again ? <>{" "}<span className="text-warn">— changed since your last yes</span></> : null}
               </span>
             </label>

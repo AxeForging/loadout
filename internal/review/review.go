@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
 	"reflect"
 	"regexp"
@@ -256,12 +257,40 @@ func loadedByItself(name string) bool {
 
 var (
 	blockNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	// plainWordRe is a name that every shell takes as one plain word, and nameRe one
+	// that is fine for a file.
+	plainWordRe = regexp.MustCompile(`^[\p{L}\p{M}\p{N}._+@-]+$`)
+	nameRe      = regexp.MustCompile(`^[\p{L}\p{M}\p{N}._+@ -]+$`)
+	noWords     = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 	ownMarkRe   = regexp.MustCompile(`<!--\s*loadout:(begin|end)[^\n>]*>?`)
 )
+
+// CheckName refuses a name that could do harm where it ends up: in a path, a
+// command or the mark around an instruction.
+func CheckName(a domain.Artifact) error {
+	fine, may := nameRe, "letters, digits, spaces and . _ + @ -"
+	switch a.Kind {
+	case domain.KindHook: // part of a command
+		fine, may = plainWordRe, "letters, digits and . _ + @ -"
+	case domain.KindInstruction:
+		fine, may = blockNameRe, "the letters a to z, digits and . _ -"
+	}
+	if fine.MatchString(a.ID) {
+		return nil
+	}
+	better := strings.Trim(noWords.ReplaceAllString(a.ID, "-"), "-.")
+	if better == "" {
+		better = "my-" + string(a.Kind)
+	}
+	return fmt.Errorf("%s %q can't have this name: only %s are safe there — rename it in loadout.yaml, for example to id: %s", a.Kind, a.ID, may, better)
+}
 
 // Check refuses content that must not get into the store or an agent whatever
 // a person answers: they would agree to something else than they see.
 func Check(a domain.Artifact, c domain.Content) error {
+	if err := CheckName(a); err != nil {
+		return err
+	}
 	spelled := map[string]string{}
 	for _, name := range sortedKeys(c.Files) {
 		if other, taken := spelled[strings.ToLower(name)]; taken {
@@ -271,9 +300,6 @@ func Check(a domain.Artifact, c domain.Content) error {
 	}
 	switch a.Kind {
 	case domain.KindInstruction:
-		if !blockNameRe.MatchString(a.ID) {
-			return fmt.Errorf("instruction %q can't be marked in a shared file under this name — rename it to lowercase letters, digits and dashes", a.ID)
-		}
 		for _, raw := range c.Files {
 			if m := ownMarkRe.Find(raw); m != nil {
 				return fmt.Errorf("instruction %q has loadout's own mark %q in its text, so loadout couldn't tell where it ends — take that line out", a.ID, m)
@@ -443,6 +469,9 @@ func Change(now, before []byte) Facts {
 func document(doc map[string]any) Facts {
 	var out Facts
 	for _, key := range sortedKeys(doc) {
+		if _, number := doc[key].(float64); key == "version" && number && doc["hooks"] != nil {
+			continue // of the format of Cursor's hooks
+		}
 		out = append(out, setting(key, doc[key])...)
 	}
 	return out
@@ -559,7 +588,7 @@ func setting(at string, value any) Facts {
 }
 
 // hooks reads Claude Code's shape, {event: [{matcher, hooks: [{command}]}]},
-// and shows anything else as it is. Any hook may be a guard, so one that goes
+// and Cursor's, {event: [{matcher, command}]}, and shows anything else as it is. Any hook may be a guard, so one that goes
 // away is said too.
 func hooks(events map[string]any) Facts {
 	var out Facts
@@ -580,6 +609,12 @@ func hooks(events map[string]any) Facts {
 			list, isList := entry["hooks"].([]any)
 			matcher, isText := entry["matcher"].(string)
 			_, has := entry["matcher"]
+			if _, flat := entry["command"].(string); flat && !isList && isText == has {
+				entry = maps.Clone(entry)
+				delete(entry, "matcher")
+				add(event, matcher, entry)
+				continue
+			}
 			if known := len(entry) == 1 || len(entry) == 2 && has; !isList || !known || has && !isText {
 				add(event, "", e)
 				continue

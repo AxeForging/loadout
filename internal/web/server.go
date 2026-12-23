@@ -264,19 +264,6 @@ func reviewJSON(notices []review.Notice) []review.Notice {
 	return append([]review.Notice{}, notices...)
 }
 
-// brokenJSON names the artifacts the plan left out because their files in the
-// store can't be used.
-func brokenJSON(p *engine.Plan) []map[string]any {
-	out := make([]map[string]any, 0, len(p.Broken))
-	for _, b := range p.Broken {
-		out = append(out, map[string]any{
-			"artifact": b.Artifact.ID, "kind": b.Artifact.Kind, "reason": b.Reason, "agent": b.Agent, "file": b.Place,
-			"active": append([]engine.ActiveCopy{}, b.Active...),
-		})
-	}
-	return out
-}
-
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	rows, plan, err := s.opts.Engine.Status(r.Context(), engine.Filter{})
 	if err != nil {
@@ -298,7 +285,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"conflicts": len(plan.Conflicts()),
 		"undecided": len(plan.Undecided()),
 		"states":    states,
-		"broken":    brokenJSON(plan),
+		"broken":    plan.BrokenDocs(),
 	})
 }
 
@@ -319,11 +306,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		out = append(out, statusRowJSON{Artifact: row.Artifact, Kind: string(row.Kind), Agent: string(row.Agent), State: string(row.State)})
 	}
-	skips := make([]map[string]string, 0, len(plan.Skips))
-	for _, sk := range plan.Skips {
-		skips = append(skips, map[string]string{"agent": string(sk.Agent), "reason": sk.Reason})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"rows": out, "skips": skips, "broken": brokenJSON(plan)})
+	writeJSON(w, http.StatusOK, map[string]any{"rows": out, "skips": plan.SkipDocs(), "broken": plan.BrokenDocs()})
 }
 
 func (s *Server) handleArtifacts(w http.ResponseWriter, r *http.Request) {
@@ -579,12 +562,12 @@ func (s *Server) handleSourcesKeepBack(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	commit, err := s.opts.Sources.KeepBack(ctx, req.Source, req.Items)
+	refused, err := s.opts.Sources.KeepBack(ctx, req.Source, req.Items)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"commit": commit})
+	writeJSON(w, http.StatusOK, map[string]string{"commit": refused.Commit})
 }
 
 func (s *Server) handleSourcesUpdateApply(w http.ResponseWriter, r *http.Request) {
@@ -642,23 +625,6 @@ func emptyIfNil(in []string) []string {
 
 // ---- two-phase sync ----
 
-type changeJSON struct {
-	Op       string `json:"op"`
-	Agent    string `json:"agent"`
-	Artifact string `json:"artifact"`
-	RelPath  string `json:"relPath"`
-	Reason   string `json:"reason,omitempty"`
-	// ChangedKeys names the settings a merge would change (see engine.Item).
-	ChangedKeys []string `json:"changedKeys,omitempty"`
-	// Settings are those keys with their old and new value, for a settings item.
-	Settings []engine.SettingChange `json:"settings,omitempty"`
-	Notes    []string               `json:"notes,omitempty"`
-}
-
-func newChangeJSON(op string, it engine.Item) changeJSON {
-	return changeJSON{Op: op, Agent: string(it.Agent), Artifact: it.Artifact.ID, RelPath: it.RelPath, ChangedKeys: it.ChangedKeys, Settings: it.Settings(), Notes: it.Notes}
-}
-
 func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Agents    []string `json:"agents"`
@@ -687,54 +653,10 @@ func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 	s.plans[token] = pendingPlan{plan: plan, created: time.Now()}
 	s.mu.Unlock()
 
-	changes := make([]changeJSON, 0)
-	for _, it := range plan.Changes() {
-		changes = append(changes, newChangeJSON(string(it.Op), it))
-	}
-	conflicts := make([]changeJSON, 0)
-	for _, it := range plan.Conflicts() {
-		op := "conflict"
-		if it.LocalEdit {
-			op = "overwrite-local"
-		}
-		conflicts = append(conflicts, newChangeJSON(op, it))
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"token": token, "changes": changes, "conflicts": conflicts, "broken": brokenJSON(plan), "review": reviewJSON(plan.Review()), "asks": planAsks(plan), "settings": list(plan.Clashes)})
-}
-
-// askJSON is an item that needs a yes of its own.
-type askJSON struct {
-	Artifact string           `json:"artifact"`
-	Kind     string           `json:"kind"`
-	Agents   []domain.AgentID `json:"agents"`
-	// Again: it had a yes, and changed since.
-	Again  bool            `json:"again"`
-	Review []review.Notice `json:"review"`
-	// OnlyIfReplaced: it is only written when files of the person are replaced.
-	OnlyIfReplaced bool `json:"onlyIfReplaced,omitempty"`
-}
-
-func asksJSON(asks []engine.Ask) []askJSON {
-	out := make([]askJSON, 0, len(asks))
-	for _, a := range asks {
-		out = append(out, askJSON{Artifact: a.Artifact.ID, Kind: string(a.Artifact.Kind), Agents: a.Agents, Again: a.Again, Review: reviewJSON(a.Review)})
-	}
-	return out
-}
-
-// planAsks lists the plan's asks, also those that only come up when the
-// person's own files are replaced.
-func planAsks(p *engine.Plan) []askJSON {
-	out := asksJSON(p.Asks())
-	forced := *p
-	forced.OverwriteConflicts = true
-	for _, a := range asksJSON(forced.Asks()) {
-		if !slices.ContainsFunc(out, func(o askJSON) bool { return o.Artifact == a.Artifact }) {
-			a.OnlyIfReplaced = true
-			out = append(out, a)
-		}
-	}
-	return out
+	writeJSON(w, http.StatusOK, struct {
+		Token string `json:"token"`
+		engine.PlanDoc
+	}{token, plan.Doc()})
 }
 
 func (s *Server) handleSyncApply(w http.ResponseWriter, r *http.Request) {
@@ -763,11 +685,11 @@ func (s *Server) handleSyncApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Targets that changed after the reviewed plan was made are left alone.
-	held := make([]changeJSON, 0)
+	held := make([]engine.ChangeDoc, 0)
 	for _, h := range pending.plan.Held {
-		held = append(held, changeJSON{Op: "held", Agent: string(h.Item.Agent), Artifact: h.Item.Artifact.ID, RelPath: h.Item.RelPath, Reason: h.Reason})
+		held = append(held, engine.ChangeDoc{Op: "held", Agent: string(h.Item.Agent), Artifact: h.Item.Artifact.ID, RelPath: h.Item.RelPath, Reason: h.Reason})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"applied": n, "held": held, "waiting": asksJSON(pending.plan.Waiting)})
+	writeJSON(w, http.StatusOK, map[string]any{"applied": n, "held": held, "waiting": engine.AskDocs(pending.plan.Waiting), "todos": list(pending.plan.Todos())})
 }
 
 func stale(created time.Time) bool { return time.Since(created) > 10*time.Minute }

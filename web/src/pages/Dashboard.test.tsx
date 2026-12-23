@@ -82,6 +82,14 @@ describe("Dashboard", () => {
     expect(await screen.findByText("Every agent has exactly what is in your store.")).toBeInTheDocument();
   });
 
+  it("shows what is there without a record, and that nothing differs", async () => {
+    vi.mocked(api.overview).mockResolvedValue({ ...base, pending: 0, conflicts: 0, states: { "in-sync": 8, unrecorded: 2 } });
+    renderAt(Dashboard);
+
+    expect(await screen.findByRole("link", { name: /2\s*▣?\s*already there/ })).toHaveAttribute("href", "/agents?state=unrecorded");
+    expect(screen.getByText("Every agent has exactly what is in your store.")).toBeInTheDocument();
+  });
+
   it("a first run explains the store and lists the ways to fill it", async () => {
     vi.mocked(api.overview).mockResolvedValue({
       ...base,

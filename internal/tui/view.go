@@ -57,6 +57,7 @@ var (
 
 	stateStyles = map[domain.SyncState]style{
 		domain.StateInSync:       {lipgloss.NewStyle().Foreground(lipgloss.Color("42"))},
+		domain.StateUnrecorded:   {lipgloss.NewStyle().Foreground(lipgloss.Color("42"))},
 		domain.StateMissing:      {lipgloss.NewStyle().Foreground(lipgloss.Color("214"))},
 		domain.StateDriftedLocal: {lipgloss.NewStyle().Foreground(lipgloss.Color("214"))},
 		domain.StateDriftedStore: {lipgloss.NewStyle().Foreground(lipgloss.Color("39"))},
@@ -157,7 +158,7 @@ func (m *Model) renderOverview() screen {
 		if a.Installed {
 			c := counts[a.ID]
 			parts := []screen{}
-			for _, s := range []domain.SyncState{domain.StateInSync, domain.StateMissing, domain.StateDriftedLocal, domain.StateDriftedStore, domain.StateConflict} {
+			for _, s := range []domain.SyncState{domain.StateInSync, domain.StateUnrecorded, domain.StateMissing, domain.StateDriftedLocal, domain.StateDriftedStore, domain.StateConflict} {
 				if c[s] > 0 {
 					parts = append(parts, stateStyles[s].Render(fmt.Sprintf("%d %s", c[s], s)))
 				}
@@ -299,7 +300,10 @@ func (m *Model) renderLog() screen {
 	if len(m.logLines) == 0 {
 		return " " + styleDim.Render("no activity yet this session")
 	}
-	visible := m.logLines
+	var visible []screen
+	for _, line := range m.logLines {
+		visible = append(visible, m.wrap(line)...)
+	}
 	maxLines := m.height - 6
 	if maxLines > 0 && len(visible) > maxLines {
 		visible = visible[len(visible)-maxLines:]
@@ -347,6 +351,19 @@ func (m *Model) confirmLines() []screen {
 		lines = append(lines, fileLines(n.Files)...)
 	}
 	lines = append(lines, others...)
+	about := ""
+	if m.askAt >= 0 {
+		about = m.asks[m.askAt].Artifact.ID
+	}
+	for _, line := range m.plan.NotFor(about) {
+		lines = append(lines, sprintf("~ %s", line))
+	}
+	for _, n := range m.plan.NotForDocs() {
+		if n.Active && (about == "" || about == n.Artifact) {
+			lines = append(lines, sprintf("! hook %s: the copy installed before is still active there (%s). To take it out everywhere, then sync again:", n.Artifact, n.Agent),
+				sprintf("  loadout rm --keep-store %s", safetext.Word(n.Artifact)))
+		}
+	}
 	if len(lines) > 0 {
 		lines = append(lines, "")
 	}
@@ -371,7 +388,7 @@ func fileLines(files []review.File) []screen {
 	var out []screen
 	for _, f := range files {
 		if f.Text == "" {
-			out = append(out, sprintf("  %s: not shown here (%d lines, %d bytes). Read it first: %s", f.Name, f.Lines, f.Bytes, f.Path))
+			out = append(out, sprintf("  %s: not shown here (%d lines, %d bytes). Read it first: %s", f.Title(), f.Lines, f.Bytes, f.Path))
 			continue
 		}
 		out = append(out, sprintf("  %s:", f.Title()))
@@ -385,40 +402,59 @@ func fileLines(files []review.File) []screen {
 func (m *Model) renderConfirm() screen {
 	rows, end := m.confirmRows()
 	from := min(m.confirmOffset, end) // the window may have grown
-	hint := screen("y apply · n cancel")
+	head, hint := m.confirmTexts()
+	if from < end {
+		hint = scrollHint(end - from)
+	}
+	text := slices.Concat(m.wrap(head), []screen{""}, rows[from:min(len(rows), from+m.confirmHeight())], []screen{""}, m.wrap(hint))
+	box := styleModal.Render(string(join(text, "\n")))
+	return screen(lipgloss.Place(m.width, m.height-4, lipgloss.Center, lipgloss.Center, box))
+}
+
+// confirmTexts are the question and the keys that answer it.
+func (m *Model) confirmTexts() (head, hint screen) {
+	hint = "y apply · n cancel"
 	question := sprintf("Apply %d change(s)?", m.restCount())
 	if m.askAt < 0 && len(m.asks) > 0 {
 		hint = sprintf("y yes, then %d question(s) about what runs or loosens something · n cancel", len(m.asks))
 	}
 	if m.askAt >= 0 {
 		a := m.asks[m.askAt]
-		question = sprintf("Install %s %s?", a.Artifact.Kind, a.Artifact.ID)
+		question = sprintf("Install %s %s in %s?", a.Artifact.Kind, a.Artifact.ID, a.Where())
 		if a.Again {
 			question += " It changed since your last yes."
 		}
 		hint = "y yes · n leave it out · esc cancel all"
 	}
-	if from < end {
-		hint = sprintf("j/k scroll — %d more line(s) to see before you can say yes · n no", end-from)
+	return styleTitle.Render(string(question)), hint
+}
+
+func scrollHint(left int) screen {
+	return sprintf("j/k scroll — %d more line(s) to see before you can say yes · n no", left)
+}
+
+// wrap breaks a line to the width of the review, so that nothing runs off the
+// screen's edge.
+func (m *Model) wrap(line screen) []screen {
+	var rows []screen
+	for _, row := range strings.Split(lipgloss.NewStyle().Width(max(20, m.width-10)).Render(string(line)), "\n") {
+		rows = append(rows, screen(row))
 	}
-	head := styleTitle.Render(string(question))
-	body := join(rows[from:min(len(rows), from+m.confirmHeight())], "\n")
-	box := styleModal.Render(string(head + "\n\n" + body + "\n\n" + hint))
-	return screen(lipgloss.Place(m.width, m.height-4, lipgloss.Center, lipgloss.Center, box))
+	return rows
 }
 
 // confirmHeight is how many rows of the review fit: the screen without tabs,
-// footer, the box and its own title and hint.
-func (m *Model) confirmHeight() int { return max(3, m.height-14) }
+// footer, the box and its own question and hint.
+func (m *Model) confirmHeight() int {
+	head, hint := m.confirmTexts()
+	return max(3, m.height-12-len(m.wrap(head))-max(len(m.wrap(hint)), len(m.wrap(scrollHint(99999)))))
+}
 
-// confirmRows wraps the review to the screen, so that nothing runs off its
-// edge, and returns the offset at which its last row is visible.
+// confirmRows is the wrapped review, and the offset at which its last row is
+// visible.
 func (m *Model) confirmRows() (rows []screen, end int) {
-	wrap := lipgloss.NewStyle().Width(max(20, m.width-10))
 	for _, line := range m.confirmLines() {
-		for _, row := range strings.Split(wrap.Render(string(line)), "\n") {
-			rows = append(rows, screen(row))
-		}
+		rows = append(rows, m.wrap(line)...)
 	}
 	return rows, max(0, len(rows)-m.confirmHeight())
 }

@@ -1,9 +1,9 @@
 // Package codex adapts canonical artifacts to Codex CLI's home layout:
 // skills under ~/.codex/skills/ and instructions as a managed block in
 // ~/.codex/AGENTS.md. Commands render as skills because Codex's native
-// custom prompts are deprecated in favor of skills. Hooks and config.toml
-// settings are not supported (a TOML rewrite would destroy user comments —
-// see ROADMAP "Open questions").
+// custom prompts are deprecated in favor of skills. Hooks go into hooks.json.
+// config.toml settings are not supported (a TOML rewrite would destroy user
+// comments — see ROADMAP "Open questions").
 package codex
 
 import (
@@ -33,14 +33,14 @@ func (a *Adapter) Detect(ctx context.Context) (adapter.Detection, error) {
 
 func (a *Adapter) Supports(kind domain.ArtifactKind) bool {
 	switch kind {
-	case domain.KindSkill, domain.KindInstruction, domain.KindCommand:
+	case domain.KindSkill, domain.KindInstruction, domain.KindCommand, domain.KindHook:
 		return true
 	}
 	return false
 }
 
 func (a *Adapter) Owned(home string) ([]string, error) {
-	return []string{"skills/"}, nil
+	return []string{"skills/", "hooks/loadout-"}, nil
 }
 
 func (a *Adapter) Render(art domain.Artifact, content domain.Content) ([]adapter.TargetFile, error) {
@@ -51,6 +51,8 @@ func (a *Adapter) Render(art domain.Artifact, content domain.Content) ([]adapter
 		return adapter.InstructionBlock("AGENTS.md", art, content)
 	case domain.KindCommand:
 		return adapter.CommandSkillFiles("skills", art, content)
+	case domain.KindHook:
+		return adapter.HookFiles(a, art, content, "")
 	}
 	return nil, adapter.ErrUnsupportedKind(domain.AgentCodex, art.Kind)
 }

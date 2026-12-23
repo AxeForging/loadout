@@ -80,8 +80,12 @@ func parseObject(raw []byte) (map[string]any, error) {
 // keysRecord writes a record; recordedKeys reads one, given the fragment the
 // store renders now. known is false for an old record of another fragment.
 func keysRecord(fragment []byte, keys map[string]any) string {
+	return recordOfKeys(store.HashBytes(fragment), keys)
+}
+
+func recordOfKeys(fragment string, keys map[string]any) string {
 	raw, _ := json.Marshal(keys)
-	return store.HashBytes(fragment) + " " + string(raw)
+	return fragment + " " + string(raw)
 }
 
 func recordedKeys(record string, fragment []byte) (keys map[string]any, known bool) {
@@ -466,9 +470,13 @@ func changedNames(before, after map[string]any, added bool, path []string) []str
 
 // RememberValues completes the records of older versions for every file whose
 // fragment the store still renders as it was installed. Without it, a later
-// store change could not be told from an edit. It only writes loadout's own
-// state file.
+// store change could not be told from an edit. It also makes the records of what
+// is in an agent just as the store has it, and has none. It only writes
+// loadout's own files.
 func (e *Engine) RememberValues(p *Plan) error {
+	if err := e.recordPresent(p); err != nil {
+		return err
+	}
 	old := func(it Item) bool {
 		return it.Merge == adapter.MergeJSON && it.StateHash != "" && it.StateHash == store.HashBytes(it.rendered)
 	}

@@ -174,10 +174,12 @@ TODO — the prompt executed when the user invokes /%s.
 
 func hookYAMLTemplate() string {
 	return `# Canonical hook definition. Adapters map the event to the agent's native
-# hook system (claude-code today; other agents report n/a).
+# hook system; "loadout sync" says which agents can't run it.
 # Events: pre-tool | post-tool | prompt-submit | stop
+# matcher: Claude Code's names of tools, such as Bash, Edit, Write or Read, with
+# "|" between them. loadout translates them for the other agents.
 event: post-tool
-matcher: ""
+matcher: Edit|Write
 timeoutSeconds: 30
 script: run.sh
 `
@@ -185,10 +187,30 @@ script: run.sh
 
 func hookScriptTemplate(name string) string {
 	return fmt.Sprintf(`#!/usr/bin/env bash
-# loadout hook: %s
-set -euo pipefail
+# loadout hook: %[1]s — runs after an agent edited a file.
+#
+# exit 0  go on
+# exit 2  stop, with the reason on stderr (>&2): the agent reads it
+# exit 1  go on, with a warning
+# Use no other code and print nothing on stdout: agents differ in what they
+# make of that.
+command -v jq >/dev/null || { echo "%[1]s needs jq" >&2; exit 1; }
+input=$(cat)
 
-# Hook payload arrives on stdin as JSON (agent-specific shape).
+# The edited files, one per line. Codex names them only inside its patch.
+files=$(jq -r '
+  (.tool_input // {}) as $in
+  | $in.file_path // empty,
+    (($in.command // "") | split("\n")[]
+      | capture("^\\*\\*\\* (Add File|Update File|Move to): (?<file>.+)$").file)' <<<"$input")
+[ -n "$files" ] || echo "%[1]s: the input names no edited file, so nothing was done" >&2
+cd "$(jq -r '.cwd // "."' <<<"$input")" || exit 0
+
+while IFS= read -r file; do
+  [ -f "$file" ] || continue
+  # Your command goes here, for example: gofmt -w "$file" >&2
+  echo "edited: $file" >&2
+done <<<"$files"
 exit 0
 `, name)
 }

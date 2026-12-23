@@ -25,6 +25,8 @@ type state struct {
 	Choices map[string][]choice `yaml:"choices,omitempty"`
 	// Made are the folders loadout made for installs (see made.go).
 	Made []string `yaml:"made,omitempty"`
+	// Unfinished is there while a run writes, and after one that was ended.
+	Unfinished *unfinished `yaml:"unfinished,omitempty"`
 	// befores is what settings items replaced, from a file of its own (see
 	// replaced.go).
 	befores allBefores

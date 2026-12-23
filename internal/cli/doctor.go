@@ -165,6 +165,9 @@ func doctorCmd() *cli.Command {
 // checkArtifact validates one manifest entry: content readable, name valid,
 // and kind-specific structure (hook spec + script, settings fragment files).
 func checkArtifact(s storeReader, art domain.Artifact) error {
+	if err := review.CheckName(art); err != nil {
+		return err
+	}
 	if err := store.ValidateName(art.ID); err != nil {
 		return err
 	}

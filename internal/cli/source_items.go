@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/safetext"
 	"github.com/AxeForging/loadout/internal/settings"
 	"github.com/AxeForging/loadout/internal/source"
@@ -45,10 +46,10 @@ func sourceKeepBackCmd() *cli.Command {
 		ArgsUsage: "<source> <item>...",
 		Action: withSource("loadout source keep-back <source> <item> [<item>...]", 2, func(ctx context.Context, cmd *cli.Command, m *source.Manager, name string) error {
 			items := cmd.Args().Tail()
-			var commit string
+			var no source.Refusal
 			if err := m.Store.Change(func() error {
 				var keepErr error
-				commit, keepErr = m.KeepBack(ctx, name, items)
+				no, keepErr = m.KeepBack(ctx, name, items)
 				return keepErr
 			}); err != nil {
 				return err
@@ -57,8 +58,17 @@ func sourceKeepBackCmd() *cli.Command {
 			for i, it := range items {
 				shown[i] = safetext.Quote(it)
 			}
-			say("Kept back: %s, the version at %.10s. Nothing else changed.\n", strings.Join(shown, ", "), commit)
-			say("You hear about it again when the repo changes it. To take it after all:\n        loadout update %s %s\n", safetext.Word(name), safetext.Word(items[0]))
+			say("Kept back: %s, the version at %.10s. Nothing else changed.\n", strings.Join(shown, ", "), no.Commit)
+			f, viaImport := no.Import[items[0]]
+			switch {
+			case viaImport && f.Kind == domain.KindSettings:
+				say("You hear about it again when the repo changes it. To take it after all:\n")
+				printChoose(name, f.Name)
+			case viaImport:
+				say("You hear about it again when the repo changes it. To take it after all:\n        loadout source import %s %s --as <name>\n", safetext.Word(name), source.ItemWord(f.Kind, f.Name))
+			default:
+				say("You hear about it again when the repo changes it. To take it after all:\n        loadout update %s %s\n", safetext.Word(name), safetext.Word(items[0]))
+			}
 			return nil
 		}),
 	}

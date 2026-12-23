@@ -1,6 +1,6 @@
 // Package cursor adapts canonical artifacts to Cursor's global home layout:
 // skills under ~/.cursor/skills/ (Cursor treats skills as slash-capable, so
-// commands render as skills too). Rules (.cursor/rules/*.mdc) are
+// commands render as skills too) and hooks in ~/.cursor/hooks.json. Rules (.cursor/rules/*.mdc) are
 // project-scoped and land with project-scope support — see ROADMAP.
 package cursor
 
@@ -31,14 +31,14 @@ func (a *Adapter) Detect(ctx context.Context) (adapter.Detection, error) {
 
 func (a *Adapter) Supports(kind domain.ArtifactKind) bool {
 	switch kind {
-	case domain.KindSkill, domain.KindCommand, domain.KindMCP:
+	case domain.KindSkill, domain.KindCommand, domain.KindMCP, domain.KindHook:
 		return true
 	}
 	return false
 }
 
 func (a *Adapter) Owned(home string) ([]string, error) {
-	return []string{"skills/"}, nil
+	return []string{"skills/", "hooks/loadout-"}, nil
 }
 
 func (a *Adapter) Render(art domain.Artifact, content domain.Content) ([]adapter.TargetFile, error) {
@@ -47,6 +47,8 @@ func (a *Adapter) Render(art domain.Artifact, content domain.Content) ([]adapter
 		return adapter.SkillFiles("skills", art, content), nil
 	case domain.KindCommand:
 		return adapter.CommandSkillFiles("skills", art, content)
+	case domain.KindHook:
+		return adapter.HookFiles(a, art, content, "")
 	case domain.KindMCP:
 		return renderMCP(art, content)
 	}

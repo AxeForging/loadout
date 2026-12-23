@@ -451,9 +451,9 @@ func find(items []Found, name string) (f Found, ok bool, err error) {
 	}
 	keys := make([]string, len(same))
 	for i, it := range same {
-		keys[i] = it.key()
+		keys[i] = safetext.Quote(it.key())
 	}
-	return Found{}, false, fmt.Errorf("the repo has more than one item named %q: say %s", name, strings.Join(keys, " or "))
+	return Found{}, false, fmt.Errorf("the repo has more than one item named %s: say %s", safetext.Quote(name), strings.Join(keys, " or "))
 }
 
 // typed is how an item is named in a command: with its kind only when needed.

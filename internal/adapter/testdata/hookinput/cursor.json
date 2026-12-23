@@ -1,0 +1,60 @@
+{
+  "agent": "cursor",
+  "version": "3.34.14",
+  "from": "documentation and Cursor's own code, not run",
+  "events": {
+    "pre-tool": [
+      {
+        "hook_event_name": "preToolUse",
+        "tool_name": "Shell",
+        "tool_input": {
+          "command": "echo hi >> /home/you/work/ran.txt",
+          "working_directory": "/home/you/work"
+        },
+        "cwd": "/home/you/work"
+      },
+      {
+        "hook_event_name": "preToolUse",
+        "tool_name": "Write",
+        "tool_input": {
+          "file_path": "/home/you/work/new.txt",
+          "content": "one\n"
+        },
+        "cwd": "/home/you/work"
+      }
+    ],
+    "post-tool": [
+      {
+        "hook_event_name": "postToolUse",
+        "tool_name": "Shell",
+        "tool_input": {
+          "command": "echo hi >> /home/you/work/ran.txt"
+        },
+        "cwd": "/home/you/work"
+      },
+      {
+        "hook_event_name": "postToolUse",
+        "tool_name": "Write",
+        "tool_input": {
+          "file_path": "/home/you/work/new.txt",
+          "content": "one\n"
+        },
+        "cwd": "/home/you/work"
+      }
+    ],
+    "prompt-submit": [
+      {
+        "hook_event_name": "beforeSubmitPrompt",
+        "prompt": "say done",
+        "attachments": []
+      }
+    ],
+    "stop": [
+      {
+        "hook_event_name": "stop",
+        "status": "completed",
+        "loop_count": 0
+      }
+    ]
+  }
+}

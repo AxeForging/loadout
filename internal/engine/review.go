@@ -70,7 +70,7 @@ func (p *Plan) reviewItems(wanted func(Item) bool) []review.Notice {
 		i := slices.IndexFunc(p.Items, func(it Item) bool { return it.Artifact.ID == at.artifact })
 		out = addNotices(out, p.notices(facts[at], p.Items[i].Artifact), at.agent)
 	}
-	return out
+	return p.together(out)
 }
 
 // Review says which protection an uninstall takes away. install is what a

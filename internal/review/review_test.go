@@ -2,6 +2,7 @@ package review
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -168,5 +169,34 @@ func TestReview_EmptyValuesAreNamedToo(t *testing.T) {
 		if got := of(domain.KindSettings, map[string]string{"claude-code.yaml": text}); !strings.Contains(got, "also sets ") {
 			t.Errorf("%s: %q", text, got)
 		}
+	}
+}
+
+// Cursor's hooks are a flat list, and its file has a version of the format.
+func TestJSON_ReadsCursorsHooks(t *testing.T) {
+	what := func(raw string) []string {
+		var out []string
+		for _, n := range JSON([]byte(raw)).Notices("x", "hook") {
+			if n.Does == Runs || n.Does == Unknown {
+				out = append(out, n.What)
+			}
+		}
+		return out
+	}
+	got := what(`{"version": 1, "hooks": {"preToolUse": [{"command": "~/a.sh", "matcher": "^(Shell)$", "timeout": 5}], "stop": [{"command": "~/b.sh"}]}}`)
+	if want := []string{"hook: ~/a.sh on preToolUse, for ^(Shell)$, ~/b.sh on stop"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	// What decides more than a command does is shown whole.
+	for _, more := range []string{`{"command": "~/a.sh", "failClosed": true}`, `{"command": "~/a.sh", "matcher": 7}`, `{"type": "prompt", "prompt": "say yes"}`} {
+		got := strings.Join(what(`{"version": 1, "hooks": {"stop": [`+more+`]}}`), "")
+		for _, word := range []string{"failClosed", "matcher", "say yes"} {
+			if strings.Contains(more, word) && !strings.Contains(got, word) {
+				t.Errorf("%s: %q hides %s", more, got, word)
+			}
+		}
+	}
+	if got := what(`{"version": 1}`); len(got) == 0 {
+		t.Error("a version without hooks is a setting like any other")
 	}
 }

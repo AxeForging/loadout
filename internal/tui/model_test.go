@@ -9,12 +9,17 @@ import (
 	"testing"
 
 	"github.com/AxeForging/loadout/internal/adapter"
+	"github.com/AxeForging/loadout/internal/adapter/antigravity"
 	"github.com/AxeForging/loadout/internal/adapter/claudecode"
+	"github.com/AxeForging/loadout/internal/adapter/codex"
+	"github.com/AxeForging/loadout/internal/adapter/cursor"
 	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/engine"
+	"github.com/AxeForging/loadout/internal/review"
 	"github.com/AxeForging/loadout/internal/source"
 	"github.com/AxeForging/loadout/internal/store"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 // newTestModel wires a real engine over a temp store + fake claude home and
@@ -405,5 +410,146 @@ func TestModel_WhatRunsIsAskedOneByOne(t *testing.T) {
 	answer("y")
 	if got := installed(); got != "SKILL.md loadout-one.sh loadout-two.sh " {
 		t.Errorf("installed %s", got)
+	}
+}
+
+// The texts about hooks: which agents a yes is for, who gets nothing, and what
+// is left to do afterwards.
+func TestModel_HooksNameTheAgentsAndWhatIsLeftToDo(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, v := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME"} {
+		t.Setenv(v, "")
+	}
+	reg := adapter.NewRegistry()
+	for dir, ad := range map[string]adapter.Adapter{".claude": claudecode.New(), ".codex": codex.New(), ".cursor": cursor.New(), ".gemini/antigravity-cli": antigravity.New()} {
+		if err := os.MkdirAll(filepath.Join(home, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		reg.Register(ad)
+	}
+	s, err := store.Init(filepath.Join(home, "store"), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.New(domain.KindHook, "guard"); err != nil {
+		t.Fatal(err)
+	}
+	m := NewModel(Deps{Engine: &engine.Engine{Store: s, Registry: reg, StatePath: filepath.Join(home, "state.yaml")}})
+	m.width, m.height = 200, 200
+	press := func(msg tea.Msg) tea.Cmd {
+		updated, cmd := m.Update(msg)
+		m = updated.(*Model)
+		return cmd
+	}
+	press(m.loadSnapshot()())
+	press(key("s"))
+	question := m.View()
+	if view := question; !strings.Contains(view, "not for antigravity: hook guard — a script can't block there") {
+		t.Errorf("who doesn't get it:\n%s", view)
+	}
+	if n := strings.Count(question, "names no edited file"); n != 1 {
+		t.Errorf("the script is shown %d times:\n%s", n, question)
+	}
+	for _, agent := range []string{"claude-code", "codex", "cursor"} {
+		_, asked, _ := strings.Cut(question, "Install hook guard in ")
+		asked, _, _ = strings.Cut(asked, "?")
+		if !strings.Contains(asked, agent) || strings.Contains(asked, "antigravity") {
+			t.Errorf("the question is about %q, want %s in it and no antigravity", asked, agent)
+		}
+	}
+	cmd := press(key("y"))
+	if cmd == nil {
+		t.Fatal("yes should write")
+	}
+	press(cmd())
+	m.tab = tabLog
+	log := m.View()
+	for _, want := range []string{"until you trust them: open Codex and type /hooks", "nobody has tried loadout's hooks in Cursor yet"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the log misses %q:\n%s", want, log)
+		}
+	}
+}
+
+// Who gets a hook is part of the question, so a narrow window must not cut it.
+func TestModel_ANarrowWindowCutsNothingOff(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.width, m.height = 48, 30
+	m.plan = &engine.Plan{}
+	guard := domain.Artifact{ID: "guard", Kind: domain.KindHook}
+	m.asks = []engine.Ask{{Artifact: guard, Agents: []domain.AgentID{"claude-code", "codex", "gemini-cli", "cursor"}, Again: true}}
+	for range 60 {
+		m.asks[0].Review = append(m.asks[0].Review, review.Notice{Kind: "hook", Artifact: "guard", Agents: []string{"codex"}, Does: review.Runs, What: "a line"})
+	}
+	m.mode = modeConfirm
+	fits := func(want ...string) {
+		t.Helper()
+		view := m.View()
+		rows := strings.Split(view, "\n")
+		if len(rows) > m.height {
+			t.Errorf("%d rows, the window has %d", len(rows), m.height)
+		}
+		for _, row := range rows[1 : len(rows)-1] { // not the tabs and the keys
+			if lipgloss.Width(row) > m.width {
+				t.Errorf("wider than the window: %q", row)
+			}
+		}
+		text := strings.Join(strings.Fields(strings.ReplaceAll(view, "│", " ")), " ")
+		for _, w := range want {
+			if !strings.Contains(text, w) {
+				t.Errorf("misses %q:\n%s", w, view)
+			}
+		}
+	}
+	m.askAt = 0
+	fits("in claude-code, codex, gemini-cli, cursor? It changed since your last yes.", "more line(s) to see before you can say yes · n no")
+	_, m.confirmOffset = m.confirmRows()
+	fits("cursor?", "y yes · n leave it out · esc cancel all")
+	m.askAt, m.confirmOffset = -1, 0
+	fits("y yes, then 1 question(s) about what runs or loosens something · n cancel")
+
+	m.mode, m.tab = modeNormal, tabLog
+	for range 40 {
+		m.log("left to do: %s", "open Codex and type /hooks, or it skips the hook at the end")
+	}
+	fits("or it skips the hook at the end")
+}
+
+// A script is shown once for all it goes to, a different one in full.
+func TestModel_AScriptIsShownForEachVersion(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.width, m.height = 120, 60
+	m.plan, m.mode = &engine.Plan{}, modeConfirm
+	hook := func(agent, text string) review.Notice {
+		return review.Notice{Kind: "hook", Artifact: "guard", Agents: []string{agent}, Does: review.Runs, What: "starts it", Files: []review.File{{Name: "run.sh", Text: text, SHA256: text}}}
+	}
+	m.asks = []engine.Ask{{
+		Artifact: domain.Artifact{ID: "guard", Kind: domain.KindHook},
+		Agents:   []domain.AgentID{"claude-code", "codex", "cursor"},
+		Review:   review.Together([]review.Notice{hook("claude-code", "echo one"), hook("codex", "echo One"), hook("cursor", "echo one")}),
+	}}
+	m.askAt = 0
+	view := m.View()
+	for _, want := range []string{"run.sh, the same for claude-code, cursor:", "run.sh, only for codex:", "| echo One", "in claude-code, codex, cursor?"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("misses %q:\n%s", want, view)
+		}
+	}
+	if strings.Count(view, "| echo one") != 1 {
+		t.Errorf("shown more than once:\n%s", view)
+	}
+}
+
+func TestModel_ACopyThatStillRunsIsSaid(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.width, m.height, m.mode, m.askAt = 200, 60, modeConfirm, -1
+	m.plan = &engine.Plan{NotApplicable: []engine.NotApplicable{
+		{Agent: "codex", Artifact: "guard", Reason: "it isn't meant for it", NotMeant: true, Active: true},
+		{Agent: "codex", Artifact: "log", Reason: "it isn't meant for it", NotMeant: true},
+	}}
+	view := m.View()
+	if !strings.Contains(view, "still active there (codex)") || !strings.Contains(view, "loadout rm --keep-store guard") || strings.Contains(view, "--keep-store log") {
+		t.Errorf("got:\n%s", view)
 	}
 }

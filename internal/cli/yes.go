@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/AxeForging/loadout/internal/engine"
+	"github.com/AxeForging/loadout/internal/review"
 	"github.com/AxeForging/loadout/internal/safetext"
 	"github.com/urfave/cli/v3"
 )
@@ -57,39 +58,48 @@ func answers(cmd *cli.Command, p *engine.Plan, rp *engine.RemovalPlan) bool {
 	agreed := yes || rest > 0 || len(asks)+len(goes) == 0 // only --use to remember
 	said := map[string]bool{}                             // by the review above the first question
 	for _, n := range append(p.Review(), rp.Review(p)...) {
-		said[n.Artifact+n.Does+n.What] = true
+		said[saidKey(n)] = true
 	}
-	allows := func(a engine.Ask, question string) bool {
+	allows := func(a engine.Ask, question, where string) bool {
 		if slices.Contains(cmd.StringSlice("allow"), a.Artifact.ID) {
 			return true
 		}
 		if yes {
 			return false
 		}
-		for _, n := range a.Review {
-			if !said[n.Artifact+n.Does+n.What] {
+		if slices.ContainsFunc(a.Review, func(n review.Notice) bool { return !said[saidKey(n)] }) {
+			for _, n := range a.Review { // all of it: a script stands below one line for several
 				printNotice(n)
 			}
 		}
 		if a.Again {
 			question = "It changed since your last yes. " + question
 		}
-		return ask("\n%s %s %s?", question, a.Artifact.Kind, a.Artifact.ID)
+		return ask("\n%s %s %s %s %s?", question, a.Artifact.Kind, a.Artifact.ID, where, a.Where())
 	}
 	for _, a := range asks {
-		if allows(a, "Install") {
+		if allows(a, "Install", "in") {
 			p.Allow(a.Artifact.ID)
 			agreed = true
 		}
 	}
 	// Afresh: what was just agreed to can protect the same.
 	for _, a := range rp.Asks(p) {
-		if allows(a, "It protects something. Remove") {
+		if allows(a, "It protects something. Remove", "from") {
 			rp.Allow(a.Artifact.ID)
 			agreed = true
 		}
 	}
 	return agreed
+}
+
+// saidKey tells apart what a notice shows, its files and who gets them too.
+func saidKey(n review.Notice) string {
+	key := fmt.Sprintf("%q %q %q", n.Artifact, n.Does, n.What)
+	for _, f := range n.Files {
+		key += fmt.Sprintf(" %q %q %q", f.Name, f.SHA256, f.Agents)
+	}
+	return key
 }
 
 // waitingError names what was left out for want of a yes. A person who just

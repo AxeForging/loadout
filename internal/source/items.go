@@ -238,43 +238,53 @@ func (m *Manager) classifyUndo(ctx context.Context, plan *UpdatePlan, art domain
 	return nil
 }
 
+// Refusal is what KeepBack noted.
+type Refusal struct {
+	Commit string // of the version refused
+	// Import holds the items you don't have that need 'source import' to be
+	// taken after all, as they were named: 'update' alone can't take them.
+	Import map[string]Found
+}
+
 // KeepBack notes that the person doesn't want the version the source has now
 // of these items, by their names in the store or the source. Your copies stay
 // as they are, and no update takes that version; the next one is offered
-// again. It returns the commit refused.
-func (m *Manager) KeepBack(ctx context.Context, name string, items []string) (string, error) {
-	return store.Changed(m.Store, func() (string, error) { return m.keepBack(ctx, name, items) })
+// again.
+func (m *Manager) KeepBack(ctx context.Context, name string, items []string) (Refusal, error) {
+	return store.Changed(m.Store, func() (Refusal, error) { return m.keepBack(ctx, name, items) })
 }
 
-func (m *Manager) keepBack(ctx context.Context, name string, items []string) (string, error) {
+func (m *Manager) keepBack(ctx context.Context, name string, items []string) (Refusal, error) {
+	none := Refusal{}
 	ref, _, err := m.find(name)
 	if err != nil {
-		return "", err
+		return none, err
 	}
 	rec, err := m.record(ref)
 	if err != nil {
-		return "", err
+		return none, err
 	}
 	head, err := lsRemote(ctx, ref.URL, ref.Ref)
 	if err != nil {
-		return "", err
+		return none, err
 	}
 	dir := filepath.Join(m.CacheDir, name)
 	commit, err := cloneHolding(ctx, ref, dir, head)
 	if err != nil {
-		return "", err
+		return none, err
 	}
 	tree, cleanup, err := m.export(ctx, dir, commit)
 	if err != nil {
-		return "", err
+		return none, err
 	}
 	defer cleanup()
 	found, err := discover(tree, ref.Subdir)
 	if err != nil {
-		return "", err
+		return none, err
 	}
 	found, ambiguous := splitAmbiguous(tree, found)
 	var decided []Found
+	viaImport := map[string]Found{}
 	for _, item := range items {
 		upstream := item
 		art, ownedErr := m.owned(name, item)
@@ -282,42 +292,45 @@ func (m *Manager) keepBack(ctx context.Context, name string, items []string) (st
 			upstream = itemKey(art.Kind, art.UpstreamName())
 		}
 		if a, ok := findAmbiguous(ambiguous, upstream); ok {
-			return "", fmt.Errorf("source %q: %s", name, a.explain())
+			return none, fmt.Errorf("source %q: %s", name, a.explain())
 		}
 		f, ok, err := find(found, upstream)
 		switch {
 		case err != nil:
-			return "", fmt.Errorf("source %q: %w", name, err)
+			return none, fmt.Errorf("source %q: %w", name, err)
 		case !ok:
-			return "", fmt.Errorf("source %q has nothing named %q (see 'loadout check')", name, item)
+			return none, fmt.Errorf("source %q has nothing named %q (see 'loadout check')", name, item)
 		case f.never() != "":
-			return "", f.cantTake()
+			return none, f.cantTake()
 		}
 		it, base := itemRecord{}, storeBase(f.Kind, f.Name)
 		if ownedErr == nil {
 			it, base = rec.current(ref, art), path.Base(art.Path)
 			if f, err = m.as(f, art, it); err != nil {
-				return "", err
+				return none, err
 			}
 		} else {
 			it, _ = rec.find(f.Kind, f.Name, f.Name)
 			it.Kind, it.Name = f.Kind, f.Name
+			if f.badName() != nil || f.Kind == domain.KindSettings {
+				viaImport[item] = f
+			}
 		}
 		hash, err := f.hash(base)
 		if err != nil {
-			return "", err
+			return none, err
 		}
 		if ownedErr == nil && it.Hash == hash {
-			return "", fmt.Errorf("you already have the version of %s the repo has. To go back to the one before:\n  loadout source undo %s %s", safetext.Quote(item), safetext.Word(name), ItemWord(f.Kind, f.Name))
+			return none, fmt.Errorf("you already have the version of %s the repo has. To go back to the one before:\n  loadout source undo %s %s", safetext.Quote(item), safetext.Word(name), ItemWord(f.Kind, f.Name))
 		}
 		it.Refused = &itemVersion{Commit: commit, Hash: hash}
 		rec, decided = rec.put(it), append(decided, f)
 	}
 	if err := m.saveRecord(rec); err != nil {
-		return "", err
+		return none, err
 	}
 	m.settle(ref, decided...)
-	return commit, nil
+	return Refusal{Commit: commit, Import: viaImport}, nil
 }
 
 // note keeps what applying the plan needs to know about an owned item.

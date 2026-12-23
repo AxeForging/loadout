@@ -42,7 +42,7 @@ func completionCmd() *cli.Command {
 const bashCompletion = `# loadout bash completion
 _loadout() {
     local cur="${COMP_WORDS[COMP_CWORD]}"
-    local commands="init status diff sync install restore adopt new add rm source check update share bundle spec wizard profile loadouts tui serve agents lint doctor version completion"
+    local commands="init status diff sync install restore adopt new add rm source check update share bundle spec wizard profile loadouts tui serve panel agents lint doctor version completion"
     COMPREPLY=($(compgen -W "${commands}" -- "${cur}"))
 }
 complete -F _loadout loadout
@@ -73,6 +73,7 @@ _loadout() {
         'loadouts:Named, switchable sets of active artifacts'
         'tui:Interactive dashboard'
         'serve:Local web UI'
+        'panel:Print the state for a panel in Grove (--json)'
         'agents:List supported agents'
         'lint:Check skills and commands before they reach an agent'
         'doctor:Verify store, agent homes, blocks and state'
@@ -107,6 +108,7 @@ complete -c loadout -n '__fish_use_subcommand' -a profile     -d 'Save and reuse
 complete -c loadout -n '__fish_use_subcommand' -a loadouts    -d 'Named, switchable sets of active artifacts'
 complete -c loadout -n '__fish_use_subcommand' -a tui         -d 'Interactive dashboard'
 complete -c loadout -n '__fish_use_subcommand' -a serve       -d 'Local web UI'
+complete -c loadout -n '__fish_use_subcommand' -a panel       -d 'Print the state for a panel in Grove (--json)'
 complete -c loadout -n '__fish_use_subcommand' -a agents      -d 'List supported agents'
 complete -c loadout -n '__fish_use_subcommand' -a lint        -d 'Check skills and commands before they reach an agent'
 complete -c loadout -n '__fish_use_subcommand' -a doctor      -d 'Verify store, agent homes, blocks and state'

@@ -57,6 +57,8 @@ func badID(id string) string {
 	switch {
 	case why != "":
 		return why
+	case strings.HasPrefix(id, "-"):
+		return "starts with a dash" // a command would take it for an option
 	case strings.HasPrefix(id, "."):
 		// Agents keep folders of their own there (codex: skills/.system).
 		return "starts with a dot"

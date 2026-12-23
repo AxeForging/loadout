@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/engine"
 	"github.com/AxeForging/loadout/internal/safetext"
 	"github.com/AxeForging/loadout/internal/source"
@@ -71,6 +72,7 @@ func runRemove(ctx context.Context, cmd *cli.Command, eng *engine.Engine, ids []
 	rp, err := eng.PlanRemoval(ctx, ids, engine.RemovalOptions{
 		Force:       cmd.Bool("force"),
 		RemoveStore: !keepStore,
+		Unrecorded:  true,
 	})
 	if err != nil {
 		return err
@@ -112,7 +114,14 @@ func runRemove(ctx context.Context, cmd *cli.Command, eng *engine.Engine, ids []
 				return err
 			}
 			if away {
-				say("  %s came from source %q: updates leave it out from now on. To take it again:\n        loadout source import %s %s\n", id, name, safetext.Word(name), source.ItemWord(art.Kind, art.UpstreamName()))
+				say("  %s came from source %q: updates leave it out from now on. To take it again:\n        loadout source import %s %s", id, name, safetext.Word(name), source.ItemWord(art.Kind, art.UpstreamName()))
+				if art.Kind == domain.KindSettings {
+					say(" --settings <names>")
+				}
+				if art.ID != art.UpstreamName() {
+					say(" --as %s", safetext.Word(art.ID))
+				}
+				say("\n")
 				continue
 			}
 			say("  ! %s came from source %q — the next 'loadout update' will re-add it. To drop the whole source:\n        loadout source remove %s\n", id, name, safetext.Word(name))
@@ -163,6 +172,7 @@ func runRemove(ctx context.Context, cmd *cli.Command, eng *engine.Engine, ids []
 	}
 
 	say("Removed: %d agent change(s), %d store artifact(s).\n", removed, storeRemoved)
+	printTodos(rp.Todos()...)
 	if len(rp.Warnings) > 0 {
 		say("%d warning(s) above — those targets were left in place.\n", len(rp.Warnings))
 	}

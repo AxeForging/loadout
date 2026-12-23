@@ -169,15 +169,3 @@ func paths(targets []adapter.TargetFile) []string {
 	}
 	return out
 }
-
-// The events a hook from a repo may name are those this agent can install.
-func TestHookEvents_EveryOneTheDomainKnowsHasANativeName(t *testing.T) {
-	for _, event := range domain.HookEvents {
-		if hookEvents[event] == "" {
-			t.Errorf("%q has no Claude Code event", event)
-		}
-	}
-	if len(hookEvents) != len(domain.HookEvents) {
-		t.Errorf("claude knows %d events, the domain %d", len(hookEvents), len(domain.HookEvents))
-	}
-}

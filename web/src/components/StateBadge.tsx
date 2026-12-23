@@ -16,6 +16,13 @@ export const stateSpec: Record<string, StateSpec> = {
     label: "up to date",
     meaning: "Installed, and identical to your store.",
   },
+  unrecorded: {
+    color: "text-sync",
+    mark: "▣",
+    dim: "bg-sync",
+    label: "already there",
+    meaning: "Identical to your store, but loadout has no record of putting it there. The next review or sync makes one.",
+  },
   missing: {
     color: "text-warn",
     mark: "□",
@@ -59,10 +66,10 @@ export const stateSpec: Record<string, StateSpec> = {
 };
 
 // Most urgent first — the order people should look at things.
-export const stateOrder = ["conflict", "drifted-local", "drifted-store", "missing", "in-sync"];
+export const stateOrder = ["conflict", "drifted-local", "drifted-store", "missing", "unrecorded", "in-sync"];
 
 // States where something differs between the store and an agent.
-export const needsAttention = (state: string) => state !== "in-sync" && state !== "n/a";
+export const needsAttention = (state: string) => !["in-sync", "unrecorded", "n/a"].includes(state);
 
 export function stateOf(state: string): StateSpec {
   return stateSpec[state] ?? { color: "text-ink-dim", mark: "■", dim: "bg-ink-dim", label: state, meaning: "" };

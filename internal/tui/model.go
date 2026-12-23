@@ -65,6 +65,7 @@ type appliedMsg struct {
 	held    []engine.Held
 	err     error
 	waiting []engine.Ask
+	todos   []engine.Todo
 }
 
 type Model struct {
@@ -157,7 +158,7 @@ func (m *Model) applyPlan(plan *engine.Plan) tea.Cmd {
 	}
 	return func() tea.Msg {
 		n, err := deps.Engine.Apply(context.Background(), plan, func(*engine.Plan) bool { return true })
-		return appliedMsg{applied: n, held: plan.Held, waiting: plan.Waiting, err: err}
+		return appliedMsg{applied: n, held: plan.Held, waiting: plan.Waiting, todos: plan.Todos(), err: err}
 	}
 }
 
@@ -201,6 +202,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			for _, a := range msg.waiting {
 				m.log("not installed: %s %s needs a yes of its own", a.Artifact.Kind, a.Artifact.ID)
+			}
+			for _, t := range msg.todos {
+				m.log("%s", t.Text)
 			}
 		}
 		m.loading = true
