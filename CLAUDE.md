@@ -41,6 +41,7 @@ loadout/
 │   ├── tui/                    # Bubble Tea dashboard (model.go state/keys, view.go rendering; sync gated by confirm modal)
 │   ├── runner/                 # Headless logged-in agents (claude -p / codex exec / agy -p / gemini -p): draft + enrich, validated output
 │   ├── web/                    # Localhost JSON API + embedded SPA (embed all:dist); two-phase sync gate (plan token → apply)
+│   ├── share/                  # Puts chosen items into a git repo others follow: plan → commit in loadout's own clone → push, a yes each
 │   ├── gitcmd/                 # The one place that starts git (a test checks it)
 │   ├── config/                 # loadout's own config + platform paths
 │   ├── review/                 # What a change lets run or allows (hooks, MCP, settings, scripts, !`…`); shown before every question
@@ -57,7 +58,7 @@ Frontend rule: `internal/web/dist` is COMMITTED (single-binary `go install` ship
 ```
 ```
 
-Import direction: `domain` imports nothing local; `store` and `adapter/*` import `domain` only; adapters never import `engine`, `store` or each other; `engine` imports `domain`/`store`/`adapter`; `source` imports `domain`/`store`; `review` imports `domain`/`safetext` and is used by `engine`, `bundle`, `source` and `cli`; every entrance to the store and every plan calls `review.Check`; a file in a project or store is opened after `store.CheckFile` (or through `store.ReadInside`); `cli` orchestrates everything; nothing imports `cli`.
+Import direction: `domain` imports nothing local; `store` and `adapter/*` import `domain` only; adapters never import `engine`, `store` or each other; `engine` imports `domain`/`store`/`adapter`; `source` imports `domain`/`store`; `share` imports `domain`/`store`/`source`/`settings`/`lint`/`gitcmd`; `review` imports `domain`/`safetext` and is used by `engine`, `bundle`, `source` and `cli`; every entrance to the store and every plan calls `review.Check`; a file in a project or store is opened after `store.CheckFile` (or through `store.ReadInside`); `cli` orchestrates everything; nothing imports `cli`.
 
 Git rule: all git invocations shell out to the system `git` (never go-git) through `internal/gitcmd`, so user credentials (SSH agent, credential helpers) just work and loadout never stores secrets. It never uses the settings of the folder the person stands in.
 

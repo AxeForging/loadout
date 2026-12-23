@@ -45,6 +45,21 @@ describe("Dashboard", () => {
     expect(screen.queryByText("Every agent has exactly what is in your store.")).not.toBeInTheDocument();
   });
 
+  it("names a file that can't be read once, with what was left out, and doesn't blame the items", async () => {
+    const bad = { reason: "line 3: a comma too much", agent: "claude-code", file: "/home/you/.claude/settings.json", active: [] };
+    vi.mocked(api.overview).mockResolvedValue({
+      ...base,
+      broken: [{ ...bad, artifact: "team", kind: "settings" }, { ...bad, artifact: "guard", kind: "hook" }],
+    });
+    renderAt(Dashboard);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("stays as it is — claude-code: /home/you/.claude/settings.json");
+    expect(alert).toHaveTextContent("line 3: a comma too much");
+    expect(alert).toHaveTextContent("Left out for now: settings team, hook guard");
+    expect(alert).not.toHaveTextContent("loadout rm");
+  });
+
   it("each count is a link to exactly those items, labelled in plain words", async () => {
     vi.mocked(api.overview).mockResolvedValue(base);
     renderAt(Dashboard);

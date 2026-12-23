@@ -26,9 +26,9 @@ func specCmd() *cli.Command {
 				&cli.BoolFlag{Name: "json", Usage: "Machine-readable output"},
 				&cli.BoolFlag{Name: "require-complete", Usage: "Exit non-zero when any step is open (CI gate)"}),
 			specSubCmd("check", "Mark a step done (idempotent)", "<spec> <step-id>",
-				func(ctx context.Context, cmd *cli.Command) error { return specSetAction(ctx, cmd, true) }),
+				func(ctx context.Context, cmd *cli.Command) error { return specSetAction(ctx, cmd, true) }, yesToIssue()),
 			specSubCmd("uncheck", "Mark a step open again (idempotent)", "<spec> <step-id>",
-				func(ctx context.Context, cmd *cli.Command) error { return specSetAction(ctx, cmd, false) }),
+				func(ctx context.Context, cmd *cli.Command) error { return specSetAction(ctx, cmd, false) }, yesToIssue()),
 			specSubCmd("sync", "Reconcile a spec's checklist with its GitHub issue (github backend)", "<spec>", specSyncAction,
 				&cli.BoolFlag{Name: "from-local", Usage: "Resolve check-state divergence from the local file"},
 				&cli.BoolFlag{Name: "from-github", Usage: "Resolve check-state divergence from the issue"},
@@ -77,11 +77,17 @@ func specSetup(cmd *cli.Command) (*specEnv, error) {
 	}
 	env := &specEnv{root: root, dir: dir, cfg: cfg}
 	if cfg.Backend == sdd.BackendGitHub {
-		env.backend = &sdd.GitHubBackend{Dir: dir, ProjectRoot: root, Config: &env.cfg}
+		env.backend = env.github(cmd)
 	} else {
 		env.backend = &sdd.LocalBackend{Dir: dir}
 	}
 	return env, nil
+}
+
+func (e *specEnv) github(cmd *cli.Command) *sdd.GitHubBackend {
+	return &sdd.GitHubBackend{Dir: e.dir, ProjectRoot: e.root, Config: &e.cfg, Confirm: func(what string, issue int, repo string) bool {
+		return cmd.Bool("yes") || ask("%s issue #%d in the GitHub repository %s, with your account?", what, issue, repo)
+	}}
 }
 
 func (e *specEnv) specs() ([]sdd.SpecInfo, error) { return sdd.ListSpecs(e.dir, e.cfg) }
@@ -146,14 +152,14 @@ func specInitAction(ctx context.Context, cmd *cli.Command) error {
 }
 
 func yesToIssue() cli.Flag {
-	return &cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Open the GitHub issue without asking"}
+	return &cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Open or change the GitHub issue without asking"}
 }
 
 // openIssue opens a spec's tracking issue after a yes. The project's sdd.yaml
 // says in which repository, and a project can come from anyone, so the question
 // names it. 0 means the answer was no.
 func openIssue(ctx context.Context, cmd *cli.Command, env *specEnv, spec sdd.SpecInfo, body []byte) (int, error) {
-	gb := &sdd.GitHubBackend{Dir: env.dir, ProjectRoot: env.root, Config: &env.cfg}
+	gb := env.github(cmd)
 	repo, err := gb.Repo(ctx)
 	if err != nil {
 		return 0, err
@@ -272,7 +278,10 @@ func specStatusAction(ctx context.Context, cmd *cli.Command) error {
 func specSetAction(ctx context.Context, cmd *cli.Command, done bool) error {
 	ref, stepID := cmd.Args().Get(0), cmd.Args().Get(1)
 	if ref == "" || stepID == "" {
-		return fmt.Errorf("usage: loadout spec %s <spec> <step-id>", map[bool]string{true: "check", false: "uncheck"}[done])
+		if !done {
+			return fmt.Errorf("usage: loadout spec uncheck <spec> <step-id>")
+		}
+		return fmt.Errorf("usage: loadout spec check <spec> <step-id>")
 	}
 	env, err := specSetup(cmd)
 	if err != nil {
@@ -323,7 +332,7 @@ func specSyncAction(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	gb := &sdd.GitHubBackend{Dir: env.dir, ProjectRoot: env.root, Config: &env.cfg}
+	gb := env.github(cmd)
 
 	if spec.Issue == 0 {
 		issue, err := openIssue(ctx, cmd, env, spec, body)
@@ -346,7 +355,7 @@ func specSyncAction(ctx context.Context, cmd *cli.Command) error {
 
 	switch {
 	case fromLocal:
-		if _, err := gb.SetBody(ctx, spec, body); err != nil {
+		if err := gb.SetBody(ctx, spec, body); err != nil {
 			return err
 		}
 		say("Pushed local spec (structure + state) to issue #%d\n", spec.Issue)
@@ -365,7 +374,7 @@ func specSyncAction(ctx context.Context, cmd *cli.Command) error {
 		}
 		return fmt.Errorf("re-run with --from-local or --from-github")
 	default: // structure changed, states agree: structure always flows local → github
-		if _, err := gb.SetBody(ctx, spec, body); err != nil {
+		if err := gb.SetBody(ctx, spec, body); err != nil {
 			return err
 		}
 		say("Pushed checklist structure to issue #%d\n", spec.Issue)

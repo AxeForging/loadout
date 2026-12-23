@@ -36,7 +36,7 @@ func TestApply_SnapshotsOriginalContentBeforeOverwrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan.OverwriteConflicts = true
-	if _, err := env.eng.Apply(context.Background(), plan, func(*Plan) bool { return true }); err != nil {
+	if _, err := env.eng.Apply(context.Background(), plan, yesToAll); err != nil {
 		t.Fatalf("Apply() error = %v", err)
 	}
 	if raw, _ := os.ReadFile(abs); string(raw) == "ORIGINAL\n" {
@@ -114,7 +114,7 @@ func TestApplyRestore_WritesOriginalBytesBackAfterConfirm(t *testing.T) {
 
 	plan, _ := env.eng.Plan(context.Background(), Filter{})
 	plan.OverwriteConflicts = true
-	if _, err := env.eng.Apply(context.Background(), plan, func(*Plan) bool { return true }); err != nil {
+	if _, err := env.eng.Apply(context.Background(), plan, yesToAll); err != nil {
 		t.Fatal(err)
 	}
 
@@ -142,7 +142,7 @@ func TestApplyRestore_DeclinedConfirmWritesNothing(t *testing.T) {
 	abs := env.writeUserFile(t, "skills/plan/SKILL.md", "ORIGINAL\n")
 	plan, _ := env.eng.Plan(context.Background(), Filter{})
 	plan.OverwriteConflicts = true
-	if _, err := env.eng.Apply(context.Background(), plan, func(*Plan) bool { return true }); err != nil {
+	if _, err := env.eng.Apply(context.Background(), plan, yesToAll); err != nil {
 		t.Fatal(err)
 	}
 	overwritten, _ := os.ReadFile(abs)
@@ -168,7 +168,7 @@ func TestApplyRestore_DoesNotTouchStateFile(t *testing.T) {
 	env.writeUserFile(t, "skills/plan/SKILL.md", "ORIGINAL\n")
 	plan, _ := env.eng.Plan(context.Background(), Filter{})
 	plan.OverwriteConflicts = true
-	if _, err := env.eng.Apply(context.Background(), plan, func(*Plan) bool { return true }); err != nil {
+	if _, err := env.eng.Apply(context.Background(), plan, yesToAll); err != nil {
 		t.Fatal(err)
 	}
 	stateBefore, err := os.ReadFile(env.eng.StatePath)

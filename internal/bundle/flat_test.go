@@ -49,11 +49,17 @@ func TestExportFlat_ImportFlat_RoundTrip(t *testing.T) {
 	}
 
 	fresh := testStore(t, "mine")
+	t.Setenv("TMPDIR", t.TempDir())
 	plan, err := ImportFlat(fresh, raw)
 	if err != nil {
 		t.Fatalf("ImportFlat() error = %v", err)
 	}
-	defer plan.Close()
+	defer func() {
+		plan.Close()
+		if left, _ := os.ReadDir(os.TempDir()); len(left) != 0 {
+			t.Errorf("left after Close: %v", left)
+		}
+	}()
 	if len(plan.New) != 1 || plan.New[0].ID != "review" {
 		t.Fatalf("plan.New = %v, want only [review]", plan.New)
 	}

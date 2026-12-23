@@ -1,3 +1,4 @@
+import { word } from "../word";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api";
 import { DiffView, type DiffLegend } from "./DiffView";
@@ -88,7 +89,7 @@ export function StateDetail({
           <p className="max-w-[75ch] text-xs leading-relaxed text-ink-dim">
             Want your version to become the store's, so every agent gets it? In a terminal:{" "}
             <code className="break-all font-mono text-ink">
-              loadout adopt {artifact} --agent {agent}
+              loadout adopt {word(artifact)} --agent {word(agent)}
             </code>
           </p>
         ) : null}

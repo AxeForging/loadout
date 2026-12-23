@@ -14,7 +14,8 @@ const (
 )
 
 // The plan names the settings it is about to change, and the ones it leaves
-// because they had another value already.
+// because they had another value already. What the person wrote is only shown
+// for settings that can't be private, like the model.
 func TestSync_PlanNamesTheSettingsItChanges(t *testing.T) {
 	const ours = `model: opus
 env: {LOG_LEVEL: info, A.B: one}
@@ -30,7 +31,7 @@ status: {deep: {on: true}}
 		"same value, only one missing": {`{"model": "opus"}`, ""},
 		"list has our entry":           {`{"permissions": {"allow": ["MINE", "OURS"]}}`, ""},
 		"list gets our entry":          {`{"permissions": {"allow": ["SECRET-VALUE"]}}`, changesLine + "permissions.allow"},
-		"one value":                    {`{"model": "SECRET-VALUE"}`, setLine + "model"},
+		"one value":                    {`{"model": "own-model"}`, setLine + "model"},
 		"nested, others the same":      {`{"model": "opus", "env": {"LOG_LEVEL": "SECRET-VALUE", "MINE": "x"}}`, setLine + "env.LOG_LEVEL"},
 		"several":                      {`{"status": {"deep": {"on": false}}, "model": "x", "env": {"LOG_LEVEL": "y"}}`, setLine + "env.LOG_LEVEL, model, status.deep.on"},
 		"key with a dot is quoted":     {`{"env": {"A.B": "SECRET-VALUE"}}`, setLine + `env."A.B"`},
@@ -72,7 +73,7 @@ func TestSync_ForceNamesHandEditsBeforeReplacingThemAndInTheSwitchToo(t *testing
 	e.mustRun("init")
 	e.addToStore(settings("s", "model: opus\n"), mcp("m"))
 	e.mustRun("loadouts", "save", "all", "s", "m")
-	e.mustRun("sync", "--yes")
+	e.mustAllow("sync", "--yes")
 	for _, args := range [][]string{{"sync", "--force"}, {"loadouts", "switch", "all", "--force"}} {
 		replaceIn(t, e.claude("settings.json"), "opus", "mine")
 		replaceIn(t, e.home+"/.claude.json", "m-server", "my-server")
@@ -111,7 +112,7 @@ func TestSync_HandRemovedSettingIsNamedAndStaysOut(t *testing.T) {
 		e := newEnv(t)
 		e.mustRun("init")
 		e.addToStore(settings("s", "model: opus\npermissions: {allow: ['Bash(*)']}\n"))
-		e.mustRun("sync", "--yes")
+		e.mustAllow("sync", "--yes")
 		mustWrite(t, e.claude("settings.json"), c.disk)
 		if out := e.mustRun("sync", "--dry-run"); !strings.Contains(out, keptLine+c.want+"\n") {
 			t.Errorf("%s: the plan should name %q:\n%s", c.disk, c.want, out)

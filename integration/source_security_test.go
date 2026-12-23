@@ -246,6 +246,7 @@ func requireNoPrivateNotes(t *testing.T, e *env) {
 }
 
 func TestSourceAdd_SubdirThroughALinkOutOfTheCloneIsRefused(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		link   string
 		target func(private string) string
@@ -319,6 +320,7 @@ func TestSource_FolderThatBecomesALinkLaterIsRefusedEverywhere(t *testing.T) {
 
 // Links between folders of the same repository are ordinary.
 func TestSourceAdd_SubdirThroughALinkInsideTheCloneWorks(t *testing.T) {
+	t.Parallel()
 	for name, subdir := range map[string]string{"the link itself": "skills", "below the link": "pkg/skills"} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)

@@ -1,8 +1,10 @@
+import { word } from "../word";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type Change, type Diff, type SyncPlan } from "../api";
 import { BrokenItems } from "./BrokenItems";
-import { WhatRuns, alarming, applying } from "./WhatRuns";
+import { SettingChoices, SettingLines } from "./SettingChoices";
+import { Asks, WhatRuns, alarming, applying } from "./WhatRuns";
 import { DiffView, type DiffLegend } from "./DiffView";
 
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
@@ -75,8 +77,13 @@ const READY = ["missing", "drifted-store"];
 export function SyncDock() {
   const queryClient = useQueryClient();
   const [plan, setPlan] = useState<SyncPlan | null>(null);
-  const [done, setDone] = useState<{ written: number; kept: number; replaced: number; held: Change[] } | null>(null);
+  const [done, setDone] = useState<{ written: number; kept: number; replaced: number; held: Change[]; waiting: string[] } | null>(null);
   const [overwrite, setOverwrite] = useState(false);
+  // The items that run something and got their own yes, for this plan only.
+  const [allowed, setAllowed] = useState<string[]>([]);
+  // Whose value counts for a setting, as "setting=item". Each answer makes a
+  // new plan, so what is shown is always what would be written.
+  const [uses, setUses] = useState<string[]>([]);
   const [openRow, setOpenRow] = useState<OpenRow | null>(null);
 
   const overview = useQuery({ queryKey: ["overview"], queryFn: api.overview });
@@ -85,17 +92,21 @@ export function SyncDock() {
   const status = useQuery({ queryKey: ["status"], queryFn: api.status });
 
   const planMutation = useMutation({
-    mutationFn: api.syncPlan,
-    onSuccess: (p) => {
+    mutationFn: (use: string[]) => api.syncPlan(use),
+    onSuccess: (p, use) => {
       setPlan(p);
       setDone(null);
-      setOverwrite(false);
+      setUses(use);
+      if (use.length === 0) {
+        setOverwrite(false);
+        setAllowed([]);
+      }
       setOpenRow(null);
     },
   });
   const applyMutation = useMutation({
     mutationFn: ({ token, overwriteConflicts }: { token: string; overwriteConflicts: boolean }) =>
-      api.syncApply(token, overwriteConflicts),
+      api.syncApply(token, overwriteConflicts, allowed),
     onSuccess: (res, vars) => {
       // `held`: files that changed on disk while the review was open. The
       // server left them alone, so they count as neither written nor replaced.
@@ -107,6 +118,7 @@ export function SyncDock() {
         kept: vars.overwriteConflicts ? 0 : mine.length,
         replaced: vars.overwriteConflicts ? mine.filter((c) => !wasHeld(c)).length : 0,
         held,
+        waiting: (res.waiting ?? []).map((a) => a.artifact),
       });
       setPlan(null);
       setOpenRow(null);
@@ -117,8 +129,8 @@ export function SyncDock() {
   // The expanded row's diff — same endpoint the matrix uses, so the review
   // shows exactly what would be written, not a summary of it.
   const rowDiff = useQuery({
-    queryKey: ["dock-diff", openRow?.agent, openRow?.artifact],
-    queryFn: () => api.diff({ artifact: openRow!.artifact, agent: openRow!.agent }),
+    queryKey: ["dock-diff", openRow?.agent, openRow?.artifact, uses],
+    queryFn: () => api.diff({ artifact: openRow!.artifact, agent: openRow!.agent, ...(uses.length > 0 ? { use: uses } : {}) }),
     enabled: openRow !== null,
   });
 
@@ -135,14 +147,26 @@ export function SyncDock() {
 
   const pending = overview.data?.pending ?? 0;
   const pendingKept = overview.data?.conflicts ?? 0;
-  if (pending === 0 && pendingKept === 0 && !plan && done === null && !planMutation.isError) return null;
+  const undecided = overview.data?.undecided ?? 0;
+  if (pending === 0 && pendingKept === 0 && undecided === 0 && !plan && done === null && !planMutation.isError) return null;
 
   const kept = plan?.conflicts ?? [];
   const adoptable = kept.find((c) => isOwnEdit(c) && !c.changedKeys?.length);
   const changes = plan?.changes ?? [];
-  const writeCount = changes.length + (overwrite ? kept.length : 0);
+  const asks = (plan?.asks ?? []).filter((a) => overwrite || !a.onlyIfReplaced);
+  // Left out as long as its box isn't ticked.
+  const waits = (c: Change) =>
+    !allowed.includes(c.artifact) && asks.some((a) => a.artifact === c.artifact && a.agents.includes(c.agent));
+  const writing = changes.filter((c) => !waits(c));
+  const replacing = overwrite ? kept.filter((c) => !waits(c)) : [];
+  const writeCount = writing.length + replacing.length;
+  // A pick can leave nothing to write: the value is there already.
+  const answered = (plan?.settings ?? []).some((c) => c.chosen && uses.includes(`${c.setting}=${c.chosen}`));
 
-  const notices = applying(plan?.review ?? [], overwrite);
+  // What an item with a box runs is said at its box.
+  const notices = applying(plan?.review ?? [], overwrite).filter(
+    (n) => n.does === "sets" || !asks.some((a) => a.artifact === n.artifact),
+  );
   const alarms = alarming(notices).length;
 
   const itemsReady = new Set(
@@ -150,13 +174,19 @@ export function SyncDock() {
   ).size;
 
   const keptGroups = groupBy(kept, "kept", (c) =>
-    overwrite
+    overwrite && !waits(c)
       ? { tag: "! replace", tone: "text-danger", legend: overwriteLegend }
       : { tag: isOwnEdit(c) ? "= your edit" : "= your file", tone: "text-sync", legend: keptLegend },
   );
-  const changeGroups = groupBy(changes, "write", (c) => ({
+  const changeGroups = groupBy(writing, "write", (c) => ({
     tag: c.op === "create" ? "+ install" : c.op === "delete" ? "− remove" : "~ update",
     tone: c.op === "create" ? "text-sync" : c.op === "delete" ? "text-danger" : "text-warn",
+    legend: writeLegend,
+  }));
+
+  const waitingGroups = groupBy(changes.filter(waits), "waits", () => ({
+    tag: "· left out",
+    tone: "text-ink-dim",
     legend: writeLegend,
   }));
 
@@ -181,7 +211,7 @@ export function SyncDock() {
               {agents.length === 1 ? `in ${agents[0]}` : `in ${agents.length} agents: ${agents.join(", ")}`}
             </span>
             {g.entries
-              .filter((c) => (c.changedKeys ?? []).length > 0)
+              .filter((c) => (c.changedKeys ?? []).length > 0 && !c.settings)
               .map((c) => (
                 <span
                   key={`${c.op}|${c.agent}|${c.relPath}`}
@@ -191,6 +221,9 @@ export function SyncDock() {
                   {agents.length > 1 ? ` in ${c.agent}` : ""}: {c.changedKeys!.join(", ")}
                 </span>
               ))}
+            {g.entries.map((c) => (
+              <SettingLines key={`${c.op}|${c.agent}|${c.relPath}`} change={c} kept={isKept(c) && !overwrite} />
+            ))}
           </span>
           <span className="whitespace-nowrap text-ink-dim">
             {isOpen ? "hide" : <>{<span className="max-sm:sr-only">see </span>}diff</>}{" "}
@@ -251,7 +284,7 @@ export function SyncDock() {
                     Left exactly as {done.held.length === 1 ? "it is" : "they are"} now; nothing was lost.{" "}
                     <button
                       type="button"
-                      onClick={() => planMutation.mutate()}
+                      onClick={() => planMutation.mutate([])}
                       className="font-medium text-ember underline-offset-2 hover:underline"
                     >
                       Review again
@@ -267,6 +300,9 @@ export function SyncDock() {
                   </span>
                   Wrote {plural(done.written, "file")}.
                 </span>{" "}
+                {done.waiting.length > 0
+                  ? `Left out, because you didn't tick ${done.waiting.length === 1 ? "it" : "them"}: ${done.waiting.join(", ")}. `
+                  : ""}
                 {done.kept > 0 ? `${done.kept} kept exactly as ${done.kept === 1 ? "it was" : "they were"}. ` : ""}
                 {done.replaced > 0 ? (
                   <span className="text-danger">
@@ -289,7 +325,7 @@ export function SyncDock() {
                   Review — nothing has been written yet
                 </h2>
                 <p className="font-mono text-xs text-ink-dim">
-                  {plural(changes.length, "file")} to write
+                  {plural(writing.length, "file")} to write
                   {kept.length > 0 ? (
                     <span className={overwrite ? "text-danger" : ""}>
                       {" "}
@@ -300,6 +336,19 @@ export function SyncDock() {
               </div>
 
               <div className="mt-3 min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+                <SettingChoices
+                  clashes={plan.settings ?? []}
+                  kept={overwrite ? [] : kept}
+                  uses={uses}
+                  busy={planMutation.isPending}
+                  onChange={(next) => planMutation.mutate(next)}
+                />
+                {planMutation.isError ? (
+                  <p role="alert" className="text-xs text-danger">
+                    Could not use that: {planMutation.error.message}
+                  </p>
+                ) : null}
+                <Asks asks={asks} allowed={allowed} onChange={setAllowed} />
                 <WhatRuns notices={notices} />
                 <BrokenItems items={plan.broken} />
                 {kept.length > 0 ? (
@@ -323,7 +372,7 @@ export function SyncDock() {
                             {" "}
                             To make an edit the store's version, in a terminal:{" "}
                             <code className="break-all font-mono text-ink">
-                              loadout adopt {adoptable.artifact} --agent {adoptable.agent}
+                              loadout adopt {word(adoptable.artifact)} --agent {word(adoptable.agent)}
                             </code>
                           </>
                         ) : null}
@@ -332,14 +381,25 @@ export function SyncDock() {
                   </div>
                 ) : null}
 
-                {changes.length > 0 ? (
+                {writing.length > 0 ? (
                   <div>
                     <h3 className="font-mono text-xs uppercase tracking-[0.14em] text-ink-dim">
                       Will be written into your agents — {plural(changeGroups.length, "item")},{" "}
-                      {plural(changes.length, "file")}
+                      {plural(writing.length, "file")}
                     </h3>
                     <ul className="mt-1.5 space-y-0.5">
                       {changeGroups.map(row)}
+                    </ul>
+                  </div>
+                ) : null}
+                {waitingGroups.length > 0 ? (
+                  <div>
+                    <h3 className="font-mono text-xs uppercase tracking-[0.14em] text-ink-dim">
+                      Not written until you tick {waitingGroups.length === 1 ? "it" : "them"} above —{" "}
+                      {plural(waitingGroups.length, "item")}
+                    </h3>
+                    <ul className="mt-1.5 space-y-0.5">
+                      {waitingGroups.map(row)}
                     </ul>
                   </div>
                 ) : null}
@@ -382,15 +442,19 @@ export function SyncDock() {
                 <button
                   type="button"
                   onClick={() => applyMutation.mutate({ token: plan.token, overwriteConflicts: overwrite })}
-                  disabled={applyMutation.isPending || writeCount === 0}
+                  disabled={applyMutation.isPending || planMutation.isPending || (writeCount === 0 && !answered)}
                   className={overwrite ? "btn-danger" : "btn-ember"}
                 >
                   {applyMutation.isPending
                     ? "Writing…"
-                    : overwrite
-                      ? `Write ${plural(writeCount, "file")} — replacing ${kept.length} of mine`
-                      : writeCount === 0
-                        ? "Nothing to write"
+                    : writeCount === 0
+                      ? answered
+                        ? "Remember my choice"
+                        : asks.length > 0
+                        ? "Tick what to install"
+                        : "Nothing to write"
+                      : overwrite
+                        ? `Write ${plural(writeCount, "file")} — replacing ${replacing.length} of mine`
                         : `Write ${plural(writeCount, "file")}`}
                 </button>
                 <button type="button" onClick={() => setPlan(null)} className="btn-ghost">
@@ -441,6 +505,11 @@ export function SyncDock() {
                     <span className="tnum font-medium text-ink">{pendingKept}</span> file
                     {pendingKept === 1 ? "" : "s"} of yours differ from the store — kept until you decide
                   </>
+                ) : undecided > 0 ? (
+                  <>
+                    <span className="tnum font-medium text-ink">{undecided}</span> setting{undecided === 1 ? "" : "s"}: items in
+                    your store disagree — pick whose value counts
+                  </>
                 ) : (
                   <>Changes are waiting for review</>
                 )}
@@ -452,7 +521,7 @@ export function SyncDock() {
               </p>
               <button
                 type="button"
-                onClick={() => planMutation.mutate()}
+                onClick={() => planMutation.mutate([])}
                 disabled={planMutation.isPending}
                 className="btn-outline"
               >

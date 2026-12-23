@@ -14,9 +14,10 @@ import (
 func TestReview_SaysWhereAScriptCanBeRead(t *testing.T) {
 	giver := newEnv(t)
 	giver.mustRun("init")
+	long := strings.Repeat("exit 0\n", 201) // a shorter one is shown in full
 	giver.addToStore(
-		storeArtifact{"guard", "hook", "hooks/guard", map[string]string{"hook.yaml": "event: stop\nscript: run.sh\n", "run.sh": "exit 0\n"}},
-		storeArtifact{"tool", "skill", "skills/tool", map[string]string{"SKILL.md": smallSkill, "scripts/x.sh": "exit 0\n"}},
+		storeArtifact{"guard", "hook", "hooks/guard", map[string]string{"hook.yaml": "event: stop\nscript: run.sh\n", "run.sh": long}},
+		storeArtifact{"tool", "skill", "skills/tool", map[string]string{"SKILL.md": smallSkill, "scripts/x.sh": long}},
 	)
 	folder, archive := filepath.Join(t.TempDir(), "kit"), filepath.Join(t.TempDir(), "kit.tar.gz")
 	giver.mustRun("bundle", "export", "--out", folder)
@@ -26,14 +27,14 @@ func TestReview_SaysWhereAScriptCanBeRead(t *testing.T) {
 	e.mustRun("init")
 	for _, from := range []string{folder, archive} {
 		script, skill := readable(t, e, "bundle", "import", from)
-		if mustRead(t, script) != "exit 0\n" || !exists(filepath.Join(skill, "scripts", "x.sh")) {
+		if mustRead(t, script) != long || mustRead(t, skill) != long {
 			t.Errorf("%s: %s and %s don't show what comes in", from, script, skill)
 		}
 	}
 
 	e.mustRun("bundle", "import", folder, "--yes")
 	out, _ := e.run("n\n", "sync")
-	wantContains(t, out, "read it first: "+e.store("hooks", "guard", "run.sh"), "read it first: "+e.store("skills", "tool"))
+	wantContains(t, out, "Read it first: "+e.store("hooks", "guard", "run.sh"), "Read it first: "+e.store("skills", "tool", "scripts", "x.sh"))
 }
 
 // readable runs a command up to its question and hands out the two places it
@@ -62,14 +63,14 @@ func readable(t *testing.T, e *env, args ...string) (script, skill string) {
 		}
 	}
 	at := func(what string) string {
-		_, rest, _ := strings.Cut(seen.String(), what+" — read it first: ")
+		_, rest, _ := strings.Cut(seen.String(), what+": too long to show here (201 lines, 1407 bytes). Read it first: ")
 		line, _, _ := strings.Cut(rest, "\n")
 		if !filepath.IsAbs(line) {
 			t.Fatalf("no place for %q:\n%s", what, seen.String())
 		}
 		return line
 	}
-	return at("run.sh on stop"), at("scripts/x.sh")
+	return at("run.sh"), at("scripts/x.sh")
 }
 
 // A folder an agent is started in, or git, must not lie in someone else's

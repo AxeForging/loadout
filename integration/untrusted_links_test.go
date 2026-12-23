@@ -11,6 +11,7 @@ import (
 )
 
 func TestUntrustedPaths_BundleLinkToAPrivateFileIsRefused(t *testing.T) {
+	t.Parallel()
 	note := fakeBundle{artifacts: []fakeArtifact{{ID: "n", Kind: "instruction", Path: "instructions/n.md", Files: map[string]string{"n.md": "x"}}}}
 	for name, plant := range map[string]func(t *testing.T, v victim, root string){
 		"the file is a link": func(t *testing.T, v victim, root string) {
@@ -67,6 +68,7 @@ func TestUntrustedPaths_BundleLinkToAPrivateFileIsRefused(t *testing.T) {
 // TestUntrustedPaths_ExportNeverPacksALinkedPrivateFile: exporting is
 // publishing, and a store pulled from a team can hold such a link.
 func TestUntrustedPaths_ExportNeverPacksALinkedPrivateFile(t *testing.T) {
+	t.Parallel()
 	formats := map[string][]string{
 		"folder": {}, "archive": {"--archive"}, "flat": {"--flat"},
 		"selected folder": {"--artifacts", "n"}, "selected archive": {"--archive", "--artifacts", "n"}, "selected flat": {"--flat", "--artifacts", "n"},

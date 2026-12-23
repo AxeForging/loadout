@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -77,6 +78,20 @@ type GitHubBackend struct {
 	Dir         string // specs directory (for config updates)
 	ProjectRoot string
 	Config      *Config
+	// Confirm is asked before an issue is edited; what says what changes. The
+	// project names the repository, and a project can come from anyone.
+	Confirm func(what string, issue int, repo string) bool
+}
+
+// ErrNotEdited: the answer was no.
+var ErrNotEdited = errors.New("the issue was not changed; --yes changes it without asking")
+
+func (b *GitHubBackend) edit(ctx context.Context, repo string, issue int, body []byte, what string) error {
+	if b.Confirm == nil || !b.Confirm(what, issue, repo) {
+		return ErrNotEdited
+	}
+	_, err := gh(ctx, body, "issue", "edit", strconv.Itoa(issue), "--repo", repo, "--body-file", "-")
+	return err
 }
 
 // Repo resolves the configured or auto-detected owner/name.
@@ -149,7 +164,11 @@ func (b *GitHubBackend) SetStep(ctx context.Context, spec SpecInfo, stepID strin
 	if !changed {
 		return false, nil
 	}
-	_, err = gh(ctx, out, "issue", "edit", strconv.Itoa(issue), "--repo", repo, "--body-file", "-")
+	state := "open"
+	if done {
+		state = "done"
+	}
+	err = b.edit(ctx, repo, issue, out, fmt.Sprintf("Mark step %s as %s in", stepID, state))
 	return err == nil, err
 }
 
@@ -187,15 +206,14 @@ func (b *GitHubBackend) CreateIssue(ctx context.Context, spec SpecInfo, body []b
 
 // SetBody replaces the tracking issue's entire body — used by sync when
 // pushing local structure/state to GitHub.
-func (b *GitHubBackend) SetBody(ctx context.Context, spec SpecInfo, body []byte) (bool, error) {
+func (b *GitHubBackend) SetBody(ctx context.Context, spec SpecInfo, body []byte) error {
 	repo, err := b.Repo(ctx)
 	if err != nil {
-		return false, err
+		return err
 	}
 	issue, err := b.issueOf(spec)
 	if err != nil {
-		return false, err
+		return err
 	}
-	_, err = gh(ctx, body, "issue", "edit", strconv.Itoa(issue), "--repo", repo, "--body-file", "-")
-	return err == nil, err
+	return b.edit(ctx, repo, issue, body, "Replace the whole text of")
 }

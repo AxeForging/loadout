@@ -15,15 +15,9 @@ func installCmd() *cli.Command {
 		Usage:     "First-time full install of the store into one agent",
 		ArgsUsage: "<agent>",
 		Flags: []cli.Flag{
-			&cli.BoolFlag{
-				Name:    "yes",
-				Aliases: []string{"y"},
-				Usage:   "Apply without the interactive confirmation prompt",
-			},
-			&cli.BoolFlag{
-				Name:  "dry-run",
-				Usage: "Show the plan and exit without writing",
-			},
+			yesFlag(),
+			allowFlag(),
+			dryRunFlag(),
 			forceFlag(),
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {

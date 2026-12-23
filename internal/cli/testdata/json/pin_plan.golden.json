@@ -37,6 +37,10 @@
       ]
     }
   ],
+  "only": [],
+  "keptBack": [],
   "leftOut": [],
-  "items": []
+  "items": [],
+  "undo": false,
+  "diff": ""
 }

@@ -45,6 +45,10 @@ func Export(s *store.Store, dest, createdBy string) (_ Meta, err error) {
 	if err := store.CopyInside(s.Root, dest); err != nil {
 		return Meta{}, err
 	}
+	// Which versions you said no to is yours to know, and import ignores it.
+	if err := os.Remove(filepath.Join(dest, "sources.items.yaml")); err != nil && !os.IsNotExist(err) {
+		return Meta{}, err
+	}
 	meta := Meta{
 		APIVersion: APIVersion,
 		Name:       s.Manifest.Name,

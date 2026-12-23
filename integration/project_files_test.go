@@ -91,7 +91,7 @@ func TestProject_RemoveAndRestoreCheckAgain(t *testing.T) {
 	mustWrite(t, file, `{"own":1}`)
 	e.mustRun("init")
 	e.addToStore(storeArtifact{"search", "mcp", "mcps/search", map[string]string{"mcp.yaml": projectMCP}})
-	e.mustRun("sync", "--yes", "--project", project)
+	e.mustAllow("sync", "--yes", "--project", project)
 	installed := mustRead(t, file)
 	mustWrite(t, other, installed)
 	link(t, other, file)
@@ -115,7 +115,7 @@ func TestProject_LinksInsideItKeepWorking(t *testing.T) {
 	link(t, project, at) // the project itself may be reached by a link
 	e.mustRun("init")
 	e.addToStore(storeArtifact{"search", "mcp", "mcps/search", map[string]string{"mcp.yaml": projectMCP}})
-	e.mustRun("sync", "--yes", "--project", at)
+	e.mustAllow("sync", "--yes", "--project", at)
 	wantContains(t, mustRead(t, filepath.Join(project, "config", "mcp.json")), `"own":1`, "mcp.example.com")
 	wantContains(t, e.mustRun("status", "--project", at), "in-sync")
 }

@@ -50,14 +50,21 @@ func repoState(t *testing.T, dir string) string {
 	}, "\n--\n")
 }
 
+// cloneAs is a working clone of somebody with this name.
+func cloneAs(t *testing.T, upstream, name string) string {
+	t.Helper()
+	dev := filepath.Join(t.TempDir(), "dev")
+	gitIn(t, filepath.Dir(dev), "clone", "--quiet", upstream, dev)
+	gitIn(t, dev, "config", "user.email", strings.ToLower(name)+"@example.com")
+	gitIn(t, dev, "config", "user.name", name)
+	return dev
+}
+
 // ownClone is the person's working clone of the source: a commit they have
 // not pushed, a tag only they have and an edit they have not committed.
 func ownClone(t *testing.T, upstream string) string {
 	t.Helper()
-	dev := filepath.Join(t.TempDir(), "dev")
-	gitIn(t, filepath.Dir(dev), "clone", "--quiet", upstream, dev)
-	gitIn(t, dev, "config", "user.email", "t@example.com")
-	gitIn(t, dev, "config", "user.name", "t")
+	dev := cloneAs(t, upstream, "t")
 	commitUpstreamSkill(t, dev, "beta", "beta UNPUSHED", "wip: not pushed")
 	gitIn(t, dev, "tag", "only-here")
 	if err := os.WriteFile(filepath.Join(dev, "alpha", "SKILL.md"), []byte("not committed\n"), 0o644); err != nil {
@@ -70,6 +77,7 @@ func ownClone(t *testing.T, upstream string) string {
 // export them for the whole shell: loadout must still work on its own clone
 // and leave the repository they name alone.
 func TestSource_RepositoryVariablesNeverReachThePersonsOwnRepository(t *testing.T) {
+	t.Parallel()
 	for name, vars := range map[string]func(dev string) []string{
 		"GIT_DIR": func(dev string) []string { return []string{"GIT_DIR=" + dev + "/.git"} },
 		"GIT_DIR and GIT_WORK_TREE": func(dev string) []string {

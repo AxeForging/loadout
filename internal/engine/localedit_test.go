@@ -72,7 +72,7 @@ func TestApply_DoesNotSilentlyOverwriteHandEditedManagedBlock(t *testing.T) {
 		t.Fatalf("LocalEdits() = %d item(s), want CLAUDE.md", len(locals))
 	}
 
-	if _, err := env.eng.Apply(context.Background(), p, func(*Plan) bool { return true }); err != nil {
+	if _, err := env.eng.Apply(context.Background(), p, yesToAll); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(claudeMD); string(got) != edited {
@@ -103,7 +103,7 @@ func TestApply_DoesNotSilentlyOverwriteHandEditedSkillFile(t *testing.T) {
 	}
 
 	p := env.plan(t)
-	n, err := env.eng.Apply(context.Background(), p, func(*Plan) bool { return true })
+	n, err := env.eng.Apply(context.Background(), p, yesToAll)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestApply_OverwritesLocalEditWhenForcedAndSnapshotsIt(t *testing.T) {
 	}
 	p := env.plan(t)
 	p.OverwriteConflicts = true
-	if n, err := env.eng.Apply(context.Background(), p, func(*Plan) bool { return true }); err != nil || n != 1 {
+	if n, err := env.eng.Apply(context.Background(), p, yesToAll); err != nil || n != 1 {
 		t.Fatalf("Apply() = %d, %v; want 1 forced write", n, err)
 	}
 	if got, _ := os.ReadFile(abs); string(got) == "my tweaks\n" {
@@ -214,7 +214,7 @@ func TestApply_SharedFileKeepsSkippedBlockWhileUpdatingSibling(t *testing.T) {
 				}
 			}
 			p.OverwriteConflicts = force
-			if _, err := env.eng.Apply(context.Background(), p, func(*Plan) bool { return true }); err != nil {
+			if _, err := env.eng.Apply(context.Background(), p, yesToAll); err != nil {
 				t.Fatal(err)
 			}
 			got, _ := os.ReadFile(claudeMD)

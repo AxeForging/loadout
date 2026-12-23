@@ -24,8 +24,25 @@
       "ownedElsewhere": [],
       "legacyBaseline": [],
       "ambiguous": [],
-      "leftOut": [],
-      "items": []
+      "only": [],
+      "keptBack": [
+        "delta"
+      ],
+      "leftOut": [
+        {
+          "kind": "skill",
+          "name": "epsilon",
+          "reason": "kept-back",
+          "paths": [],
+          "problem": "",
+          "settings": [],
+          "review": [],
+          "needs": []
+        }
+      ],
+      "items": [],
+      "undo": false,
+      "diff": ""
     },
     {
       "source": "held",
@@ -45,8 +62,18 @@
       "ownedElsewhere": [],
       "legacyBaseline": [],
       "ambiguous": [],
+      "only": [],
+      "keptBack": [],
       "leftOut": [],
-      "items": []
+      "items": [],
+      "undo": false,
+      "diff": ""
+    }
+  ],
+  "errors": [
+    {
+      "source": "away",
+      "error": "no such repo"
     }
   ]
 }

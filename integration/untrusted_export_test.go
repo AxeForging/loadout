@@ -14,6 +14,7 @@ import (
 // TestUntrustedPaths_ExportedProfileNameIsOneName: the name of a profile to
 // export was joined into a path to read and a path to write, unchecked.
 func TestUntrustedPaths_ExportedProfileNameIsOneName(t *testing.T) {
+	t.Parallel()
 	names := map[string]string{
 		"escape": "../../../../../private", "parent": "..", "nested": "a/b", "absolute": "/private", "backslash": `..\private`,
 	}

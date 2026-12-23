@@ -3,25 +3,26 @@ package source
 import (
 	"context"
 	"fmt"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 
-	"github.com/AxeForging/loadout/internal/store"
+	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/pmezard/go-difflib/difflib"
 )
 
-// UpstreamDiff renders unified diffs between a source-owned skill's store
+// UpstreamDiff renders unified diffs between a source-owned item's store
 // content (possibly locally edited) and its content at the source's remote
 // head. Read-only: it refreshes the cache clone but never writes the store.
-func (m *Manager) UpstreamDiff(ctx context.Context, skillID string) (string, error) {
-	art, ok := m.Store.Artifact(skillID)
+func (m *Manager) UpstreamDiff(ctx context.Context, id string) (string, error) {
+	art, ok := m.Store.Artifact(id)
 	if !ok {
-		return "", fmt.Errorf("no artifact %q in the store", skillID)
+		return "", fmt.Errorf("no artifact %q in the store", id)
 	}
 	srcName := strings.TrimPrefix(art.Origin, "source:")
 	if srcName == art.Origin {
-		return "", fmt.Errorf("artifact %q has origin %q, not a source — --upstream only applies to skills imported via 'loadout source add'", skillID, orLocal(art.Origin))
+		return "", fmt.Errorf("artifact %q has origin %q, not a source — --upstream only applies to items imported via 'loadout source add'", id, orLocal(art.Origin))
 	}
 	ref, _, err := m.find(srcName)
 	if err != nil {
@@ -31,40 +32,60 @@ func (m *Manager) UpstreamDiff(ctx context.Context, skillID string) (string, err
 	if _, err := cloneFull(ctx, ref.URL, ref.Ref, dir); err != nil {
 		return "", err
 	}
-	skills, err := DiscoverSkills(dir, ref.Subdir)
+	found, err := discover(dir, ref.Subdir)
 	if err != nil {
 		return "", err
 	}
-	upstreamName := art.UpstreamName()
-	skills, ambiguous := splitAmbiguous(dir, skills)
-	if a, ok := findAmbiguous(ambiguous, upstreamName); ok {
+	found, ambiguous := splitAmbiguous(dir, found)
+	upstream := itemKey(art.Kind, art.UpstreamName())
+	if a, ok := findAmbiguous(ambiguous, upstream); ok {
 		return "", fmt.Errorf("source %q: %s", srcName, a.explain())
 	}
-	var upstream *SkillDir
-	for i := range skills {
-		if skills[i].Name == upstreamName {
-			upstream = &skills[i]
-			break
-		}
+	f, ok, err := find(found, upstream)
+	if err != nil {
+		return "", err
 	}
-	if upstream == nil {
-		return "", fmt.Errorf("skill %q no longer exists upstream in source %q", upstreamName, srcName)
+	if !ok {
+		return "", fmt.Errorf("%s %q no longer exists upstream in source %q", kindWords[art.Kind][0], art.UpstreamName(), srcName)
 	}
-
+	rec, err := m.record(ref)
+	if err != nil {
+		return "", err
+	}
+	if f, err = m.as(f, art, rec.current(ref, art)); err != nil {
+		return "", err
+	}
 	current, err := m.Store.Content(art)
 	if err != nil {
 		return "", err
 	}
-	upstreamContent, err := store.ReadTree(upstream.Path)
+	if f.Kind == domain.KindSkill {
+		f.Problem = "" // a badly formatted one can still be read
+	}
+	theirs, err := f.content(path.Base(art.Path))
 	if err != nil {
 		return "", err
 	}
+	return diffContents(current, theirs, "store/"+art.Path, "upstream/"+srcName+"/"+art.UpstreamName())
+}
 
+// diffContents renders the unified diffs between two versions of an item.
+func diffContents(from, to domain.Content, fromDir, toDir string) (string, error) {
+	files, err := diffFiles(from, to, fromDir, toDir)
+	var out strings.Builder
+	for _, f := range files {
+		out.WriteString(f.Diff)
+	}
+	return out.String(), err
+}
+
+// diffFiles is that for each file that differs.
+func diffFiles(from, to domain.Content, fromDir, toDir string) ([]FileDiff, error) {
 	names := map[string]bool{}
-	for p := range current.Files {
+	for p := range from.Files {
 		names[p] = true
 	}
-	for p := range upstreamContent.Files {
+	for p := range to.Files {
 		names[p] = true
 	}
 	paths := make([]string, 0, len(names))
@@ -73,28 +94,24 @@ func (m *Manager) UpstreamDiff(ctx context.Context, skillID string) (string, err
 	}
 	sort.Strings(paths)
 
-	var out strings.Builder
+	var out []FileDiff
 	for _, p := range paths {
-		local, upstreamRaw := current.Files[p], upstreamContent.Files[p]
-		if string(local) == string(upstreamRaw) {
+		if string(from.Files[p]) == string(to.Files[p]) {
 			continue
 		}
 		text, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{
-			A:        difflib.SplitLines(string(local)),
-			B:        difflib.SplitLines(string(upstreamRaw)),
-			FromFile: "store/" + art.Path + "/" + p,
-			ToFile:   "upstream/" + srcName + "/" + upstreamName + "/" + p,
+			A:        difflib.SplitLines(string(from.Files[p])),
+			B:        difflib.SplitLines(string(to.Files[p])),
+			FromFile: fromDir + "/" + p,
+			ToFile:   toDir + "/" + p,
 			Context:  3,
 		})
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		out.WriteString(text)
+		out = append(out, FileDiff{File: p, Diff: text})
 	}
-	if out.Len() == 0 {
-		return "", nil
-	}
-	return out.String(), nil
+	return out, nil
 }
 
 func orLocal(origin string) string {

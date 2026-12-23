@@ -2,10 +2,12 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/AxeForging/loadout/internal/domain"
+	"github.com/AxeForging/loadout/internal/engine"
 	"github.com/AxeForging/loadout/internal/review"
 	"github.com/AxeForging/loadout/internal/safetext"
 	"github.com/charmbracelet/lipgloss"
@@ -171,10 +173,17 @@ func (m *Model) renderOverview() screen {
 	if m.plan != nil {
 		changes := len(m.plan.Changes())
 		b += "\n"
+		for _, f := range m.plan.BadFiles() {
+			b += sprintf("  %s\n", styleErr.Render(string(sprintf("%s: %s can't be read and stays as it is: %s", f.Agent, f.Path, f.Reason))))
+		}
 		for _, br := range m.plan.Broken {
+			if br.Agent != "" {
+				continue
+			}
 			b += sprintf("  %s\n", styleErr.Render(string(sprintf("%s %s can't be used and is left out: %s", br.Artifact.Kind, br.Artifact.ID, br.Reason))))
 			for _, c := range br.Active {
-				b += sprintf("    %s\n", styleErr.Render(string(sprintf("still active in %s: %s — remove that copy with: loadout rm %s", c.Agent, c.Path, br.Artifact.ID))))
+				b += sprintf("    %s\n", styleErr.Render(string(sprintf("still active in %s: %s — remove that copy with:", c.Agent, c.Path))))
+				b += sprintf("        loadout rm %s\n", safetext.Word(br.Artifact.ID))
 			}
 		}
 		if changes > 0 {
@@ -184,7 +193,7 @@ func (m *Model) renderOverview() screen {
 		}
 	}
 	if m.updateHint > 0 {
-		b += sprintf("  %s\n", styleDim.Render(fmt.Sprintf("%d source update(s) available — run: loadout update", m.updateHint)))
+		b += sprintf("  %s\n", styleDim.Render(fmt.Sprintf("%d update(s) from your sources — run: loadout update", m.updateHint)))
 	}
 	return b
 }
@@ -314,10 +323,15 @@ func (m *Model) renderDiff() screen {
 
 // confirmLines is the review: what can run first, then the files.
 func (m *Model) confirmLines() []screen {
-	changes := m.plan.Changes()
+	changes, notices := m.plan.Changes(), m.plan.Review()
+	if m.askAt >= 0 {
+		ask := m.asks[m.askAt]
+		notices = ask.Review
+		changes = slices.DeleteFunc(changes, func(it engine.Item) bool { return it.Artifact.ID != ask.Artifact.ID })
+	}
 	var lines, others []screen
 	title := false
-	for _, n := range m.plan.Review() {
+	for _, n := range notices {
 		if n.OnlyIfReplaced {
 			continue // this dialog never replaces files of the person
 		}
@@ -330,6 +344,7 @@ func (m *Model) confirmLines() []screen {
 			lines = append(lines, styleErr.Render("What this can run or allow — check it before you agree:"))
 		}
 		lines = append(lines, sprintf("! %-7s %s %s (%s): %s", n.Does, n.Kind, n.Artifact, strings.Join(n.Agents, ", "), n.What))
+		lines = append(lines, fileLines(n.Files)...)
 	}
 	lines = append(lines, others...)
 	if len(lines) > 0 {
@@ -351,14 +366,42 @@ func (m *Model) confirmLines() []screen {
 	return lines
 }
 
+// fileLines is the text of files that get run, or where to read a long one.
+func fileLines(files []review.File) []screen {
+	var out []screen
+	for _, f := range files {
+		if f.Text == "" {
+			out = append(out, sprintf("  %s: not shown here (%d lines, %d bytes). Read it first: %s", f.Name, f.Lines, f.Bytes, f.Path))
+			continue
+		}
+		out = append(out, sprintf("  %s:", f.Title()))
+		for _, line := range strings.Split(strings.TrimRight(f.Text, "\n"), "\n") {
+			out = append(out, sprintf("  | %s", strings.ReplaceAll(line, "\t", "    ")))
+		}
+	}
+	return out
+}
+
 func (m *Model) renderConfirm() screen {
 	rows, end := m.confirmRows()
 	from := min(m.confirmOffset, end) // the window may have grown
 	hint := screen("y apply · n cancel")
-	if from < end {
-		hint = sprintf("j/k scroll — %d more line(s) to see before you can apply · n cancel", end-from)
+	question := sprintf("Apply %d change(s)?", m.restCount())
+	if m.askAt < 0 && len(m.asks) > 0 {
+		hint = sprintf("y yes, then %d question(s) about what runs or loosens something · n cancel", len(m.asks))
 	}
-	head := styleTitle.Render(fmt.Sprintf("Apply %d change(s)?", len(m.plan.Changes())))
+	if m.askAt >= 0 {
+		a := m.asks[m.askAt]
+		question = sprintf("Install %s %s?", a.Artifact.Kind, a.Artifact.ID)
+		if a.Again {
+			question += " It changed since your last yes."
+		}
+		hint = "y yes · n leave it out · esc cancel all"
+	}
+	if from < end {
+		hint = sprintf("j/k scroll — %d more line(s) to see before you can say yes · n no", end-from)
+	}
+	head := styleTitle.Render(string(question))
 	body := join(rows[from:min(len(rows), from+m.confirmHeight())], "\n")
 	box := styleModal.Render(string(head + "\n\n" + body + "\n\n" + hint))
 	return screen(lipgloss.Place(m.width, m.height-4, lipgloss.Center, lipgloss.Center, box))

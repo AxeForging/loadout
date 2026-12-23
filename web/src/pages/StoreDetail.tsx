@@ -1,3 +1,4 @@
+import { cameFrom } from "../word";
 import { useState } from "react";
 import type { CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -46,7 +47,7 @@ export function StoreDetail() {
   const lines = active ? files[active].split("\n").length : 0;
   const installs = (status.data?.rows ?? []).filter((r) => r.artifact === artifact.id && r.state !== "n/a");
   const openRow = installs.find((r) => r.agent === openAgent);
-  const source = artifact.origin?.startsWith("source:") ? artifact.origin.slice("source:".length) : null;
+  const source = cameFrom(artifact.origin);
 
   return (
     <div>

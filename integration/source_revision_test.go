@@ -11,9 +11,6 @@ import (
 // (beta LATER) and lets a test publish refs named like the reviewed hash.
 func hashNamedUpstream(t *testing.T) (up, reviewed string) {
 	t.Helper()
-	// Fixed dates make every hash the same on every run.
-	t.Setenv("GIT_AUTHOR_DATE", "1700000000 +0000")
-	t.Setenv("GIT_COMMITTER_DATE", "1700000000 +0000")
 	up = makeUpstream2(t)
 	reviewed = gitOut(t, up, "rev-parse", "HEAD")
 	commitUpstreamSkill(t, up, "beta", "beta LATER", "feat: beta later")
@@ -23,6 +20,7 @@ func hashNamedUpstream(t *testing.T) (up, reviewed string) {
 // A full hash is what people paste after reviewing a commit: whatever refs
 // the source publishes, it only ever means that commit.
 func TestSourcePin_FullHashOnlyEverMeansThatCommit(t *testing.T) {
+	t.Parallel()
 	for name, publish := range map[string]func(t *testing.T, up, hash string){
 		"lightweight tag": func(t *testing.T, up, hash string) { gitIn(t, up, "update-ref", "refs/tags/"+hash, "HEAD") },
 		"annotated tag":   func(t *testing.T, up, hash string) { gitIn(t, up, "tag", "-a", "-m", "x", hash, "HEAD") },
@@ -66,6 +64,7 @@ func TestSourcePin_FullHashOnlyEverMeansThatCommit(t *testing.T) {
 }
 
 func TestSourcePin_RevisionThatIsHashAndRefNameIsRefused(t *testing.T) {
+	t.Parallel()
 	const gone = "0a6e4d4e378e57a59d1be1930b53bca34bd13a14" // a commit the source doesn't have
 	for name, c := range map[string]struct {
 		ref   func(reviewed string) string // the ref published at HEAD
@@ -110,6 +109,7 @@ func TestSourcePin_RevisionThatIsHashAndRefNameIsRefused(t *testing.T) {
 // Names made of hex digits are still ordinary names when nothing suggests a
 // commit: a date tag, a word.
 func TestSourcePin_RefNamesThatHappenToBeHexStillWork(t *testing.T) {
+	t.Parallel()
 	for _, tag := range []string{"20240115", "facade", "2024", "v1.0.0"} {
 		t.Run(tag, func(t *testing.T) {
 			e := newEnv(t)

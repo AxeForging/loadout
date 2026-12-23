@@ -22,8 +22,8 @@ func TestIsAuthFailure_RecognisesGitsCredentialErrors(t *testing.T) {
 		"fatal: Remote branch nope not found in upstream origin":                                    false,
 		"": false,
 	} {
-		if got := isAuthFailure(msg); got != want {
-			t.Errorf("isAuthFailure(%q) = %v, want %v", msg, got, want)
+		if got := IsAuthFailure(msg); got != want {
+			t.Errorf("IsAuthFailure(%q) = %v, want %v", msg, got, want)
 		}
 	}
 }

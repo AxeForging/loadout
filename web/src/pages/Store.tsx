@@ -1,9 +1,11 @@
+import { cameFrom } from "../word";
 import { useState } from "react";
 import type { CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api } from "../api";
 import { PageHeader } from "../components/Layout";
+import { OwnSettings } from "../components/OwnSettings";
 import { LoadError } from "../components/LoadError";
 import { agentsIn, pivot, worstState } from "../components/matrix";
 import { KindGlyph, StateBadge, needsAttention, stateOf, stateOrder } from "../components/StateBadge";
@@ -13,6 +15,7 @@ import { KindGlyph, StateBadge, needsAttention, stateOf, stateOrder } from "../c
 // instead of leaving people to hunt for a button that does not exist.
 export function AddToStore({ defaultOpen = false }: { defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
+  const [own, setOwn] = useState(false);
   const link = "text-ember underline-offset-2 transition-colors hover:text-ember-bright hover:underline";
   return (
     <section className="mb-6 rounded-lg border border-line">
@@ -29,12 +32,24 @@ export function AddToStore({ defaultOpen = false }: { defaultOpen?: boolean }) {
       </button>
       {open ? (
         <dl className="grid gap-x-6 gap-y-3 border-t border-line px-4 py-4 text-sm sm:grid-cols-[max-content_1fr]">
-          <dt className="font-medium text-ink">A team's skills</dt>
+          <dt className="font-medium text-ink">A team's kit</dt>
           <dd className="text-ink-dim">
             <Link to="/sources" className={link}>
               Follow a git repo
             </Link>{" "}
-            — you get its skills, and hear about updates.
+            — you get its skills, commands, instructions, settings, hooks and MCP servers, and hear about updates.
+          </dd>
+          <dt className="font-medium text-ink">Settings you have now</dt>
+          <dd className="min-w-0 text-ink-dim">
+            <button type="button" aria-expanded={own} onClick={() => setOwn((o) => !o)} className={link}>
+              Choose from your agents' settings
+            </button>{" "}
+            — by name; secrets stay out.
+            {own ? (
+              <div className="mt-3">
+                <OwnSettings />
+              </div>
+            ) : null}
           </dd>
           <dt className="font-medium text-ink">An MCP server</dt>
           <dd className="text-ink-dim">
@@ -202,7 +217,7 @@ export function StorePage() {
                 const item = matrix.get(a.id);
                 const worst = item ? worstState(item) : null;
                 const where = item && worst ? agentsIn(item, worst) : [];
-                const source = a.origin?.startsWith("source:") ? a.origin.slice("source:".length) : null;
+                const source = cameFrom(a.origin);
                 return (
                   <li key={a.id} className="wipe" style={{ "--i": Math.min(i, 12) } as CSSProperties}>
                     <Link

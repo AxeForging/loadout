@@ -18,9 +18,11 @@ type Config struct {
 	StorePath string `yaml:"storePath,omitempty"`
 	// SkillsStrategy is "per-agent" (default) or "shared-agents-dir".
 	SkillsStrategy string `yaml:"skillsStrategy,omitempty"`
-	Updates        struct {
-		CheckOnRun    bool `yaml:"checkOnRun,omitempty"`
-		IntervalHours int  `yaml:"intervalHours,omitempty"`
+	// Updates lets status and sync check the sources (off by default).
+	Updates struct {
+		CheckOnRun bool `yaml:"checkOnRun,omitempty"`
+		// IntervalHours is the time between two checks, 24 at the least.
+		IntervalHours int `yaml:"intervalHours,omitempty"`
 	} `yaml:"updates,omitempty"`
 	Backups struct {
 		// Keep caps how many pre-write snapshots are retained; 0 uses the

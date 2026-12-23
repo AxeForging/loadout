@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -52,16 +53,30 @@ func repoRoot(t *testing.T) string {
 type env struct {
 	t    *testing.T
 	home string
+	vars []string // set for loadout in this env only
 }
 
+// sideBySide holds the tests already told to run in parallel: that can be
+// said once per test, and a test can have several envs.
+// A test that calls newEnv only in its subtests says t.Parallel itself.
+var sideBySide sync.Map
+
+// newEnv also lets the test run beside others, since each has its own home. So
+// a test sets variables with e.setenv; t.Setenv would be every test's.
+// Subtests stay in line: what follows them can depend on them.
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	if _, said := sideBySide.LoadOrStore(t.Name(), true); !said && !strings.Contains(t.Name(), "/") {
+		t.Parallel()
+	}
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return &env{t: t, home: home}
 }
+
+func (e *env) setenv(name, value string) { e.vars = append(e.vars, name+"="+value) }
 
 func (e *env) claude(parts ...string) string {
 	return filepath.Join(append([]string{e.home, ".claude"}, parts...)...)
@@ -94,6 +109,7 @@ func (e *env) command(dir, pathPrepend string, args ...string) *exec.Cmd {
 		"XDG_CONFIG_HOME="+filepath.Join(e.home, ".config"),
 		"XDG_DATA_HOME="+filepath.Join(e.home, ".local", "share"),
 	)
+	cmd.Env = append(cmd.Env, e.vars...)
 	if pathPrepend != "" {
 		cmd.Env = append(cmd.Env, "PATH="+pathPrepend+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
@@ -107,6 +123,34 @@ func (e *env) mustRun(args ...string) string {
 		e.t.Fatalf("loadout %s failed: %v\n%s", strings.Join(args, " "), err, out)
 	}
 	return out
+}
+
+// following is a new store that follows a repo, as "team", with the skills
+// alpha and beta.
+func following(t *testing.T) (e *env, up string) {
+	t.Helper()
+	e, up = newEnv(t), makeUpstream2(t)
+	e.mustRun("init")
+	e.mustRun("source", "add", up, "--name", "team")
+	return e, up
+}
+
+// mustAllow is mustRun with a yes to every item that runs something, for
+// tests that are about something else.
+func (e *env) mustAllow(args ...string) string {
+	e.t.Helper()
+	return e.mustRun(e.allowing(args...)...)
+}
+
+var storeIDs = regexp.MustCompile(`(?m)^\s*(?:- )?id: *"?([^"\n]+)"?$`)
+
+// allowing adds that yes to the arguments of a sync, switch or install.
+func (e *env) allowing(args ...string) []string {
+	e.t.Helper()
+	for _, id := range storeIDs.FindAllStringSubmatch(mustRead(e.t, e.store("loadout.yaml")), -1) {
+		args = append(args, "--allow", id[1])
+	}
+	return args
 }
 
 func TestHappyPath_InitNewSyncInstallsSkill(t *testing.T) {

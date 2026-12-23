@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/AxeForging/loadout/internal/safetext"
 	"github.com/AxeForging/loadout/internal/wizard"
 	"github.com/urfave/cli/v3"
 )
@@ -88,7 +89,7 @@ func wizardCmd() *cli.Command {
 				if err := wizard.SaveProfile(s, name, answers); err != nil {
 					return err
 				}
-				say("Saved profile %q — reuse it with 'loadout wizard --profile %s'.\n", name, name)
+				say("Saved profile %q — reuse it with:\n        loadout wizard --profile %s\n", name, safetext.Word(name))
 			}
 
 			create, skip := wizard.Plan(s, answers)

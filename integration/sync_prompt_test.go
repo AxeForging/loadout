@@ -16,6 +16,7 @@ func (e *env) stateFile() string {
 // The plan showed one thing, the disk holds another by the time of the
 // answer: sync leaves that target alone and says so, and writes the others.
 func TestSync_TargetChangedWhileTheQuestionIsOpenIsKept(t *testing.T) {
+	t.Parallel()
 	const other = "OTHER-ARTIFACT"
 	for name, c := range map[string]struct {
 		art       storeArtifact
@@ -100,7 +101,7 @@ func TestSync_OtherWritesToASharedFileWhileTheQuestionIsOpenStay(t *testing.T) {
 		mustWrite(t, e.claude("CLAUDE.md"), "MY NOTES\n")
 		replaceIn(t, e.home+"/.claude.json", `"numStartups": 1`, `"numStartups": 2`)
 		replaceIn(t, e.claude("settings.json"), `"MINE"`, `"MINE", "ALLOWED MEANWHILE"`)
-	}, "sync")
+	}, e.allowing("sync")...)
 	if err != nil || strings.Contains(out, "changed while") {
 		t.Fatalf("nothing of loadout's changed, so all of it should be written: %v\n%s", err, out)
 	}

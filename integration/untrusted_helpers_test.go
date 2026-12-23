@@ -34,9 +34,8 @@ const editedSkill = "---\nname: mine\ndescription: mine\n---\nMY PRECIOUS EDIT\n
 
 func newVictim(t *testing.T) victim {
 	t.Helper()
-	binary(t) // built before TMPDIR moves into the home
 	v := victim{newEnv(t)}
-	t.Setenv("TMPDIR", filepath.Join(v.home, "tmp"))
+	v.setenv("TMPDIR", filepath.Join(v.home, "tmp"))
 	v.write(t, "tmp/keep", "")
 	v.write(t, "Documents/thesis.txt", "thesis")
 	v.write(t, "Documents/x/SKILL.md", "not a store folder")
@@ -50,7 +49,13 @@ func newVictim(t *testing.T) victim {
 
 func (v victim) write(t *testing.T, rel, content string) {
 	t.Helper()
-	p := filepath.Join(v.home, filepath.FromSlash(rel))
+	writeUnder(t, v.home, rel, content)
+}
+
+// writeUnder writes a file, given with slashes, and the folders it needs.
+func writeUnder(t *testing.T, dir, rel, content string) {
+	t.Helper()
+	p := filepath.Join(dir, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -14,8 +14,8 @@ import (
 func adoptCmd() *cli.Command {
 	return &cli.Command{
 		Name:      "adopt",
-		Usage:     "Copy local edits of an installed artifact from one agent back into the store",
-		ArgsUsage: "<artifact>",
+		Usage:     "Copy local edits of an installed artifact from one agent back into the store; without an artifact, choose from the agent's own settings",
+		ArgsUsage: "[artifact]",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:     "agent",
@@ -26,17 +26,23 @@ func adoptCmd() *cli.Command {
 			projectFlag(),
 			&cli.BoolFlag{Name: "dry-run", Usage: "Show what would change in the store and exit"},
 			&cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Adopt without the interactive confirmation prompt"},
+			&cli.StringSliceFlag{Name: "settings", Usage: "Put these settings of the agent's own file into the store, by name (permissions takes all below it)"},
+			&cli.StringFlag{Name: "as", Usage: "With --settings: the item in the store they go into", Value: "my-settings"},
+			&cli.BoolFlag{Name: "json", Usage: "Without an artifact: print the agent's settings as a stable JSON document on stdout"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			id := cmd.Args().First()
-			if id == "" || cmd.Args().Len() > 1 {
-				return fmt.Errorf("usage: loadout adopt <artifact> --agent <agent>")
+			if cmd.Args().Len() > 1 || (id != "" && (cmd.IsSet("settings") || cmd.IsSet("as") || cmd.Bool("json"))) {
+				return fmt.Errorf("usage: loadout adopt <artifact> --agent <agent>, or loadout adopt --agent <agent> [--settings <names> [--as <item>]]")
 			}
 			eng, err := newEngine(cmd)
 			if err != nil {
 				return err
 			}
 			agent := domain.AgentID(cmd.String("agent"))
+			if id == "" {
+				return adoptSettings(ctx, cmd, eng, agent)
+			}
 			ap, err := eng.PlanAdopt(ctx, id, agent)
 			if err != nil {
 				return err

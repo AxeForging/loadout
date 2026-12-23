@@ -55,7 +55,7 @@ func TestWhatRuns_SyncShowsItBeforeAskingAndWithYes(t *testing.T) {
 		t.Errorf("a password is shown:\n%s", out)
 	}
 	wantContains(t, e.mustRun("sync", "--dry-run"), dangerousLines...)
-	wantContains(t, e.mustRun("sync", "--yes"), dangerousLines...)
+	wantContains(t, e.mustAllow("sync", "--yes"), dangerousLines...)
 
 	// Later, only what is new or changed.
 	replaceIn(t, e.store("instructions", "notes.md"), "kind", "brief")
@@ -65,7 +65,7 @@ func TestWhatRuns_SyncShowsItBeforeAskingAndWithYes(t *testing.T) {
 	replaceIn(t, e.store("skills", "tool", "SKILL.md"), "Now:", "Later: !`git push` and")
 	replaceIn(t, e.store("settings", "team", "claude-code.yaml"), "'Bash(*)'", "'Bash(*)', Write")
 	replaceIn(t, e.store("hooks", "guard", "run.sh"), "echo 1", "echo 2")
-	out = e.mustRun("sync", "--yes")
+	out = e.mustAllow("sync", "--yes")
 	wantContains(t, out, "runs when it is used: `git push`\n", "permissions.allow: Write\n", "loadout-guard.sh on PreToolUse")
 	for _, old := range []string{"`git status`", "Bash(git", "apiKeyHelper", "curl", "scripts/a.sh"} {
 		if strings.Contains(out, old) {
@@ -150,7 +150,7 @@ func TestWhatRuns_Switch(t *testing.T) {
 	e.mustRun("loadouts", "save", "all", "notes", "guard", "db", "team", "tool")
 	out, _ := e.run("n\n", "loadouts", "switch", "all")
 	wantContains(t, beforeQuestion(t, out), dangerousLines...)
-	wantContains(t, e.mustRun("loadouts", "switch", "all", "--yes"), dangerousLines...)
+	wantContains(t, e.mustAllow("loadouts", "switch", "all", "--yes"), dangerousLines...)
 }
 
 func TestWhatRuns_Restore(t *testing.T) {
@@ -158,7 +158,7 @@ func TestWhatRuns_Restore(t *testing.T) {
 	e.mustRun("init")
 	mustWrite(t, e.claude("settings.json"), `{"apiKeyHelper":"./old.sh","env":{"OLD_API_KEY":"plainvalue"}}`)
 	e.addToStore(settings("team", "apiKeyHelper: ./new.sh\n"), storeArtifact{"tool", "skill", "skills/tool", map[string]string{"SKILL.md": "---\nname: tool\ndescription: d\n---\n!`git status`\n", "scripts/a.sh": "echo 1\n"}})
-	e.mustRun("sync", "--yes", "--force")
+	e.mustAllow("sync", "--yes", "--force")
 	mustWrite(t, e.claude("settings.json"), "{}")
 	e.mustRun("rm", "--yes", "tool")
 	id := strings.Fields(strings.Split(e.mustRun("restore"), "\n")[1])[0]

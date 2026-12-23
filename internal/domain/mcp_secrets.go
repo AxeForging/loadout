@@ -142,18 +142,7 @@ func (s *secretScan) text(place, from, v string) string {
 		pem = pemOnlyRe
 	}
 	v = pem.ReplaceAllStringFunc(v, func(t string) string { return s.replace(place, from+"_KEY", t) })
-	v = submatch(urlUserRe, v, func(m []string) string {
-		scheme, user, pass := m[1], m[2], strings.TrimPrefix(m[3], ":")
-		switch {
-		case pass != "" && !harmless(pass):
-			pass, _ = s.swap(place, from+"_PASSWORD", pass)
-			return scheme + user + ":" + pass + "@"
-		case pass == "" && strings.HasPrefix(strings.ToLower(scheme), "http") && len(user) >= 16 && strings.ContainsAny(user, "0123456789"):
-			user, _ = s.swap(place, from+"_TOKEN", user)
-			return scheme + user + m[3] + "@"
-		}
-		return m[0]
-	})
+	v = s.userOf(place, from, v)
 	v = s.named(place, v)
 	v = tokenRe.ReplaceAllStringFunc(v, func(t string) string { return s.replace(place, from+"_TOKEN", t) })
 	if s.guess {
@@ -165,6 +154,22 @@ func (s *secretScan) text(place, from, v string) string {
 		})
 	}
 	return v
+}
+
+// userOf replaces the password, or the token in its place, of the addresses in v.
+func (s *secretScan) userOf(place, from, v string) string {
+	return submatch(urlUserRe, v, func(m []string) string {
+		scheme, user, pass := m[1], m[2], strings.TrimPrefix(m[3], ":")
+		switch {
+		case pass != "" && !harmless(pass):
+			pass, _ = s.swap(place, from+"_PASSWORD", pass)
+			return scheme + user + ":" + pass + "@"
+		case pass == "" && strings.HasPrefix(strings.ToLower(scheme), "http") && len(user) >= 16 && strings.ContainsAny(user, "0123456789"):
+			user, _ = s.swap(place, from+"_TOKEN", user)
+			return scheme + user + m[3] + "@"
+		}
+		return m[0]
+	})
 }
 
 // named replaces the secret values that follow a telling name inside text.
@@ -329,12 +334,78 @@ func Mask(name, text string) (masked string, open bool) {
 	return masked, slices.ContainsFunc(s.left, func(v string) bool { return strings.Contains(masked, v) })
 }
 
-// MaskTokens hides, in text that gets run, only tokens that announce themselves
-// by their shape. They are one unbroken word of letters, digits, "_", "-" and
-// ".", so nothing that a shell acts on can hide behind the stars.
-func MaskTokens(text string) (masked string, hidden bool) {
-	masked = tokenRe.ReplaceAllString(text, "***")
-	return masked, masked != text
+// LooksSecret reports whether a line of a file could hold a secret. It is for
+// what leaves the machine, so it also says yes where Mask can't be sure.
+func LooksSecret(line string) bool {
+	masked, open := Mask("", line)
+	return open || masked != line || pemRe.MatchString(line)
+}
+
+var (
+	// tokenNameRe is the name right before a value: NAME=, "name": or
+	// --name, with at most a word like Bearer between. One inside a path or an
+	// address (/tmp/token=x) is no name.
+	tokenNameRe = regexp.MustCompile(`(?:^|[\s"'{(,;&?])(?:(-{0,2}[A-Za-z][\w.-]*)["']?(?:=|:[ \t]*)["']?(?i:(?:bearer|basic|token)[ \t]+)?|(--?[A-Za-z][\w-]*)[ \t]+["']?|(?i:(bearer))[ \t]+["']?)$`)
+	// afterTokenRe: the word ends here. Before a "/" or a "." it is part of a path.
+	afterTokenRe = regexp.MustCompile("^(?:$|[\\s\"'`;|&<>(){}\\[\\]$,#])")
+)
+
+// MaskTokens hides tokens in text that gets run; before is what stands in
+// front of it, like a flag. Anything could be named like a token, so one is
+// hidden only where a name says that a secret stands there, and never where a
+// program, a file or an address could. It is one unbroken word, so nothing
+// that a shell acts on can hide behind the stars.
+func MaskTokens(before, text string) (masked string, hidden bool) {
+	all := before + text
+	var out strings.Builder
+	from := len(before)
+	for _, at := range tokenRe.FindAllStringIndex(all, -1) {
+		if at[0] < from || !isToken(all[at[0]:at[1]]) || !afterTokenRe.MatchString(all[at[1]:]) || !secretPlace(all, at[0]) {
+			continue
+		}
+		out.WriteString(all[from:at[0]] + "***")
+		from, hidden = at[1], true
+	}
+	return out.String() + all[from:], hidden
+}
+
+// secretPlace reports whether the value that starts at in text has the name of
+// a secret in front of it. A variable that is used again could be a program.
+func secretPlace(text string, at int) bool {
+	line := text[strings.LastIndex(text[:at], "\n")+1 : at]
+	m := tokenNameRe.FindStringSubmatch(line)
+	if m == nil {
+		return false
+	}
+	name := m[1] + m[2] + m[3]
+	return SecretName(name) && !strings.Contains(text, "$"+name) && !strings.Contains(text, "${"+name)
+}
+
+// isToken tells a token from a word that starts like one: it is long and has a
+// digit in it.
+func isToken(s string) bool {
+	return len(s) >= 20 && strings.ContainsAny(s, "0123456789")
+}
+
+// MaskWord hides a value that is one word, and looks like a secret by itself.
+func MaskWord(s string) (masked string, hidden bool) {
+	if isToken(s) && tokenRe.FindString(s) == s || randomRe.FindString(s) == s && looksRandom(s) {
+		return "***", true
+	}
+	return s, false
+}
+
+// MaskAddress hides the password and the secret fields of an address. The host
+// and the path stay.
+func MaskAddress(s string) (masked string, hidden bool) {
+	scan := &secretScan{certain: true, names: map[string]string{}}
+	address, _, _ := strings.Cut(s, "?")
+	query := s[len(address):]
+	masked = scan.userOf("", "X", address) + scan.named("", query)
+	for _, spot := range scan.spots {
+		masked = strings.ReplaceAll(masked, "${"+spot.name+"}", "***")
+	}
+	return masked, masked != s
 }
 
 // HasPrivateKey reports whether a file holds a whole private key, not only a

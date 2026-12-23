@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/AxeForging/loadout/internal/adapter"
@@ -110,6 +108,8 @@ type keySplit struct {
 	kept map[string]any
 	// gone is what loadout installed and the store no longer has.
 	gone map[string]any
+	// stay is the record of installed values whose key is skipped.
+	stay map[string]any
 	// moved: the store changed an edited value, too.
 	moved bool
 }
@@ -118,6 +118,9 @@ type splitter struct {
 	known bool
 	// leaving is what artifacts installed that this run takes out.
 	leaving []map[string]any
+	// skip names the keys this artifact has no say in, take the ones where its
+	// value replaces the person's.
+	skip, take map[string]bool
 }
 
 func (s splitter) split(want, installed, disk map[string]any, path []string, out *keySplit) {
@@ -130,10 +133,20 @@ func (s splitter) split(want, installed, disk map[string]any, path []string, out
 		wantMap, isMap := w.(map[string]any)
 		diskMap, diskIsMap := d.(map[string]any)
 		whole := inServers || k == serversKey
+		if s.skip[domain.KeyName(at)] {
+			if had {
+				put(&out.stay, at, rec)
+			}
+			continue
+		}
 
 		edited := func(v any) {
+			if s.take[domain.KeyName(at)] {
+				put(&out.write, at, v)
+				return
+			}
 			put(&out.edited, at, v)
-			out.editedNames = append(out.editedNames, keyName(at))
+			out.editedNames = append(out.editedNames, domain.KeyName(at))
 			record := hashes(v, whole)
 			if _, isList := v.([]any); s.known && (!isList || whole) {
 				out.moved = out.moved || !reflect.DeepEqual(rec, record)
@@ -144,8 +157,12 @@ func (s splitter) split(want, installed, disk map[string]any, path []string, out
 			put(&out.kept, at, record)
 		}
 		first := func() {
+			if s.take[domain.KeyName(at)] {
+				put(&out.write, at, w)
+				return
+			}
 			put(&out.first, at, w)
-			out.firstNames = append(out.firstNames, keyName(at))
+			out.firstNames = append(out.firstNames, domain.KeyName(at))
 		}
 
 		if isMap && len(wantMap) > 0 && diskIsMap {
@@ -214,6 +231,9 @@ func (s splitter) splitList(want, installed, disk []any, at []string, out *keySp
 		} else {
 			write = append(write, item)
 		}
+	}
+	if s.take[domain.KeyName(at)] {
+		write, takenOut = want, nil
 	}
 	if len(write) > 0 || len(want) == 0 {
 		put(&out.write, at, append([]any{}, write...))
@@ -407,18 +427,6 @@ func ownPart(doc any, keys any, wholeLists bool) any {
 	return []any{doc}
 }
 
-var plainKey = regexp.MustCompile(`^[A-Za-z0-9_@/-]+$`)
-
-func keyName(keys []string) string {
-	names := make([]string, len(keys))
-	for i, k := range keys {
-		if names[i] = k; !plainKey.MatchString(k) {
-			names[i] = strconv.Quote(k)
-		}
-	}
-	return strings.Join(names, ".")
-}
-
 // keysOf lists the keys of both maps, sorted.
 func keysOf(a, b map[string]any) []string {
 	all := maps.Clone(a)
@@ -446,11 +454,11 @@ func changedNames(before, after map[string]any, added bool, path []string) []str
 				continue
 			}
 			if was != is {
-				out = append(out, keyName(at))
+				out = append(out, domain.KeyName(at))
 			}
 		case !was && !added, reflect.DeepEqual(a, b):
 		default:
-			out = append(out, keyName(at))
+			out = append(out, domain.KeyName(at))
 		}
 	}
 	return out

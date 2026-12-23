@@ -8,7 +8,7 @@ Your agentic gear kit. loadout keeps AI-agent configs — skills, instructions, 
 
 Skills use the open [Agent Skills](https://agentskills.io) standard (`SKILL.md`), so the canonical format is the native format: loadout places them, tracks them, and keeps them in sync everywhere.
 
-**Current release: v0.2.0** — safer sources, stores, bundles and web UI; `sync` keeps your hand edits and shows what a change can run; new `loadout lint`, `loadout adopt` and `loadout source pin` ([ROADMAP.md](ROADMAP.md)). Please update from v0.1.0: it has known security problems. Pre-1.0: minor versions may still move things around.
+**Current release: v0.3.0** — share a kit with your team through a git repo (`loadout share`), take one item at a time from a repo you follow, settings too, and go back one version ([ROADMAP.md](ROADMAP.md)). Still on v0.1.0? Please update: it has known security problems. Pre-1.0: minor versions may still move things around.
 
 **New here? Read [EXAMPLES.md](EXAMPLES.md)** — a hands-on walkthrough ending with a real Claude session using loadout-installed `/spec` and `/handoff`.
 
@@ -33,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/AxeForging/loadout/main/install.sh 
 
 The installer resolves the latest release, downloads the binary for your
 platform and verifies its SHA-256 checksum before installing. Set
-`LOADOUT_VERSION=v0.2.0` to pin a release or `LOADOUT_INSTALL_DIR=~/.local/bin`
+`LOADOUT_VERSION=v0.3.0` to pin a release or `LOADOUT_INSTALL_DIR=~/.local/bin`
 to choose the destination. Installing from a private fork? Export a
 `GITHUB_TOKEN` with repo read access — the installer switches to the GitHub
 REST API automatically (private release assets are not served on the plain
@@ -64,23 +64,28 @@ loadout sync                     # install into detected agents (asks first)
 | `loadout init` | Create the canonical store (git-friendly directory with a starter manifest) |
 | `loadout status [artifact...]` | Drift matrix: every artifact's sync state per agent (`--json`) |
 | `loadout diff [artifact...]` | Unified diffs of what sync would change, including held-back conflicts and local edits — or `loadout diff <skill> --upstream` to diff a sourced skill against its upstream repo |
-| `loadout sync [artifact...]` | Install/update artifacts in agent homes — always asks before writing; files you edited by hand are kept unless you pass `--force` (`--dry-run`, `--yes`, `--agent`, `--force`, `--project` for project-scoped MCP configs) |
+| `loadout sync [artifact...]` | Install/update artifacts in agent homes — always asks before writing; files you edited by hand are kept unless you pass `--force` (`--dry-run`, `--yes`, `--allow <item>` for what runs something, `--use <setting>=<item>` to pick a setting's value, `--agent`, `--force`, `--project` for project-scoped MCP configs) |
 | `loadout install <agent>` | First-time full install into one agent (`--force`) |
 | `loadout adopt <artifact> --agent <agent>` | Copy your local edits of an installed artifact back into the store (shows the store diff, asks first; `--dry-run`, `--yes`). Refuses when the agent stores the artifact in its own format |
+| `loadout adopt --agent <agent>` | List the settings in the agent's own file (`--json`); `--settings <name>,<name>` puts those into the store, `--as <item>` says where |
 | `loadout restore [snapshot-id]` | List pre-write snapshots, or restore one (`--yes`, `--force`) — recover files an overwrite replaced, including store files a `source-update`, `bundle-import` or `lint-fix` rewrote |
 | `loadout new <kind> <name>` | Scaffold a `skill`, `instruction`, `command`, `hook` or `mcp` — or draft a skill with `--ai "description"` via your logged-in agent |
 | `loadout add <path>` | Adopt an existing native artifact (skill/hook/mcp dir, command/instruction file) into the store |
 | `loadout rm <artifact>...` | Remove artifacts: uninstall from every agent (files deleted, managed blocks stripped, merged JSON entries removed) and delete from the store — always asks first (`--dry-run`, `--yes`, `--force` for targets you edited since install, `--keep-store` to only uninstall) |
-| `loadout source add\|list\|remove\|import` | Track skills from external git repos (pinned in `sources.lock.yaml`); `add --alias <upstream>=<local>` and `import <source> <skill> --as <local>` import under a different local name that still tracks the real upstream skill; `list` shows an offline STATE column (`ok`/`edited`/`legacy`) and the hold (`--json`) |
+| `loadout source add\|list\|remove\|import` | Track skills from external git repos (pinned in `sources.lock.yaml`); `add --alias <upstream>=<local>` and `import <source> <item> --as <local>` take an item under a different local name that still tracks the real one; `import … --settings <names>` picks settings; `list` shows an offline STATE column (`ok`/`edited`/`legacy`) and the hold (`--json`) |
+| `loadout source add <url> --only <skill>` / `--none` | Choose what to take; later ones are offered, never taken by themselves |
+| `loadout source undo <source> <item>` | Go back one version for one item (shows the difference, asks) and keep it there until the repo changes it again |
+| `loadout source keep-back <source> <item>...` | Say no to the version the repo has now; nothing you have changes |
 | `loadout source versions\|pin\|unpin <name>` | List a source's tags and recent commits; move it to a tag, commit or branch (forwards or back, `--previous` for the pin before the last update) through the update plan, and hold it there; `unpin` lets `update` follow it again — see [Versions, pin and go back](#versions-pin-and-go-back) |
-| `loadout check` | Check sources for updates — `git ls-remote` only, nothing fetched or applied; names what a held source is held at and the newer tag (`--json`) |
-| `loadout update [source]` | Fetch updates and classify every skill three-way (upstream-changed / locally-edited / conflict), apply after confirmation — your local edits are never discarded unless you pass `--force-discard` (`--yes` alone never does); skips held sources; `--dry-run` prints the plan and writes nothing (`--dry-run --json`) |
+| `loadout check` (also `source check`) | Check the repos you follow: how each item you have compares, and what each holds that you don't have, by kind and name. Downloads new commits into loadout's own copy and changes nothing in your store; no hooks, filters, submodules or LFS of the repo or your git config run (`--json`) |
+| `loadout update [source [item...]]` | Fetch updates (with items, only those) and classify every skill three-way (upstream-changed / locally-edited / conflict), apply after confirmation — your local edits are never discarded unless you pass `--force-discard` (`--yes` alone never does); skips held sources; `--dry-run` prints the plan and writes nothing (`--dry-run --json`) |
+| `loadout share <url> [item...]` | Put items of your store into a git repo others follow: shows every line that would go out, commits on this machine, and asks again before it sends (`--all`, `--remove <item>`, `--dry-run`, `--yes`, `--push`, `--json`) |
 | `loadout bundle export [--archive\|--flat]` | Export the store as a shareable directory, `.loadout.tar.gz`, or a single self-contained `.loadout.yaml` document (`--flat`) — everything by default, or exactly `--artifacts`/`--profiles`/`--library` (repeatable) plus `--sources` |
 | `loadout bundle import <path>` | Validate a bundle (directory, `.tar.gz`, or flat YAML — auto-detected), show the merge plan (`--on-conflict skip\|overwrite`), apply after confirmation |
 | `loadout spec init\|list\|status\|check\|uncheck\|sync` | Spec-driven development: numbered specs whose checklists live in the files or in one GitHub issue per spec (`--backend github`, via your `gh` CLI). `check` is the agents' completion loop; `status --require-complete` is a CI gate |
 | `loadout wizard` (alias `create`) | Guided builder: stack + engineering conventions + SDD → generated skills/instructions/commands (`--preset`, `--profile`, `--answers`, `--save-profile`, `--yes`). Set an optional namespace prefix so generated commands become `/af-plan`, `/af-spec`, … instead of clashing with agent built-ins like `/plan` |
 | `loadout profile list\|show\|rm` | Save, list, inspect and delete named wizard answer sets (see `--save-profile` above) |
-| `loadout loadouts save\|list\|show\|switch\|rm` | Named, switchable sets of active artifacts — `switch` installs the set and removes whatever isn't in it (always asks before writing) |
+| `loadout loadouts save\|list\|show\|switch\|rm` | Named, switchable sets of active artifacts — `switch` installs the set and removes whatever isn't in it (always asks before writing; `--yes` and `--allow` as in `sync`) |
 | `loadout tui` (alias `dash`) | Interactive dashboard: drift matrix, store browser with preview, sources, diff view, gated sync |
 | `loadout serve` | Local web UI on `127.0.0.1:4600` — overview, store browser, drift matrix with diffs, sources, the Builder, bundle export/import |
 | `loadout agents` | List supported agents and whether they are installed |
@@ -238,9 +243,11 @@ loadout will never silently destroy config you already had. Three guards protect
     ! keep   claude-code: CLAUDE.md  (conventions) — edited locally since install; not overwritten
 
   1 file(s) have local edits that are not in the store — kept as-is.
-    inspect:  loadout diff conventions --agent claude-code
-    keep:     loadout adopt conventions --agent claude-code   (copies the edits into the store)
-    discard:  re-run with --force           (a snapshot is taken first)
+    look at them:
+          loadout diff conventions --agent claude-code
+    copy them into the store:
+          loadout adopt conventions --agent claude-code
+    discard them: re-run with --force (a snapshot is taken first)
   ```
 
   With `--force` the line becomes `! overwrite-local` and the edit is snapshotted before it is replaced.
@@ -268,14 +275,47 @@ loadout will never silently destroy config you already had. Three guards protect
 
   ```text
   What this can run or allow — check it before you agree:
-    ! runs    hook guard (claude-code): hook: ~/.claude/hooks/loadout-guard.sh on PreToolUse, for Bash — read it first: ~/.local/share/loadout/store/hooks/guard/check.sh
-    ! runs    mcp db (claude-code, cursor): MCP server db starts npx db-server; gets DB_TOKEN
+    ! runs     hook guard (claude-code): hook: ~/.claude/hooks/loadout-guard.sh on PreToolUse, for Bash
+    ! runs     mcp db (claude-code, cursor): MCP server db starts npx db-server; gets DB_TOKEN
     ! allows  settings team (claude-code): permissions.allow: Bash(git:*)
-    ! runs    skill tool (claude-code): runs when it is used: `git status`
+    ! runs     skill tool (claude-code): runs when it is used: `git status`
     ! removes settings team (claude-code): protection that goes away: permissions.deny: Read(.env)
   ```
 
-  Nothing is left out silently: a hook with more than a command, other hook types, arguments, variables and unknown settings are shown as they are, padding is counted (`[900 spaces or empty lines]`), and what can't be read for sure says "can't tell" and shows the text as it is: a skill's header is only quiet when all of it is plain text under names like `name` and `description`. A script is named with the place where you can read it before you answer. In commands, arguments and shell blocks nothing is hidden but a single token of a known shape, and the line then says so; elsewhere `***` stands for a value that is a secret. Settings with a secret in any other form are refused, with the advice to use a variable. Plain text adds no line.
+  Nothing is left out silently: a hook with more than a command, other hook types, arguments, variables and unknown settings are shown as they are, padding is counted (`[900 spaces or empty lines]`), and what can't be read for sure says "can't tell" and shows the text as it is: a skill's header is only quiet when all of it is plain text under names like `name` and `description`. A script is shown in full below its line; one over 200 lines or 20 KB with its size and the place where you can read it before you answer. In commands, arguments, scripts and shell blocks only a token is hidden, where a name in front of it says that a secret stands there (`--token`, `API_KEY=`, `Authorization:`), and the line then says "looks like a token". Names of programs, files and addresses are always shown. Elsewhere `***` stands for a value that is a secret. Settings with a secret in any other form are refused, with the advice to use a variable. Plain text adds no line. A setting loadout doesn't know is listed as `unknown` and counts as one that runs something.
+- **What runs something needs a yes of its own.** Hooks, MCP servers, skills and commands with scripts or `` !`…` ``, and settings that start a program, set variables, loosen permissions or no longer protect are asked for one by one, after the question about the rest. In the web review each has its own box, and none is ticked for you.
+
+  ```text
+  Apply 3 change(s)? [y/N]: y
+
+  Install hook guard? [y/N]: y
+
+    ! runs    mcp db (claude-code): MCP server db starts npx -y db-server; downloads the newest version each time
+  It changed since your last yes. Install mcp db? [y/N]: n
+  Applied 4 change(s).
+    ! not installed: mcp db: changed since your last yes
+  ```
+
+  - The yes counts for exactly that content. When the content changes, loadout asks again. (For a settings item, only the settings that run or loosen something count.)
+  - It is kept on this machine, outside the store. A cloned store or an imported bundle brings none along.
+  - `--yes` doesn't answer it. For a script, name the items: `loadout sync --yes --allow guard,db`. Without that they are left out, and the command says so and exits with an error.
+  - `loadouts switch` asks the same way before it takes away something that protects you: a guard hook or a list of denied commands. With `--yes` it stays, unless you name it in `--allow`.
+- **One bad thing doesn't stop the rest.** A settings file of an agent with a syntax error stays as it is: `sync`, `status`, `diff` and `loadouts switch` name it with its path, leave out the items that go into it, do the rest, and exit 1. A source that can't be reached is named by `update`, the others are updated, and it exits 1 too.
+- **A setting has one value, and you say whose.** When two items in your store set the same setting differently, neither is written. loadout names both, and you pick; the answer is kept on this machine only:
+
+  ```
+  ! choose claude-code: model — items in your store disagree, so none of them is written:
+         "opus" from team-base (from team): --use model=team-base
+         "haiku" from mine (your own): --use model=mine
+  ```
+
+  - `loadout sync --use model=mine` picks for one setting, `--use mine` wherever that item disagrees with another. In the web review it is a choice next to each setting. `--force` doesn't choose between items.
+  - Until you pick, a value that is installed stays. With `--yes` the command says what was left out and exits with an error.
+  - When the chosen item gets a new value, loadout says so. When it stops setting it, loadout asks again instead of taking the other one.
+  - Lists add up, and the same value from both is no question. Loadouts may differ: only items in the one you switch to count.
+- **Your own value comes back.** A setting you had yourself is kept. `loadout sync --use model=team-base` takes the item's value instead, for that setting only (`--force`: for all). When the item goes, or stops setting it, you get back what you had, or nothing if there was nothing, as long as the value is still the one loadout wrote. If you changed it since, yours stays.
+  - loadout keeps these old values in `replaced.json` next to its state file, readable only by you and never in the store.
+  - A value that looks like a secret isn't kept. loadout says so before you agree, and `loadout restore` still has the copy of the whole file.
 - **Some content is refused, whatever you answer.** A skill that is also a plugin (`.claude-plugin/`, `.codex-plugin/`, `hooks/hooks.json`, `.mcp.json` and the like in its folder) would start hooks or servers without anyone using it: install it as a plugin in the agent, or take those files out. The same goes for an instruction with loadout's own block marks in its text, and for two files whose names differ in upper and lower case only, and `add`, sources and bundles bring in nothing with a private key in it. `add`, `source import` and `bundle import` stop; `source add`, `update` and `sync` leave that one item out, say why, and do the rest. If a copy of it is already installed, the agent goes on using it: `status`, `sync`, `diff`, `doctor` and the web UI say where it is and which command removes it, and `sync` offers to remove it with a question of its own that `--yes` never answers.
 - **Permissions are yours.** An existing file keeps its mode, so a private `~/.claude.json` stays private; hook scripts only gain the execute bits they need. Settings and MCP files that loadout creates are `0600`, and `doctor` names those that other users of the machine can read.
 
@@ -308,8 +348,8 @@ Track skill repos (yours, your team's, public collections) and stay pinned:
 
 ```bash
 loadout source add git@github.com:acme/team-skills.git   # or acme/team-skills, or a tree link
-loadout check            # ls-remote only — never fetches or applies
-loadout update           # shows changelog + per-skill diff, asks, applies to the STORE
+loadout check            # what is new, and what you don't have; changes nothing
+loadout update           # shows the commits and the changed text, asks, applies to the STORE
 loadout sync             # then rolls the store out to your agents (asks again)
 ```
 
@@ -332,7 +372,169 @@ The shorthand and page links are conveniences of `source add`: they are turned i
 
 Private https sources use git's own credentials. When git fails to authenticate, the error ends with one hint: for `github.com` with `gh` installed, run ``gh auth setup-git`` once so git uses your gh login; otherwise configure a git credential helper or use the ssh form of the URL. loadout never asks `gh` for a token and stores nothing.
 
-Refused: `git://` (plain text, unauthenticated), `http://` to other hosts, a URL with a token or password in it (`https://<token>@host/…`: it would be saved in the lock file your team shares; use a credential helper or the ssh form), `<transport>::` forms such as `ext::`/`fd::` (they run commands), and any URL, `--ref` or `--subdir` that starts with `-`, holds whitespace or control characters, or (for `--subdir`) leaves the repository. git itself only gets `https`, `ssh`, `http` and `file` transports (`GIT_ALLOW_PROTOCOL`). A link inside an upstream skill is copied as content only when it points at a file inside that skill; a link to anything outside it (think `~/.ssh/id_rsa`) refuses the import. A `--subdir` that goes through a link leading outside the repository is refused too; links between folders of the repository are followed.
+Refused: `git://` (plain text, unauthenticated), `http://` to other hosts, a URL with a token or password in it (`https://<token>@host/…`: it would be saved in the lock file your team shares; use a credential helper or the ssh form), `<transport>::` forms such as `ext::`/`fd::` (they run commands), and any URL, `--ref` or `--subdir` that starts with `-`, holds whitespace or control characters, or (for `--subdir`) leaves the repository. git itself only gets `https`, `ssh`, `http` and `file` transports (`GIT_ALLOW_PROTOCOL`). A link inside an upstream skill is copied as content only when it points at a file inside that skill; a skill with a link to anything outside it (think `~/.ssh/id_rsa`) is named and left out. A `--subdir` that goes through a link leading outside the repository is refused too; links between folders of the repository are followed.
+
+### One item at a time
+
+You can say yes, no and "back again" for each item of a repo, without holding the whole repo:
+
+```bash
+loadout source add acme/team-skills --only review   # take one; --none takes nothing yet
+loadout source import team-skills lint              # take another one later
+loadout source import team-skills base --settings model,permissions   # of settings, only these
+loadout check                                       # what each item is doing
+loadout update team-skills review                   # take only this one
+loadout source undo team-skills review              # worse? go back one version
+loadout source keep-back team-skills lint           # no to the version the repo has now
+```
+
+`check` says for each item one of:
+
+| It says | It means | What `update` does |
+|---------|----------|--------------------|
+| nothing listed (`up-to-date`) | you have the repo's version | nothing |
+| update ready (`update-ready`) | the repo has a newer version | takes it, after your yes |
+| you edited it: yours is kept (`edited: true`) | you changed your copy by hand | keeps yours, unless `--force-discard` |
+| kept back (`kept-back`) | you undid or refused the version the repo has now | leaves it, until the repo changes the item again |
+| the version in the repo can't be used (`unreadable`) | it is empty, has a syntax error, or a setting you took became a secret | keeps yours |
+| removed from the repo (`removed`) | the repo dropped it | your copy stays and gets no more updates; loadout still knows whose it was |
+| in the repo, you don't have it (`not-taken`) | you never chose it, or removed it with `loadout rm` | leaves it |
+
+- **Undo** goes back to the version before the one you have. It can't when the repo no longer has that version (a rewritten history), and says so. To take the newer one after all: `loadout update <source> <item>`.
+- **Answering no** to an update writes nothing: it is offered again next time. `keep-back` is the lasting no.
+- Without `--only` or `--none`, an update still takes the repo's new skills too, after your yes. With either, new ones are only offered. Everything else that is new is always only offered.
+- **Stop following a repo:** `loadout source remove <source>` keeps its items. `--purge` deletes them too: it saves a copy first (`loadout restore` brings it back), and asks when you edited one (`--yes` for scripts).
+- A skill you take out with `loadout rm` stays out, for sources added or updated since this version.
+- This is written down in `sources.items.yaml` in the store: for each item, the commit it came from, the one before, and the version you said no to. Commit it with the store. It is left out of bundles.
+- **An older loadout on the same store** doesn't read that file and doesn't change it, so nothing in it is lost, but it doesn't follow it either: its `update` takes versions you kept back and skills you left out. Update loadout on every machine that shares the store.
+
+### What a repo holds that you don't have
+
+`source add` takes the repo's skills, and the commands and instructions its own `loadout.yaml` lists. Everything else is named, there and by `loadout check`, for you to take with `source import`: many repos have a folder `commands/` that isn't meant for you. An instruction is shown in full when you take it, because it steers your agents.
+
+```
+Added source "team" pinned at 8131faf923
+  + skill review
+  + command ship
+  + instruction house-style
+  house-style will tell your agents:
+    | Ask before you delete files.
+  In the repo, you don't have it:
+    1 command: notes
+    1 settings file: base
+      claude-code  apiKey             can't be shared: it looks like a secret
+      claude-code  model              "opus"
+      claude-code  permissions.allow  ["Bash(npm test:*)"]  runs or allows something
+      choose some, or all:
+        loadout source import team base --settings <name>,<name>
+    1 hook: fmt
+      hook fmt: run.sh on post-tool
+      run.sh:
+        | #!/bin/sh
+        | npx prettier --write "$1"
+    1 MCP server: github
+      MCP server github: starts npx -y @acme/github-mcp; downloads the newest version each time; gets GITHUB_TOKEN
+      github needs GITHUB_TOKEN: not set here. Set it where your agent starts, never in the store
+  In the repo, but it can't be used:
+    1 skill: draft (frontmatter has no description)
+```
+
+- When a skill and a command share a name, say which: `command/deploy`. In your store a name stands for one item, so the second one needs `--as`.
+- **A name that can't be one here** (`My_Skill`: only lowercase letters, digits and dashes) leaves out that item, whatever its kind. Take it under a name of yours: `loadout source import team skill/My_Skill --as my-skill`.
+- An item no agent could load is named with the reason and not taken; the rest works. For a skill: no header, one with a syntax error, or no name or description in it. Anything else `loadout lint` finds doesn't stop it. An update that breaks an item you have is left out and yours stays. A skill you already had like that goes on as before, and `check` says it.
+- **Hooks and MCP servers** are never taken by `add` or `update` on their own: `loadout source import team github`. What they start is shown before, and `sync` asks for each by itself, again when what it runs changes and on every other machine. A script they bring, or one a skill runs, is shown in full. One over 200 lines or 20 KB is named with its size and where to read it, with `--json` also its hash.
+- **Secrets of an MCP server** are variables (`${GITHUB_TOKEN}`). loadout names the ones it needs and whether this machine has them, when you take it, in `check` and in `doctor`. The value is never read into the store or shown. A server with a secret written into it is refused.
+
+With `--json` each is in `leftOut` with a `reason`: `new`, `not-taken`, `kept-back` (you said no to this version), `name-taken` (you have an item with that name from somewhere else), `same-name` (several folders share it, see `paths`), `bad-name` (it needs another name: `--as`), or `unreadable` (see `problem`). `settings` lists what a settings file has to choose from, `review` what a hook or MCP server runs, `needs` its variables. With `--subdir`, only that folder is looked at. A held source is looked at where it is held.
+
+### Share settings, one by one
+
+Pick from what your agent has now (Claude Code and Gemini CLI):
+
+```bash
+loadout adopt --agent claude-code                                    # lists them, changes nothing
+loadout adopt --agent claude-code --settings model,permissions --as base
+```
+
+This only reads the agent's file. [Share it](#share-with-a-git-repo), and somebody who follows the repo chooses which of them to take:
+
+```bash
+loadout source import team base --settings model    # again with other names to change the choice
+loadout sync                                        # shows what changes in your settings, and asks
+```
+
+- **Only what you name is taken.** A setting the repo adds later is reported by `check`, not added. `permissions` stands for everything below it, `all` for all.
+- **Never shared:** a value that looks like a secret, or one with a path in a home folder. Every other value is shown in full before you share or take it.
+- **What runs something or loosens permissions** needs its own yes at `sync`, and again when it changes.
+- Everything else in your settings file stays as it is, and [your own value comes back](#safety-conflicts-and-snapshots) when you drop the item.
+- A settings file with a syntax error is named and left alone.
+
+In the web UI: "Choose settings" next to the item on **Sources**, and "Add to the store" on **Store**.
+
+### Share with a git repo
+
+```bash
+loadout share git@github.com:team/kit.git review house-style base   # the first time: name the items
+loadout share git@github.com:team/kit.git                           # later: bring those up to date with yours
+loadout share git@github.com:team/kit.git --remove house-style      # take one out
+loadout share                                                       # the repos you share with
+```
+
+A team, from the first share to the way back. Alice shares a skill:
+
+```bash
+loadout share git@github.com:team/kit.git review
+```
+
+Bob takes it:
+
+```bash
+loadout source add git@github.com:team/kit.git
+loadout sync                      # puts it into his agents
+```
+
+Alice changes the skill and shares again: `loadout share git@github.com:team/kit.git`. Bob looks, takes it, and goes back when he liked the old one better:
+
+```bash
+loadout check                     # update ready: review
+loadout update kit review         # shows what changes, and asks
+loadout sync
+loadout source undo kit review    # back to the version before
+loadout sync
+```
+
+You see every line that changes in the repo, who can read it there, and as whom you commit. Then it asks twice: once for the commit, which stays on this machine, and once for sending it.
+
+```
+  ~ skill review: changed
+Not shared:
+  ! settings file base, setting env.API_TOKEN: looks like a secret
+
+This is all that changes in the repo:
+--- a/skills/review/SKILL.md
++++ b/skills/review/SKILL.md
+…
+To:      git@github.com:team/kit.git, branch main
+Readers: only people with access to this repo
+As:      Alice <alice@example.com>
+Message: update skill review
+
+Make this commit? It stays on this machine for now. [y/N]: y
+Committed 3723124ce1 on this machine, in ~/.local/share/loadout/shares/kit-3b237b1f
+Send it to git@github.com:team/kit.git, branch main? [y/N]:
+```
+
+- **Only what you chose goes out:** its files, and a `loadout.yaml` that lists it. Not your other items, profiles, saved instructions or which repos you follow. Other files in the repo stay as they are, and so do comments and other fields in that `loadout.yaml`. If it is written in a way loadout can't add a line to, it is written anew without its comments and those fields, and loadout names what goes first.
+- **`--remove` wins over `--all`.** Naming an item to share and to take out is an error.
+- **Two of yours for one place**, such as `lint` and `lint-theirs`: the one you sent last goes. If loadout can't tell, neither does, and it prints the command for each.
+- **What looks like a secret** keeps its item here, with the file and line. If it is none, say so: `--not-secret <item>`. In settings, a secret or a path in your home folder leaves out just that setting; no flag overrules that.
+- **What somebody else changed or took out** since you last shared it is left alone, with who and when, and the commands that put theirs next to yours, so you can bring the two together. `--force` puts yours in its place. If the repo changes while you are deciding, nothing is sent.
+- **An item from someone else's repo** goes along only when you name it, also with `--all`, and also after that repo dropped it.
+- **"Anyone can read this repo"** is said when loadout could read it without signing in. If that can't be found out, it says so.
+- **You can't write there?** Ask the owner, share with a repo of your own (a fork, say), or send a [bundle](#bundles--share-your-whole-setup).
+- For scripts: `--yes` only commits, `--yes --push` also sends. When something was left out the command says so and exits with an error.
+
+It uses your own git: your name, your sign-in and your `commit.gpgsign`. No hooks or filters run. In the web UI it is on **Share**.
 
 ### Updates never eat your edits — three-way classification
 
@@ -403,16 +605,20 @@ A revision that the source doesn't have fails before anything is written, naming
 
 | Command | Document |
 |---------|----------|
-| `loadout check --json` | `{"sources":[{"name","pinned","remote","hasUpdate","held","heldAt","newerTag","error"}]}` |
+| `loadout check --json` | `{"sources":[{"name","pinned","remote","hasUpdate","held","heldAt","newerTag","error","items":[{"kind","name","id","state","edited","commit","previous","refused","message","problem","settings":[<setting>]}],"leftOut":[{"kind","name","reason","paths","problem","settings":[<setting>]}]}]}`, `<setting>`: `{"agent","name","value","runs","refused","taken"}` |
+| `loadout source add <url> --json` | `{"source","url","ref","subdir","pinned","added","items":[{"kind","id"}],"skipped","ambiguous","leftOut","review"}` (this one does add the source) |
+| `loadout adopt --agent <agent> --json` | `{"agent","file","sum","settings":[<setting>]}` |
+| `loadout share <url> … --json` | `{"address","branch","public","author","message","items":[{"kind","id","yours","state","from"}],"files":[{"path","state","executable","bytes","diff"}],"leftOut":[{"kind","id","setting","file","line","why","secret","theirs"}],"stays","listAnew","listLoses","commit","sent"}`; without `--yes` nothing is committed. `public` is `yes`, `no`, `unknown`, or empty for a folder on this machine |
 | `loadout source list --json` | `{"sources":[{"name","url","ref","pinned","subdir","held","heldAt","previous","skills":{"ok","edited","legacy"}}]}` |
 | `loadout source versions <name> --json` | `{"source","ref","pinned","held","heldAt","tags":[{"name","commit","date","subject","current"}],"commits":[{"commit","date","subject","current"}]}` |
-| `loadout status --json` | `{"artifacts":[{"artifact","kind","agent","state"}],"skipped":[{"agent","reason"}],"broken":[{"artifact","kind","reason"}]}` |
-| `loadout update --dry-run --json` | `{"plans":[<plan>]}` |
-| `loadout source pin <name> <rev> --dry-run --json` | `<plan>`: `{"source","from","to","target":{"revision","kind","commit"}\|null,"held","upToDate","back","log","added","changed","locallyEdited","conflicts","removed","notAtTarget","ownedElsewhere","legacyBaseline","ambiguous":[{"name","paths"}]}` |
+| `loadout status --json` | `{"artifacts":[{"artifact","kind","agent","state"}],"skipped":[{"agent","reason"}],"broken":[{"artifact","kind","reason","agent","file"}],"settings":[{"agent","setting","chosen","options":[{"item","source","value"}],"gone","changed"}]}` — `settings` are the ones items in your store disagree about |
+| `loadout source undo <source> <item> --dry-run --json` | `<plan>`, with `undo: true` and the difference in `diff` |
+| `loadout update --dry-run --json` | `{"plans":[<plan>],"errors":[{"source","error"}]}` |
+| `loadout source pin <name> <rev> --dry-run --json` | `<plan>`: `{"source","from","to","target":{"revision","kind","commit"}\|null,"held","upToDate","back","log","added","changed","locallyEdited","conflicts","removed","notAtTarget","ownedElsewhere","legacyBaseline","ambiguous":[{"name","paths"}],"only","keptBack","leftOut","items","undo","diff"}` |
 
-`broken` names artifacts whose files in the store are missing or can't be used. `status`, `diff` and `sync` leave those out, do the rest, and exit 1.
+`broken` names artifacts whose files in the store are missing or can't be used; with `agent` and `file` it is that file of the agent that can't be read. `status`, `diff` and `sync` leave those out, do the rest, and exit 1.
 
-`--json` on `update`/`source pin` requires `--dry-run`, so a tool can never write by accident. In a plan, `held` is whether the source is held once applied (a held source skipped by `update` has `held: true`, `target: null` and empty lists), `back` counts the commits a pin goes back, `removed` lists skills `update` relabels `local` (gone from the tracked ref) and `notAtTarget` lists skills a pin's target lacks, which stay the source's.
+`--json` on `update`/`source pin` requires `--dry-run`, so a tool can never write by accident. In a plan, `held` is whether the source is held once applied (a held source skipped by `update` has `held: true`, `target: null` and empty lists), `back` counts the commits a pin goes back, `removed` lists items gone from the tracked ref (your copy stays, its `origin` becomes `dropped-by:<source>`) and `notAtTarget` lists skills a pin's target lacks, which stay the source's.
 
 ### Aliases — reuse a skill under your own name
 
@@ -430,13 +636,23 @@ loadout diff team-plan --upstream
 
 Store metadata (`loadout.yaml`, `sources.lock.yaml`, install state) is written atomically — a crash mid-write can never leave a corrupt half-file. Store mutations take a machine-local lock, and read the store again once they have it, so commands, the dashboard and `loadout serve` can all be used at the same time without losing an entry. The second one waits (up to 20 seconds, then it names the program it waited for); the lock of a program that was killed is gone with it. Every update or bundle import that overwrites store files snapshots them first (`loadout restore` lists these under the `source-update` / `bundle-import` triggers) — no snapshot, no write.
 
-Optional passive checking (off by default) in `~/.config/loadout/config.yaml`:
+### Knowing when there is something new
+
+loadout remembers what the last check of your sources found, on this machine only and never in the store. `loadout check`, `loadout update` and the web UI's check renew it; what you take, refuse or remove afterwards no longer counts.
+
+- **In a terminal**, `loadout status` and `loadout sync` end with one line, like `2 updates from your sources (checked 3 h ago): loadout update`. After a week it only says how long ago the last check was. They don't ask the network for it unless you switch that on (below), and `--json` and piped output don't have the line.
+- **In the web UI**, *Sources* in the menu shows how many updates wait, or a quiet "new" when there are only new items.
+- **Opening the web UI can check your sources**: at most once a day in the background, and when you open the Sources page. It contacts only the repos you follow and takes nothing. The switch for it is on the Sources page; it holds for this machine.
+
+To have `status` and `sync` check by themselves, switch it on in `~/.config/loadout/config.yaml` (off by default):
 
 ```yaml
 updates:
-  checkOnRun: true     # after status/sync, print at most one hint line
-  intervalHours: 24    # cache window; failures are always silent
+  checkOnRun: true     # in a terminal, check after the command's own output
+  intervalHours: 24    # at most this often; 24 is the least
 ```
+
+That check may take 5 seconds, takes nothing, and says nothing when you are offline.
 
 ## The wizard — conventions in, artifacts out
 
@@ -482,7 +698,7 @@ loadout spec status --require-complete   # CI gate: non-zero while steps are ope
 Where the checklist lives is per-project (`docs/specs/sdd.yaml`):
 
 - **`backend: local`** (default) — state lives in the spec file itself.
-- **`backend: github`** — one tracking issue per spec; `init` names the repository and asks before it opens one there (`repo:` in `sdd.yaml`, or `origin`; `--yes` skips the question, labels are configurable) and `check` updates the issue body. Requires the [`gh` CLI](https://cli.github.com) — loadout shells out to it, so your existing auth just works and loadout never stores a token. `loadout spec sync` reconciles file ↔ issue: structure always flows local → GitHub, while check-state divergence is reported and only resolved with an explicit `--from-local` / `--from-github` — never guessed.
+- **`backend: github`** — one tracking issue per spec. `init` opens it, `check` and `uncheck` mark a step in it, `sync` replaces its text. Each names the issue and the repository (`repo:` in `sdd.yaml`, or `origin`) and asks first; `--yes` skips the question, and without a yes nothing changes and the command fails. Labels are configurable. Requires the [`gh` CLI](https://cli.github.com) — loadout shells out to it, so your existing auth just works and loadout never stores a token. `loadout spec sync` reconciles file ↔ issue: structure always flows local → GitHub, while check-state divergence is reported and only resolved with an explicit `--from-local` / `--from-github` — never guessed.
 
 The `sdd` wizard preset (`loadout wizard --preset sdd`) installs `/spec`, `/plan` and the `sdd-workflow` skill into every agent, all instructing the same loop: scaffold via `spec init`, mark steps with `spec check` the moment they're done, resume from `spec status`. One tested code path instead of four agents hand-editing checkboxes. `loadout spec` only touches project files — never the store or agent homes.
 

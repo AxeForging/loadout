@@ -151,3 +151,28 @@ func TestAPI_SourcesUpdate_SameNamedFoldersAreListedNotUpdated(t *testing.T) {
 		t.Errorf("the plan writes something: %+v", p)
 	}
 }
+
+func TestAPI_Sources_AddAndCheckNameWhatIsLeftOut(t *testing.T) {
+	srv := newTestServerWithSources(t)
+	h := srv.signedIn()
+	up := makeUpstream(t)
+	if err := os.MkdirAll(filepath.Join(up, "commands"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(up, "commands", "deploy.md"), []byte("go\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, up, "add", "-A")
+	gitIn(t, up, "commit", "-m", "a command")
+
+	const want = `"leftOut":[{"kind":"command","name":"deploy","reason":"not-taken","paths":[],"problem":"","settings":[],"review":[],"needs":[]}]`
+	rec, _ := doJSON(t, h, "POST", "/api/sources/add", map[string]string{"name": "team", "url": up})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("add = %d: %s", rec.Code, rec.Body)
+	}
+	// The answer is a list: doJSON's map stays empty, the body is what counts.
+	rec, _ = doJSON(t, h, "POST", "/api/sources/check", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("check = %d: %s", rec.Code, rec.Body)
+	}
+}

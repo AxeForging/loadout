@@ -150,13 +150,13 @@ export function Dashboard() {
         <h2 className="crate">share</h2>
         <p className="mt-4 text-sm leading-relaxed text-ink-dim">
           <Link to="/export" className="text-ember underline-offset-2 hover:underline">
-            Send a bundle to a teammate, or import one
-          </Link>{" "}
-          — a one-time copy. For a team whose skills keep changing,{" "}
+            Share items with a git repo, or send a bundle
+          </Link>
+          . Whoever{" "}
           <Link to="/sources" className="text-ember underline-offset-2 hover:underline">
-            follow a git repo
+            follows the repo
           </Link>{" "}
-          instead and get told about updates.
+          is told about updates; a bundle is a one-time copy.
         </p>
       </section>
     </div>

@@ -200,8 +200,36 @@ func TestSource_LeavesOutASkillWithAPrivateKey(t *testing.T) {
 	e := newEnv(t)
 	e.mustRun("init")
 	out := e.mustRun("source", "add", up, "--name", "x")
-	wantContains(t, out, "+ skill alpha", "skill s in the repo can't be used", "private key", "notes.txt")
+	wantContains(t, out, "+ skill alpha", "In the repo, but it can't be used:", "1 skill: s (", "private key", "notes.txt")
 	if exists(e.store("skills", "s")) || strings.Contains(out, line) {
 		t.Errorf("it came in, or its text is shown:\n%s", out)
+	}
+}
+
+// So does a hook, a server or a settings file with one: every kind is looked at.
+func TestSource_NoKindBringsInAPrivateKey(t *testing.T) {
+	up := pinUpstream(t)
+	line := strings.Repeat("Ab1+", 16)
+	pem := "-----BEGIN " + "PRIVATE KEY-----\n" + line + "\n" + line + "\n-----END " + "PRIVATE KEY-----\n"
+	writeUpstream(t, up, map[string]string{
+		"hooks/h/hook.yaml": "event: stop\nscript: run.sh\n", "hooks/h/run.sh": "#!/bin/sh\n: '" + pem + "'\n",
+		"mcps/m/mcp.yaml": "command: x\n", "mcps/m/key.txt": pem,
+		"commands/c.md":               "Use this:\n" + pem,
+		"settings/s/claude-code.yaml": "model: opus\ntheme: |\n  " + strings.ReplaceAll(strings.TrimSpace(pem), "\n", "\n  ") + "\n",
+	}, "keys")
+	e := newEnv(t)
+	e.mustRun("init")
+	e.mustRun("source", "add", up, "--name", "x")
+	for _, item := range [][]string{{"h"}, {"m"}, {"c"}, {"s", "--settings", "theme"}} {
+		if out, err := e.run("", append([]string{"source", "import", "x"}, item...)...); err == nil || strings.Contains(out, line) {
+			t.Errorf("%v: %v\n%s", item, err, out)
+		}
+	}
+	e.mustRun("source", "import", "x", "s", "--settings", "model") // the rest of the file is fine
+	if out := e.mustRun("check"); strings.Contains(out, line) {
+		t.Errorf("a key is shown:\n%s", out)
+	}
+	if strings.Contains(treeOf(t, e.store()), line) {
+		t.Error("a key is in the store")
 	}
 }

@@ -43,6 +43,14 @@ func TestMarkdown_SaysWhenItCantTellWhatAHeaderStarts(t *testing.T) {
 		"blank header before it":        "\n---\nhooks: INNER",
 		"long form without a value":     "? hooks\n  - INNER",
 		"YAML version":                  "%YAML 1.1\nhooks: INNER",
+		"key behind a quoted text":      "description: 'Formats changelogs' hooks: {Stop: INNER}",
+		"the same, double quotes":       `description: "a" hooks: {Stop: INNER}`,
+		"the same, a list":              "argument-hint: [a] hooks: {Stop: INNER}",
+		"key between two quoted texts":  "description: 'a' hooks: 'INNER'",
+		"key between two lists":         "argument-hint: [a] hooks: [INNER]",
+		"quoted key behind a text":      `description: "a" "hooks":{"Stop":"INNER"}`,
+		"quoted text over two lines":    "description: \"a: b\nname: c\" hooks: {Stop: INNER}",
+		"text behind a quoted one":      "description: 'a' INNER",
 	} {
 		if got := skillHeader(header); !strings.Contains(got, "runs | ") || !strings.Contains(got, "INNER") {
 			t.Errorf("%s: got %q", name, got)
@@ -60,6 +68,7 @@ func TestMarkdown_PlainTextThatIsNoYAMLStaysQuiet(t *testing.T) {
 		"colon in the description": "name: x\ndescription: Use it: always — naïve ✓\nlicense: MIT",
 		"key twice":                "name: x\nname: y\ndescription: a",
 		"hint in brackets":         "description: a\nargument-hint: [file] [other]",
+		"quoted text":              "name: x\nname: y\ndescription: 'It''s: a'\nlicense: \"a \\\" b: c\"\nargument-hint: \"\"",
 		"empty line":               "name: x\n\ndescription: a: b\n",
 		"nested lists":             "name: x\ndescription: a\nmetadata:\n  a: {b: [c]}",
 		"long text":                "name: x\ndescription: >-\n  Use: when\n  hooks: are wanted\nversion: 1",

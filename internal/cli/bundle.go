@@ -6,11 +6,13 @@ import (
 	"os"
 	"strings"
 
+	"github.com/urfave/cli/v3"
+
 	"github.com/AxeForging/loadout/internal/build"
 	"github.com/AxeForging/loadout/internal/bundle"
 	"github.com/AxeForging/loadout/internal/store"
+	"github.com/AxeForging/loadout/internal/tempdir"
 	"github.com/AxeForging/loadout/internal/wizard"
-	"github.com/urfave/cli/v3"
 )
 
 // allArtifactIDs, allProfileNames and allLibraryEntryIDs resolve "export
@@ -174,7 +176,7 @@ func bundleCmd() *cli.Command {
 						return err
 					}
 					defer plan.Close()
-					defer onEnd(plan.Close)()
+					defer tempdir.OnEnd(plan.Close)()
 
 					say("Bundle %q by %s (%s)\n", plan.Meta.Name, plan.Meta.CreatedBy, plan.Meta.CreatedAt.Format("2006-01-02"))
 					for _, a := range plan.New {

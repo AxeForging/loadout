@@ -329,7 +329,7 @@ func sddInstruction(a Answers, specID, planID string) string {
 	fmt.Fprintf(&b, "Non-trivial features start with a spec in `%s/` before any code. Use `/%s` to draft one and `/%s` to derive the implementation plan.\n\n", folder, specID, planID)
 	fmt.Fprintf(&b, "- Specs are numbered: `%s/NNN-short-name.md`.\n", folder)
 	if sddBackend(a) == "github" {
-		b.WriteString("- Spec checklists are tracked in GitHub issues (`sdd.yaml`: `backend: github`) — the first `loadout spec init --backend github` in a repo records it. It names the repository and asks before it opens the issue: ask the user, then pass `--yes`. Requires an authenticated `gh` CLI.\n")
+		b.WriteString("- Spec checklists are tracked in GitHub issues (`sdd.yaml`: `backend: github`) — the first `loadout spec init --backend github` in a repo records it. It names the repository and asks before it opens the issue, and `loadout spec check` before it changes one: ask the user once, then pass `--yes`. Requires an authenticated `gh` CLI.\n")
 	} else {
 		b.WriteString("- Spec checklists live inside the spec files (`backend: local`, the default) — managed via `loadout spec check`, never hand-edited.\n")
 	}
@@ -365,7 +365,8 @@ survives restarts, crashes and agent switches.
 While implementing, KEEP STATE CURRENT via the CLI — never hand-edit
 checkboxes: 'loadout spec check <NNN> <step-id>' the moment a step is done
 and verified ('uncheck' to reopen). It is idempotent and works whether the
-checklist lives in the file or a GitHub issue. Append newly discovered steps
+checklist lives in the file or a GitHub issue. Before it changes an issue it
+names the repository and asks: ask the user once, then pass --yes. Append newly discovered steps
 to the file (with new sdd markers) instead of holding them in memory. Ask
 before deviating from the spec.
 `, folder)
@@ -461,8 +462,9 @@ description: The team's spec-driven development flow — when specs are required
        loadout spec check <NNN> <step-id>
 
    It is idempotent and updates the checklist WHEREVER it lives (the spec file
-   locally, or the GitHub issue) — never hand-edit the checkboxes. Reopen with
-   'uncheck'. Append newly discovered steps to the file with new markers.
+   locally, or the GitHub issue) — never hand-edit the checkboxes. Before it
+   changes an issue it names the repository and asks: ask the user once, then
+   pass --yes. Reopen with 'uncheck'. Append newly discovered steps to the file with new markers.
    If reality diverges from the spec, update the spec in the same PR.
 5. **PR** — reference the spec and plan files in the PR body;
    'loadout spec status <NNN> --require-complete' is the done gate.

@@ -26,6 +26,7 @@ func Commands() []*cli.Command {
 		sourceCmd(),
 		checkCmd(),
 		updateCmd(),
+		shareCmd(),
 		bundleCmd(),
 		specCmd(),
 		wizardCmd(),

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/AxeForging/loadout/internal/adapter"
-	"github.com/AxeForging/loadout/internal/config"
 	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/engine"
 	"github.com/AxeForging/loadout/internal/source"
@@ -50,8 +49,8 @@ type snapshotMsg struct {
 	plan    *engine.Plan
 	agents  []agentInfo
 	sources []domain.SourceRef
-	// updateHint is the cached source-update count from `loadout check` —
-	// read-only parity with the CLI hint, never triggers network from the TUI.
+	// updateHint counts the updates the last check of the sources found. The
+	// TUI asks the network only when told to.
 	updateHint int
 	err        error
 }
@@ -65,6 +64,7 @@ type appliedMsg struct {
 	applied int
 	held    []engine.Held
 	err     error
+	waiting []engine.Ask
 }
 
 type Model struct {
@@ -88,6 +88,11 @@ type Model struct {
 	diffLines     []string
 	diffOffset    int
 	confirmOffset int // first visible row of the sync question
+	// asks are the items that need a yes of their own, one question each after
+	// the first; allowed are those that got it.
+	asks    []engine.Ask
+	askAt   int // -1 is the question about the rest
+	allowed []string
 
 	logLines   []screen
 	loading    bool
@@ -127,8 +132,8 @@ func (m *Model) loadSnapshot() tea.Cmd {
 			sources, _ = deps.Sources.Lock()
 		}
 		hint := 0
-		if cache, ok := config.LoadUpdateCache(); ok {
-			hint = cache.Updates
+		if deps.Sources != nil {
+			hint = deps.Sources.News(time.Now()).Updates
 		}
 		return snapshotMsg{engine: eng, rows: rows, plan: plan, agents: agents, sources: sources, updateHint: hint}
 	}
@@ -147,9 +152,12 @@ func (m *Model) runCheck() tea.Cmd {
 // applyPlan is only ever dispatched from the confirm modal's "yes".
 func (m *Model) applyPlan(plan *engine.Plan) tea.Cmd {
 	deps := m.deps
+	for _, id := range m.allowed {
+		plan.Allow(id)
+	}
 	return func() tea.Msg {
 		n, err := deps.Engine.Apply(context.Background(), plan, func(*engine.Plan) bool { return true })
-		return appliedMsg{applied: n, held: plan.Held, err: err}
+		return appliedMsg{applied: n, held: plan.Held, waiting: plan.Waiting, err: err}
 	}
 }
 
@@ -191,6 +199,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			for _, h := range msg.held {
 				m.log("kept %s: %s (%s): %s", h.Item.Agent, h.Item.RelPath, h.Item.Artifact.ID, h.Reason)
 			}
+			for _, a := range msg.waiting {
+				m.log("not installed: %s %s needs a yes of its own", a.Artifact.Kind, a.Artifact.ID)
+			}
 		}
 		m.loading = true
 		return m, m.loadSnapshot()
@@ -199,6 +210,32 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleKey(msg)
 	}
 	return m, nil
+}
+
+// restCount is how many changes need no yes of their own.
+func (m *Model) restCount() (n int) {
+	for _, it := range m.plan.Changes() {
+		if !m.plan.Waits(it) {
+			n++
+		}
+	}
+	return n
+}
+
+// nextQuestion goes on after an answer, and applies after the last one.
+func (m *Model) nextQuestion() (tea.Model, tea.Cmd) {
+	m.askAt++
+	m.confirmOffset = 0
+	if m.askAt < len(m.asks) {
+		return m, nil
+	}
+	m.mode = modeNormal
+	if m.restCount() == 0 && len(m.allowed) == 0 {
+		m.log("sync declined — nothing written")
+		return m, nil
+	}
+	m.log("confirmed — applying")
+	return m, m.applyPlan(m.plan)
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -231,11 +268,16 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if m.confirmOffset < end {
 				return m, nil // not all of it was on the screen yet
 			}
-			m.mode = modeNormal
-			plan := m.plan
-			m.log("confirmed — applying %d change(s)", len(plan.Changes()))
-			return m, m.applyPlan(plan)
-		case "n", "N", "esc", "q":
+			if m.askAt >= 0 {
+				m.allowed = append(m.allowed, m.asks[m.askAt].Artifact.ID)
+			}
+			return m.nextQuestion()
+		case "n", "N":
+			if m.askAt >= 0 {
+				return m.nextQuestion()
+			}
+			fallthrough
+		case "esc", "q":
 			m.mode = modeNormal
 			m.log("sync declined — nothing written")
 		}
@@ -265,6 +307,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "s":
 		if (m.tab == tabAgents || m.tab == tabOverview) && m.plan != nil {
 			files, unowned := 0, 0
+			for _, c := range m.plan.Undecided() {
+				m.log("%s: %s — items in your store disagree, so none is written; 'loadout sync' shows how to choose", c.Agent, c.Key)
+			}
 			for _, it := range m.plan.Conflicts() {
 				switch {
 				case it.Merge == adapter.MergeJSON:
@@ -287,6 +332,10 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			if len(m.plan.Changes()) > 0 {
 				m.mode, m.confirmOffset = modeConfirm, 0
+				m.asks, m.askAt, m.allowed = m.plan.Asks(), -1, nil
+				if m.restCount() == 0 {
+					m.askAt = 0
+				}
 			}
 		}
 	case "c":

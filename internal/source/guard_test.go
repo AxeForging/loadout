@@ -78,7 +78,7 @@ func TestApplyUpdate_ChecksEveryArtifactBeforeReplacingAny(t *testing.T) {
 	u.commit("two")
 	plan := mustPlanUpdate(t, m, "team")
 	bad := domain.Artifact{ID: "bad", Kind: domain.KindSkill, Path: ".", Origin: "source:team"}
-	plan.Changed = append(plan.Changed, SkillDir{Name: "bad", Path: plan.Changed[0].Path, LocalID: "bad"})
+	plan.Changed = append(plan.Changed, Found{Name: "bad", Path: plan.Changed[0].Path, LocalID: "bad"})
 
 	alpha := filepath.Join(m.Store.Root, "skills", "alpha", "SKILL.md")
 	before, err := os.ReadFile(alpha)

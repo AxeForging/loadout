@@ -42,6 +42,8 @@ func TestHostileText_NeverReachesTheTerminalRaw(t *testing.T) {
 	run(seen, "n\n", "sync")
 	run(seen, "", "diff")
 	run(seen, "", "sync", "--yes")
+	run(seen, "n\n", "sync") // now the question about the item itself
+	run(seen, "", "sync", "--yes", "--allow", "tool")
 	mustWrite(t, e.claude("skills", "tool", "SKILL.md"), skill+"more"+hostile+"\n")
 	run(seen, "", "diff")
 	run(seen, "n\n", "adopt", "tool", "--agent", "claude-code")

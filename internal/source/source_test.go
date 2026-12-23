@@ -247,8 +247,8 @@ func TestUpdate_NeverTouchesUserOwnedArtifactsAndRelabelsRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	art, _ := m.Store.Artifact("goner")
-	if art.Origin != "local" {
-		t.Errorf("removed-upstream artifact origin = %q, want local", art.Origin)
+	if source, dropped := art.CameFrom(); !dropped || source != "src" {
+		t.Errorf("removed-upstream artifact origin = %q, want it to say who dropped it", art.Origin)
 	}
 	raw, _ := os.ReadFile(filepath.Join(m.Store.Root, "skills", "mine", "SKILL.md"))
 	if strings.Contains(string(raw), "impostor") {

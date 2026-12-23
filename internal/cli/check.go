@@ -12,19 +12,20 @@ import (
 func checkCmd() *cli.Command {
 	return &cli.Command{
 		Name:  "check",
-		Usage: "Check registered sources for updates (ls-remote only — nothing is fetched or applied)",
+		Usage: "Check the repos you follow: what is new, and what they hold that you don't have (your store is not changed)",
+		Description: "Downloads new commits into loadout's own copy of each repo to look inside them, and changes nothing in\n" +
+			"your store. Nothing from a repo is run: no hooks, filters, submodules or LFS downloads.",
 		Flags: []cli.Flag{jsonFlag()},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			m, err := newSourceManager(cmd)
 			if err != nil {
 				return err
 			}
-			results, err := m.Check(ctx)
+			results, err := m.CheckItems(ctx)
 			if err != nil {
 				return err
 			}
 			if cmd.Bool("json") {
-				saveUpdateCache(countUpdates(results))
 				return writeJSON(newCheckDoc(results))
 			}
 			if len(results) == 0 {
@@ -45,6 +46,8 @@ func checkCmd() *cli.Command {
 					remote = "-"
 				case r.Held:
 					state = heldState(r)
+				case r.NothingForYou():
+					state = "no changes to your items"
 				case r.HasUpdate:
 					state = "update available"
 					updates++
@@ -54,9 +57,19 @@ func checkCmd() *cli.Command {
 			if err := w.Flush(); err != nil {
 				return err
 			}
-			saveUpdateCache(updates)
+			for _, r := range results {
+				if r.ItemsErr == nil && len(r.LeftOut) == 0 && !listed(r.Items) {
+					continue
+				}
+				say("\n%s:\n", r.Name)
+				if r.ItemsErr != nil {
+					say("  ! could not look inside: %s\n", r.ItemsErr)
+				}
+				printItems(r.Name, r.Items)
+				printLeftOut(r.Name, r.LeftOut)
+			}
 			if updates > 0 {
-				say("\n%d source(s) have updates — run 'loadout update'.\n", updates)
+				say("\n%d source(s) have updates — run 'loadout update' to see and take them ('loadout diff <item> --upstream' shows one).\n", updates)
 			}
 			return nil
 		},
@@ -74,15 +87,4 @@ func heldState(r source.CheckResult) string {
 		state += fmt.Sprintf("; newer commits upstream (%.10s)", r.Remote)
 	}
 	return state
-}
-
-// countUpdates counts sources 'loadout update' would move (held ones excluded).
-func countUpdates(results []source.CheckResult) int {
-	n := 0
-	for _, r := range results {
-		if r.HasUpdate && !r.Held {
-			n++
-		}
-	}
-	return n
 }

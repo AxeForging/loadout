@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -47,26 +48,59 @@ func clone(ctx context.Context, url, ref, dir string, options ...string) (string
 	}
 	args = append(args, "--", url, dir)
 	if _, err := remote(ctx, args...); err != nil {
-		return "", withAuthHint(err, url)
+		return "", Explain(ctx, err, url)
 	}
-	return git(ctx, dir, "rev-parse", "HEAD")
+	if hash, ok := revParseCommit(ctx, dir, "HEAD"); ok {
+		return hash, nil
+	}
+	// A shallow clone holds one branch at most, so the server has to say
+	// whether there are others.
+	out, err := remote(ctx, "ls-remote", "--heads", "--", url)
+	if err != nil {
+		return "", Explain(ctx, err, url)
+	}
+	if out == "" {
+		return "", errors.New("the repo is empty: there is nothing in it to follow yet")
+	}
+	var branches []string
+	for _, line := range strings.Split(out, "\n") {
+		_, name, _ := strings.Cut(line, "\t")
+		branches = append(branches, strings.TrimPrefix(name, "refs/heads/"))
+	}
+	if n := len(branches); n > 5 {
+		branches = append(branches[:5], fmt.Sprintf("and %d more", n-5))
+	}
+	return "", fmt.Errorf("the repo's main branch isn't there, but it has others: %s. Say which one to follow with --ref", strings.Join(branches, ", "))
 }
 
-// lsRemote resolves the remote hash of ref (or HEAD) without cloning.
+// lsRemote resolves the remote commit of ref (or HEAD) without cloning. The
+// names are asked for in full: a bare "main" also matches refs/heads/x/main.
 func lsRemote(ctx context.Context, url, ref string) (string, error) {
-	target := "HEAD"
+	names := []string{"HEAD"}
 	if ref != "" {
-		target = ref
+		// A branch wins over a tag, as in 'clone --branch'; ^{} is the commit
+		// an annotated tag points at.
+		names = []string{"refs/heads/" + ref, "refs/tags/" + ref + "^{}", "refs/tags/" + ref}
 	}
-	out, err := remote(ctx, "ls-remote", "--", url, target)
+	out, err := remote(ctx, append([]string{"ls-remote", "--", url}, names...)...)
 	if err != nil {
-		return "", withAuthHint(err, url)
+		return "", Explain(ctx, err, url)
 	}
-	fields := strings.Fields(out)
-	if len(fields) == 0 {
-		return "", fmt.Errorf("ls-remote %s: ref %q not found", url, target)
+	hashes := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if f := strings.Fields(line); len(f) == 2 {
+			hashes[f[1]] = f[0]
+		}
 	}
-	return fields[0], nil
+	for _, name := range names {
+		if hash := hashes[name]; hash != "" {
+			return hash, nil
+		}
+	}
+	if ref == "" {
+		return "", errors.New("the repo's main branch isn't there any more")
+	}
+	return "", fmt.Errorf("the repo has no branch or tag %q", ref)
 }
 
 // changelog returns the one-line log between two commits in a clone; a
@@ -98,7 +132,7 @@ func fetchClone(ctx context.Context, url, ref, dir string) (string, error) {
 		return cloneFull(ctx, url, ref, dir)
 	}
 	if _, err := git(ctx, dir, "fetch", "--quiet", "--prune", "--prune-tags", "--tags", "--force", "origin"); err != nil {
-		return "", withAuthHint(err, url)
+		return "", Explain(ctx, err, url)
 	}
 	return trackedHead(ctx, dir, ref)
 }
@@ -146,7 +180,7 @@ func isAncestor(ctx context.Context, dir, a, b string) bool {
 func lsRemoteTags(ctx context.Context, url string) ([]string, error) {
 	out, err := remote(ctx, "ls-remote", "--tags", "--refs", "--", url)
 	if err != nil {
-		return nil, withAuthHint(err, url)
+		return nil, Explain(ctx, err, url)
 	}
 	var names []string
 	for _, line := range strings.Split(out, "\n") {

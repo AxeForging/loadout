@@ -156,6 +156,7 @@ var hostileLinks = map[string]struct {
 }
 
 func TestLinks_NeverReachAgentHomes(t *testing.T) {
+	t.Parallel()
 	for name, tc := range hostileLinks {
 		t.Run(name, func(t *testing.T) {
 			l := newLinkEnv(t)

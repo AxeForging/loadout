@@ -81,7 +81,7 @@ func (j *jsonEnv) setStore(body string) {
 
 func (j *jsonEnv) sync(more ...string) string {
 	j.t.Helper()
-	args := append([]string{"sync", "--agent", j.agent}, more...)
+	args := append(j.allowing("sync", "--agent", j.agent), more...)
 	for _, a := range j.args {
 		if a == "proj" {
 			a = filepath.Join(j.home, a)
@@ -395,7 +395,7 @@ func TestSync_ChangedHookReplacesTheOldEntry(t *testing.T) {
 	e.mustRun("init")
 	h := hook("h")
 	e.addToStore(h)
-	e.mustRun("sync", "--yes")
+	e.mustAllow("sync", "--yes")
 	file := e.claude("settings.json")
 	count := func() int { return strings.Count(mustRead(t, file), "loadout-h") }
 	if count() != 1 {
@@ -407,7 +407,7 @@ func TestSync_ChangedHookReplacesTheOldEntry(t *testing.T) {
 	}
 	for _, matcher := range []string{"Bash", "Edit"} { // the first also moves it to another list
 		event(matcher)
-		e.mustRun("sync", "--yes")
+		e.mustAllow("sync", "--yes")
 		if s := mustRead(t, file); count() != 1 || !strings.Contains(s, matcher) || strings.Contains(s, "Stop") {
 			t.Fatalf("want one entry, for %s:\n%s", matcher, s)
 		}
@@ -434,7 +434,7 @@ func TestSync_RemovedHookStaysAwayWhenTheStoreChangesIt(t *testing.T) {
 			e := newEnv(t)
 			e.mustRun("init")
 			e.addToStore(hook("h"))
-			e.mustRun("sync", "--yes")
+			e.mustAllow("sync", "--yes")
 			file := e.claude("settings.json")
 			mustWrite(t, file, c.disk)
 			mustWrite(t, e.store("hooks", "h", "hook.yaml"), c.spec)
@@ -444,7 +444,7 @@ func TestSync_RemovedHookStaysAwayWhenTheStoreChangesIt(t *testing.T) {
 					t.Fatalf("the hook is back:\n%s\n%s", s, out)
 				}
 			}
-			e.mustRun("sync", "--yes", "--force")
+			e.mustAllow("sync", "--yes", "--force")
 			if s := mustRead(t, file); !strings.Contains(s, "loadout-h") {
 				t.Errorf("--force should bring it back:\n%s", s)
 			}
@@ -475,10 +475,10 @@ func TestSync_WhatTheStoreDroppedGoes(t *testing.T) {
 	e := newEnv(t)
 	e.mustRun("init")
 	e.addToStore(settings("a", "p: [ONE, TWO]\nsame: 1\n"), settings("b", "p: [ONE]\nsame: 1\n"))
-	e.mustRun("sync", "--yes")
+	e.mustAllow("sync", "--yes")
 	mustWrite(t, e.store("settings", "a", "claude-code.yaml"), "q: 1\n")
 	for i := 0; i < 2; i++ {
-		e.mustRun("sync", "--yes")
+		e.mustAllow("sync", "--yes")
 		if s := mustRead(t, e.claude("settings.json")); !strings.Contains(s, "ONE") || !strings.Contains(s, "same") || strings.Contains(s, "TWO") {
 			t.Fatalf("b still wants ONE and same:\n%s", s)
 		}
@@ -486,6 +486,7 @@ func TestSync_WhatTheStoreDroppedGoes(t *testing.T) {
 }
 
 func TestRmAndSwitch_KeepEditsAndWhatOthersStillUse(t *testing.T) {
+	t.Parallel()
 	setup := func(t *testing.T) *env {
 		e := newEnv(t)
 		e.mustRun("init")
@@ -493,7 +494,7 @@ func TestRmAndSwitch_KeepEditsAndWhatOthersStillUse(t *testing.T) {
 			settings("b", "model: sonnet\n"), settings("c", "p: [ONE]\nboth: same\n"))
 		e.mustRun("loadouts", "save", "one", "a", "c")
 		e.mustRun("loadouts", "save", "two", "b", "c")
-		e.mustRun("loadouts", "switch", "one", "--yes")
+		e.mustAllow("loadouts", "switch", "one", "--yes")
 		return e
 	}
 	for name, leave := range map[string][]string{
@@ -591,7 +592,7 @@ func TestServe_KeepsEditedKeysUntilTheBoxIsTicked(t *testing.T) {
 	e := newEnv(t)
 	e.mustRun("init")
 	e.addToStore(settings("s", "model: opus\nenv: {X: one}\n"))
-	e.mustRun("sync", "--yes")
+	e.mustAllow("sync", "--yes")
 	file := e.claude("settings.json")
 	replaceIn(t, file, "opus", "mine")
 	mustWrite(t, e.store("settings", "s", "claude-code.yaml"), "model: opus\nenv: {X: two}\n")
@@ -621,7 +622,7 @@ func TestServe_KeepsEditedKeysUntilTheBoxIsTicked(t *testing.T) {
 		if len(plan.Conflicts) != 1 || plan.Conflicts[0].Op != "overwrite-local" || !reflect.DeepEqual(plan.Conflicts[0].ChangedKeys, []string{"model"}) {
 			t.Fatalf("plan = %+v", plan)
 		}
-		post("/api/sync/apply", map[string]any{"token": plan.Token, "overwriteConflicts": tick}, &struct{}{})
+		post("/api/sync/apply", map[string]any{"token": plan.Token, "overwriteConflicts": tick, "allow": []string{"s"}}, &struct{}{})
 	}
 	apply(false)
 	if got := mustRead(t, file); !strings.Contains(got, "mine") || !strings.Contains(got, "two") {
@@ -635,6 +636,7 @@ func TestServe_KeepsEditedKeysUntilTheBoxIsTicked(t *testing.T) {
 
 // Key names are anything: an odd one is neither lost nor mistaken for an edit.
 func TestSync_OddKeyNames(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"@scope/x", "a*b", "a?b", "1", "-1", ":x", "a|b", "a.b", "#", `a\b`, "é ü", "x:1", "{", "~"} {
 		t.Run(key, func(t *testing.T) {
 			quoted, _ := json.Marshal(key)
@@ -653,7 +655,7 @@ func TestSync_OddKeyNames(t *testing.T) {
 			j.sync("--yes", "--force")
 			j.want("b", "m", key)
 			j.mustRun("rm", "x", "--yes")
-			j.want(map[string]any{"own": 1.0}, "m")
+			j.want(map[string]any{"own": 1.0, key: "mine"}, "m") // what --force replaced
 		})
 	}
 }

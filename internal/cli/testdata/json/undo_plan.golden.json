@@ -1,0 +1,29 @@
+{
+  "source": "team",
+  "from": "2222222222222222222222222222222222222222",
+  "to": "1111111111111111111111111111111111111111",
+  "target": null,
+  "held": false,
+  "upToDate": false,
+  "back": 0,
+  "log": [],
+  "added": [],
+  "changed": [
+    "alpha"
+  ],
+  "locallyEdited": [],
+  "conflicts": [],
+  "removed": [],
+  "notAtTarget": [],
+  "ownedElsewhere": [],
+  "legacyBaseline": [],
+  "ambiguous": [],
+  "only": [
+    "alpha"
+  ],
+  "keptBack": [],
+  "leftOut": [],
+  "items": [],
+  "undo": true,
+  "diff": "-alpha v2\n+alpha v1\n"
+}

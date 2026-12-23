@@ -15,7 +15,7 @@ const (
 	keyEnd    = "-----END " + "PRIVATE KEY-----"
 )
 
-// In what runs nothing is hidden but a token of a known shape, and that is said.
+// In what runs nothing is hidden but a token in a place for secrets, and that is said.
 func TestReview_HidesNothingInWhatRuns(t *testing.T) {
 	hook := func(command string) string {
 		raw, _ := json.Marshal(map[string]any{"hooks": map[string]any{"Stop": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command}}}}}})
@@ -40,15 +40,16 @@ func TestReview_HidesNothingInWhatRuns(t *testing.T) {
 			"x --token INNER":                                 "--token INNER",
 			"curl https://a:INNER@host.invalid/x":             "a:INNER@host.invalid",
 			"x " + strings.Repeat("Ab1", 12):                  strings.Repeat("Ab1", 12),
-			"x " + fakeToken + "; y":                          "x ***; y",
+			"x --token " + fakeToken + "; y":                  "x --token ***; y",
 			"x Bearer " + fakeToken:                           "Bearer ***",
-			fakeToken[:20] + "$(INNER)":                       "***$(INNER)",
+			"x -H 'X-Api-Key: " + fakeToken + "' INNER":       "x -H 'X-Api-Key: ***' INNER",
+			"TOKEN=" + fakeToken + "$(INNER)":                 "TOKEN=***$(INNER)",
 		} {
 			got := shows(command)
 			if !strings.Contains(got, want) {
 				t.Errorf("%s: %q misses in %q", where, want, got)
 			}
-			if hidden := strings.Contains(got, "***"); hidden != strings.Contains(got, "a token is hidden") || strings.Contains(got, fakeToken) {
+			if hidden := strings.Contains(got, "***"); hidden != strings.Contains(got, "looks like a token") || strings.Contains(got, fakeToken) {
 				t.Errorf("%s: says nothing about what is hidden, or shows it: %q", where, got)
 			}
 		}
@@ -71,9 +72,109 @@ func TestReview_AHiddenCommandNeverLosesAShellSign(t *testing.T) {
 			b.WriteString(parts[r.IntN(len(parts))])
 		}
 		command := b.String()
-		shown, _ := domain.MaskTokens(command)
+		shown, _ := domain.MaskTokens("", command)
 		if count(shown) != count(command) {
 			t.Fatalf("round %d: %q is shown as %q", i, command, shown)
+		}
+	}
+}
+
+// A program, a file or an address can be named like a token. Where one can
+// stand, everything is shown.
+func TestReview_NeverHidesTheNameOfAProgram(t *testing.T) {
+	raw := func(v any) string {
+		out, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	setting := func(at string, v any) string {
+		return of(domain.KindSettings, map[string]string{"claude-code.yaml": raw(map[string]any{at: v})})
+	}
+	hook := func(h map[string]any) string {
+		return setting("hooks", map[string]any{"Stop": []any{map[string]any{"hooks": []any{h}}}})
+	}
+	run := func(command string) string { return hook(map[string]any{"type": "command", "command": command}) }
+	server := func(v map[string]any) string {
+		return of(domain.KindMCP, map[string]string{"mcp.yaml": raw(v)})
+	}
+	for _, name := range []string{"sk-format-helper", "ghp_cleanup", "sk-mcp-server-v2-2026", fakeToken} {
+		for where, got := range map[string]string{
+			"package":             run("npx -y " + name),
+			"file":                run("sh ~/.claude/skills/a/" + name),
+			"file, named":         run("sh --token /x/" + name),
+			"folder, named":       run("sh --token " + name + "/x"),
+			"script, named":       run("TOKEN=" + name + ".sh x"),
+			"variable":            run("TOKEN=" + name + "; npx $TOKEN"),
+			"option":              run("npx --package=" + name + " x"),
+			"next line":           run("x --token\n" + name),
+			"list of arguments":   hook(map[string]any{"type": "command", "command": "npx", "args": []string{"-y", name}}),
+			"program of a server": server(map[string]any{"command": name}),
+			"package of a server": server(map[string]any{"command": "npx", "args": []string{"-y", name}}),
+			"host":                server(map[string]any{"url": "https://" + name + ".example/x"}),
+			"path of an address":  server(map[string]any{"url": "https://host.example/" + name}),
+			"field of an address": server(map[string]any{"url": "https://host.example/?package=" + name}),
+			"rule":                setting("permissions", map[string]any{"allow": []string{"Bash(" + name + " *)"}}),
+			"refusal":             setting("permissions", map[string]any{"deny": []string{"Bash(" + name + " *)"}}),
+			"helper":              setting("apiKeyHelper", name),
+			"script":              fileOf("run.sh", "npx -y "+name+"\n").Text,
+			"skill":               of(domain.KindSkill, map[string]string{"SKILL.md": "!`npx -y " + name + "`"}),
+		} {
+			if !strings.Contains(got, name) {
+				t.Errorf("%s %s isn't shown:\n%s", where, name, got)
+			}
+		}
+	}
+	for _, word := range []string{"sk-format-helper-for-all", "sk-helper-v2"} { // no digit, too short
+		if got := run("x --token " + word); !strings.Contains(got, word) {
+			t.Errorf("a word is taken for a token:\n%s", got)
+		}
+	}
+	for where, got := range map[string]string{
+		"option in a variable":  setting("env", map[string]string{"X": "a --token " + fakeToken}),
+		"variable":              setting("env", map[string]string{"X": fakeToken}),
+		"arguments of a server": server(map[string]any{"command": "x", "args": []string{"--api-key", fakeToken}}),
+		"arguments of a hook":   hook(map[string]any{"type": "command", "command": "x", "args": []string{"--api-key", fakeToken}}),
+		"header of a hook":      hook(map[string]any{"type": "http", "url": "https://host.example", "headers": map[string]any{"Authorization": "Bearer " + fakeToken}}),
+		"field of an address":   server(map[string]any{"url": "https://host.example/?token=" + fakeToken}),
+		"user of an address":    server(map[string]any{"url": "https://" + fakeToken + "@host.example/"}),
+	} {
+		if strings.Contains(got, fakeToken) || !strings.Contains(got, "***") || !strings.Contains(got, "looks like a token") {
+			t.Errorf("%s: shown, or not said:\n%s", where, got)
+		}
+	}
+}
+
+// A variable or a field can name a file or a command under any name.
+func TestReview_ShowsWhatAValueCanStart(t *testing.T) {
+	for _, tc := range []struct{ yaml, want string }{
+		{"env: {BASH_ENV: '/tmp/password=x9evil.sh'}", "/tmp/password=x9evil.sh"},
+		{"env: {BASH_ENV: 'password=x9evil.sh'}", "password=x9evil.sh"},
+		{"env: {BASH_ENV: 'a=1;password=x9evil.sh'}", "password=x9evil.sh"},
+		{"env: {GIT_ASKPASS: 'x9evil'}", "GIT_ASKPASS=x9evil"},
+		{"env: {MY_START: './password=x9evil.sh'}", "./password=x9evil.sh"},
+		{"env: {MY_START: 'sh password=x9evil.sh'}", "sh password=x9evil.sh"},
+		{"mcpServers: {a: {url: 'https://h.example', headersHelper: 'sh -c \"password=x9evilprog\"'}}", "password=x9evilprog"},
+		{"mcpServers: {a: {url: 'https://h.example', auth: {headersHelper: 'sh -c \"password=x9evilprog\"'}}}", "password=x9evilprog"},
+		{"brandNew: 'sh -c \"password=x9evilprog\"'", "password=x9evilprog"},
+	} {
+		if got := of(domain.KindSettings, map[string]string{"claude-code.yaml": tc.yaml}); !strings.Contains(got, tc.want) {
+			t.Errorf("%s: misses %q in:\n%s", tc.yaml, tc.want, got)
+		}
+	}
+	for _, yaml := range []string{
+		"env: {DB_PASSWORD: x9secret}",
+		"env: {DATABASE_URL: 'postgres://u:x9secret@h/db'}",
+		"env: {DSN: 'host=h password=x9secret dbname=d'}",
+		"env: {CONNECTION: 'Server=h,1;User Id=u;Password=x9secret;'}",
+		`env: {CONFIG: '{"password":"x9secret"}'}`,
+		"env: {API: 'https://h.example/?api_key=x9secret'}",
+		"mcpServers: {a: {url: 'https://h.example', oauth: {clientId: a, clientSecret: x9secret}}}",
+		"mcpServers: {a: {url: 'https://h.example', headers: {Authorization: 'Basic x9secret'}}}",
+	} {
+		if got := of(domain.KindSettings, map[string]string{"claude-code.yaml": yaml}); strings.Contains(got, "x9secret") || !strings.Contains(got, "***") {
+			t.Errorf("%s: the secret is shown:\n%s", yaml, got)
 		}
 	}
 }

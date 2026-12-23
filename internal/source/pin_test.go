@@ -522,8 +522,8 @@ func TestPlanUpdate_UnheldSourceStillRelabelsSkillRemovedUpstream(t *testing.T) 
 		t.Fatalf("update: RemovedIDs=%v NotAtTarget=%v, want gamma removed", plan.RemovedIDs, plan.NotAtTarget)
 	}
 	mustApply(t, m, plan, false)
-	if art, _ := m.Store.Artifact("gamma"); art.Origin != "local" {
-		t.Errorf("gamma removed upstream should be relabelled local, got %q", art.Origin)
+	if art, _ := m.Store.Artifact("gamma"); art.Origin != domain.OriginDropped("src") {
+		t.Errorf("gamma removed upstream should say who dropped it, got %q", art.Origin)
 	}
 }
 
@@ -534,7 +534,7 @@ func TestImportSkill_HeldSourceImportsFromThePin(t *testing.T) {
 	mustAdd(t, m, u.upstream)
 	mustApply(t, m, mustPlanPin(t, m, "v1.0.0", false), false)
 
-	art, err := m.ImportSkill(context.Background(), "src", "alpha", "team-alpha")
+	art, err := m.Import(context.Background(), "src", "alpha", "team-alpha")
 	if err != nil {
 		t.Fatalf("ImportSkill: %v", err)
 	}
@@ -551,7 +551,7 @@ func TestImportSkill_HeldSourceRefusesSkillNotAtThePin(t *testing.T) {
 	mustApply(t, m, mustPlanPin(t, m, "v1.0.0", false), false)
 	before := snapshotStore(t, m.Store.Root)
 
-	_, err := m.ImportSkill(context.Background(), "src", "gamma", "team-gamma")
+	_, err := m.Import(context.Background(), "src", "gamma", "team-gamma")
 	if err == nil {
 		t.Fatal("importing a skill the pin does not have must fail")
 	}
@@ -563,7 +563,7 @@ func TestImportSkill_HeldSourceRefusesSkillNotAtThePin(t *testing.T) {
 	assertStoreUnchanged(t, before, m.Store.Root)
 }
 
-func hasSkill(sks []SkillDir, id string) bool {
+func hasSkill(sks []Found, id string) bool {
 	for _, sk := range sks {
 		if sk.localName() == id {
 			return true

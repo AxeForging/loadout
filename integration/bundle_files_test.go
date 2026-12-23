@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"mime/multipart"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -90,7 +92,7 @@ func TestBundleImport_EndedWhileAskingLeavesNoTempFiles(t *testing.T) {
 		e := newEnv(t)
 		e.mustRun("init")
 		tmp := e.mkdir("tmp")
-		t.Setenv("TMPDIR", tmp)
+		e.setenv("TMPDIR", tmp)
 		file := filepath.Join(e.home, "b.tar.gz")
 		mustWrite(t, file, string(archive))
 		before := mustRead(t, e.store("loadout.yaml"))
@@ -139,4 +141,68 @@ func TestBundleImport_FileThatIsNoBundleSaysSo(t *testing.T) {
 	if code != 400 || !strings.Contains(body, "not a gzip archive") {
 		t.Errorf("web upload = %d %s", code, body)
 	}
+}
+
+// Ctrl-C while git is busy: the folder it was started in goes, and so does
+// what a look at a repository had written so far.
+func TestSource_EndedWhileGitRunsLeavesNoFolder(t *testing.T) {
+	up := makeUpstream2(t)
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
+		for busy, args := range map[string][]string{"clone": {"source", "add", up}, "read-tree --reset": {"check"}, "read-tree": {"share", up, "own", "--dry-run"}} {
+			t.Run(sig.String()+" "+args[0], func(t *testing.T) {
+				e := newEnv(t)
+				e.mustRun("init")
+				e.addToStore(skill("own", "x"))
+				if args[0] == "check" {
+					e.mustRun("source", "add", up)
+					writeUpstream(t, up, map[string]string{"new/SKILL.md": smallSkill + sig.String()}, "new")
+				}
+				before := foldersIn(t, e.home)
+				e.setenv("TMPDIR", e.mkdir("tmp"))
+				// This git works, except that one of its commands takes forever.
+				bin := e.mkdir("bin")
+				real, err := exec.LookPath("git")
+				if err != nil {
+					t.Fatal(err)
+				}
+				started := filepath.Join(bin, "started")
+				wait := "echo $$ > '" + started + "'; exec sleep 100"
+				mustWrite(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in *\""+busy+"\"*) "+wait+";; esac\nexec '"+real+"' \"$@\"\n")
+				if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				cmd := e.command("", bin, args...)
+				if err := cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = exec.Command("kill", strings.TrimSpace(readIfThere(started))).Run() })
+				waitFor(t, func() bool { return readIfThere(started) != "" })
+				if err := cmd.Process.Signal(sig); err != nil {
+					t.Fatal(err)
+				}
+				if err := cmd.Wait(); err == nil {
+					t.Error("ended as if all went well")
+				}
+				for _, dir := range foldersIn(t, e.home) {
+					if name := filepath.Base(dir); !slices.Contains(before, dir) && !strings.Contains(dir, "/.git") && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "loadout-run-")) {
+						t.Errorf("left %s", dir)
+					}
+				}
+			})
+		}
+	}
+}
+
+func foldersIn(t *testing.T, root string) []string {
+	t.Helper()
+	var out []string
+	if err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			out = append(out, p)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

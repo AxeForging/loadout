@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/AxeForging/loadout/internal/safetext"
 	"github.com/AxeForging/loadout/internal/store"
 )
 
@@ -44,7 +45,7 @@ func resolveRevision(ctx context.Context, dir, source, rev string) (Target, erro
 	}
 	if store.IsFullHash(rev) {
 		if len(commits) != 1 {
-			return Target{}, fmt.Errorf("source %q has no commit %s (a full hash only ever names a commit, never a tag or branch; see 'loadout source versions %s')", source, rev, source)
+			return Target{}, fmt.Errorf("source %q has no commit %s (a full hash only ever names a commit, never a tag or branch). To see what there is:\n  loadout source versions %s", source, rev, safetext.Word(source))
 		}
 		return Target{Revision: rev, Kind: RevisionCommit, Commit: commits[0]}, nil
 	}
@@ -57,7 +58,7 @@ func resolveRevision(ctx context.Context, dir, source, rev string) (Target, erro
 			continue
 		}
 		if len(commits) > 0 || store.LooksLikeShortHash(rev) {
-			return Target{}, fmt.Errorf("source %q: %q reads as a short commit hash, but the source also has a %s with that name — use the full commit hash ('loadout source versions %s --json' lists them)", source, rev, ref.kind, source)
+			return Target{}, fmt.Errorf("source %q: %q reads as a short commit hash, but the source also has a %s with that name — use the full commit hash. To see them:\n  loadout source versions %s --json", source, rev, ref.kind, safetext.Word(source))
 		}
 		return Target{Revision: rev, Kind: ref.kind, Commit: hash}, nil
 	}
@@ -65,7 +66,7 @@ func resolveRevision(ctx context.Context, dir, source, rev string) (Target, erro
 	case 1:
 		return Target{Revision: rev, Kind: RevisionCommit, Commit: commits[0]}, nil
 	case 0:
-		return Target{}, fmt.Errorf("source %q has no revision %q (not a tag, branch or commit of the source; see 'loadout source versions %s')", source, rev, source)
+		return Target{}, fmt.Errorf("source %q has no revision %q (not a tag, branch or commit of the source). To see what there is:\n  loadout source versions %s", source, rev, safetext.Word(source))
 	default:
 		return Target{}, fmt.Errorf("source %q: commit prefix %q is ambiguous (%d commits match) — type more of the hash", source, rev, len(commits))
 	}

@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"errors"
 	"sort"
 
 	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/engine"
+	"github.com/AxeForging/loadout/internal/review"
 	"github.com/AxeForging/loadout/internal/source"
 	"github.com/urfave/cli/v3"
 )
@@ -44,6 +46,10 @@ type checkSourceDoc struct {
 	HeldAt    string `json:"heldAt"`
 	NewerTag  string `json:"newerTag"`
 	Error     string `json:"error"`
+	// Items are the source's items in the store.
+	Items []source.ItemStatus `json:"items"`
+	// LeftOut is everything the source holds that is not in the store.
+	LeftOut []source.LeftOut `json:"leftOut"`
 }
 
 func newCheckDoc(results []source.CheckResult) checkDoc {
@@ -52,13 +58,60 @@ func newCheckDoc(results []source.CheckResult) checkDoc {
 		s := checkSourceDoc{
 			Name: r.Name, Pinned: r.Pinned, Remote: r.Remote, HasUpdate: r.HasUpdate,
 			Held: r.Held, HeldAt: r.HeldAt, NewerTag: r.NewerTag,
+			Items:   itemDocs(r.Items),
+			LeftOut: leftOutDocs(r.LeftOut),
 		}
-		if r.Err != nil {
-			s.Error = r.Err.Error()
+		if err := errors.Join(r.Err, r.ItemsErr); err != nil {
+			s.Error = err.Error()
 		}
 		doc.Sources = append(doc.Sources, s)
 	}
 	return doc
+}
+
+// filled is a list for a document: never null.
+func filled[T any](in []T) []T { return append([]T{}, in...) }
+
+func itemDocs(items []source.ItemStatus) []source.ItemStatus {
+	out := filled(items)
+	for i := range out {
+		out[i].Settings, out[i].Needs = filled(out[i].Settings), filled(out[i].Needs)
+	}
+	return out
+}
+
+func leftOutDocs(items []source.LeftOut) []source.LeftOut {
+	out := filled(items)
+	for i := range out {
+		out[i].Settings, out[i].Review, out[i].Needs = filled(out[i].Settings), filled(out[i].Review), filled(out[i].Needs)
+	}
+	return out
+}
+
+// ---- source add ----
+
+type addDoc struct {
+	Source    string                  `json:"source"`
+	URL       string                  `json:"url"`
+	Ref       string                  `json:"ref"`
+	Subdir    string                  `json:"subdir"`
+	Pinned    string                  `json:"pinned"`
+	Added     []string                `json:"added"`
+	Skipped   []string                `json:"skipped"`
+	Items     []source.AddedItem      `json:"items"` // the added ones, with their kinds
+	Ambiguous []source.AmbiguousSkill `json:"ambiguous"`
+	LeftOut   []source.LeftOut        `json:"leftOut"`
+	Review    []review.Notice         `json:"review"`
+}
+
+func newAddDoc(r source.AddResult) addDoc {
+	return addDoc{
+		Source: r.Ref.Name, URL: r.Ref.URL, Ref: r.Ref.Ref, Subdir: r.Ref.Subdir, Pinned: r.Ref.Commit,
+		Added: strs(r.Added), Skipped: strs(r.Skipped), Items: filled(r.Items),
+		Ambiguous: append([]source.AmbiguousSkill{}, r.Ambiguous...),
+		LeftOut:   leftOutDocs(r.LeftOut),
+		Review:    append([]review.Notice{}, r.Review...),
+	}
 }
 
 // ---- source list ----
@@ -135,6 +188,13 @@ func newVersionsDoc(name string, v source.Versions) versionsDoc {
 
 type plansDoc struct {
 	Plans []planDoc `json:"plans"`
+	// Errors are the sources no plan could be made for.
+	Errors []planErrorDoc `json:"errors"`
+}
+
+type planErrorDoc struct {
+	Source string `json:"source"`
+	Error  string `json:"error"`
 }
 
 // planDoc is one source's plan. held is whether the source is held once the
@@ -159,9 +219,15 @@ type planDoc struct {
 	LegacyBaseline []string   `json:"legacyBaseline"`
 	// Ambiguous skills are in several folders of the source: never touched.
 	Ambiguous []source.AmbiguousSkill `json:"ambiguous"`
-	// LeftOut skills of the source can't be used; Items are yours whose version
-	// in the source can't be.
-	source.Refused
+	// Only names the items a plan is about when it isn't the whole source; to
+	// is then where those come from, and the source's commit stays at from.
+	Only     []string         `json:"only"`
+	KeptBack []string         `json:"keptBack"`
+	LeftOut  []source.LeftOut `json:"leftOut"`
+	// Items are yours whose version in the source can't be used.
+	Items []source.ItemStatus `json:"items"`
+	Undo  bool                `json:"undo"`
+	Diff  string              `json:"diff"` // what a plan about named items changes
 }
 
 type targetDoc struct {
@@ -172,7 +238,7 @@ type targetDoc struct {
 
 // localIDs names planned skills by their store artifact (alias-aware), the
 // name 'loadout status' and 'loadout diff' use.
-func localIDs(sks []source.SkillDir) []string {
+func localIDs(sks []source.Found) []string {
 	out := []string{}
 	for _, sk := range sks {
 		if sk.LocalID != "" {
@@ -192,7 +258,8 @@ func newPlanDoc(p *source.UpdatePlan) planDoc {
 		LocallyEdited: localIDs(p.LocallyEdited), Conflicts: localIDs(p.Conflicts),
 		Removed: strs(p.RemovedIDs), NotAtTarget: strs(p.NotAtTarget), OwnedElsewhere: strs(p.OwnedElsewhere), LegacyBaseline: strs(p.LegacyBaseline),
 		Ambiguous: append([]source.AmbiguousSkill{}, p.Ambiguous...),
-		Refused:   p.Refused(),
+		Only:      strs(p.Only), KeptBack: localIDs(p.KeptBack), LeftOut: leftOutDocs(p.LeftOut), Items: p.Unusable(),
+		Undo: p.Undo, Diff: p.Diff,
 	}
 	if p.Target != nil {
 		doc.Target = &targetDoc{Revision: p.Target.Revision, Kind: p.Target.Kind, Commit: p.Target.Commit}
@@ -206,6 +273,8 @@ type statusDoc struct {
 	Artifacts []statusRowDoc `json:"artifacts"`
 	Skipped   []skipDoc      `json:"skipped"`
 	Broken    []brokenDoc    `json:"broken"`
+	// Settings are the ones items in the store disagree about.
+	Settings []engine.Clash `json:"settings"`
 }
 
 // brokenDoc is an artifact left out because its files in the store can't be used.
@@ -213,6 +282,9 @@ type brokenDoc struct {
 	Artifact string `json:"artifact"`
 	Kind     string `json:"kind"`
 	Reason   string `json:"reason"`
+	// Agent and File are set when that file of the agent is the problem.
+	Agent string `json:"agent"`
+	File  string `json:"file"`
 	// Active are the copies agents still use.
 	Active []engine.ActiveCopy `json:"active"`
 }
@@ -230,13 +302,14 @@ type skipDoc struct {
 }
 
 func newStatusDoc(rows []engine.StatusRow, plan *engine.Plan) statusDoc {
-	doc := statusDoc{Artifacts: []statusRowDoc{}, Skipped: []skipDoc{}, Broken: []brokenDoc{}}
+	doc := statusDoc{Artifacts: []statusRowDoc{}, Skipped: []skipDoc{}, Broken: []brokenDoc{}, Settings: []engine.Clash{}}
 	for _, r := range rows {
 		doc.Artifacts = append(doc.Artifacts, statusRowDoc{Artifact: r.Artifact, Kind: string(r.Kind), Agent: string(r.Agent), State: string(r.State)})
 	}
 	if plan != nil {
+		doc.Settings = append(doc.Settings, plan.Clashes...)
 		for _, b := range plan.Broken {
-			doc.Broken = append(doc.Broken, brokenDoc{Artifact: b.Artifact.ID, Kind: string(b.Artifact.Kind), Reason: b.Reason, Active: append([]engine.ActiveCopy{}, b.Active...)})
+			doc.Broken = append(doc.Broken, brokenDoc{Artifact: b.Artifact.ID, Kind: string(b.Artifact.Kind), Reason: b.Reason, Agent: string(b.Agent), File: b.Place, Active: append([]engine.ActiveCopy{}, b.Active...)})
 		}
 		for _, s := range plan.Skips {
 			doc.Skipped = append(doc.Skipped, skipDoc{Agent: string(s.Agent), Reason: s.Reason})

@@ -54,6 +54,12 @@ func cleanArg(a any) any {
 	return safetext.Line(fmt.Sprint(a))
 }
 
+// atTerminal reports whether a person, not a pipe or a file, gets stdout.
+func atTerminal() bool {
+	info, err := os.Stdout.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
 // table lines up tab-separated columns on stdout; fill it with sayTo.
 func table() *tabwriter.Writer { return tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0) }
 

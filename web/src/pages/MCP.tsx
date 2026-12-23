@@ -1,3 +1,4 @@
+import { cameFrom } from "../word";
 import { useState } from "react";
 import type { CSSProperties } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -172,8 +173,8 @@ function ServerRow({ server, index }: { server: MCPServer; index: number }) {
           <span className="w-16 text-right font-mono text-xs text-ink-dim">{spec.scope}</span>
         </>
       ) : null}
-      {server.origin && server.origin !== "local" ? (
-        <span className="font-mono text-xs text-drift">{server.origin}</span>
+      {cameFrom(server.origin) ? (
+        <span className="font-mono text-xs text-drift">from {cameFrom(server.origin)}</span>
       ) : null}
     </li>
   );

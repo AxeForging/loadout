@@ -196,7 +196,7 @@ func TestModel_OverviewShowsCachedUpdateHint(t *testing.T) {
 	m, _ := newTestModel(t)
 
 	// No cached count → no hint line.
-	if strings.Contains(m.View(), "source update(s) available") {
+	if strings.Contains(m.View(), "update(s) from your sources") {
 		t.Error("hint rendered without a cached update count")
 	}
 
@@ -204,7 +204,7 @@ func TestModel_OverviewShowsCachedUpdateHint(t *testing.T) {
 	updated, _ := m.Update(snapshotMsg{engine: m.deps.Engine, rows: m.rows, plan: m.plan, agents: m.agents, sources: m.sources, updateHint: 2})
 	m = updated.(*Model)
 	view := m.View()
-	if !strings.Contains(view, "2 source update(s) available — run: loadout update") {
+	if !strings.Contains(view, "2 update(s) from your sources — run: loadout update") {
 		t.Errorf("overview should show the cached update hint:\n%s", view)
 	}
 }
@@ -348,4 +348,62 @@ func TestModel_HostileTextNeverReachesTheTerminalRaw(t *testing.T) {
 	press("n")
 	m.err = errors.New(bad)
 	look("error")
+}
+
+func TestModel_WhatRunsIsAskedOneByOne(t *testing.T) {
+	m, home := newTestModel(t)
+	for _, id := range []string{"one", "two"} {
+		if _, err := m.deps.Engine.Store.New(domain.KindHook, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	installed := func() string {
+		out := ""
+		for _, f := range []string{"skills/demo/SKILL.md", "hooks/loadout-one.sh", "hooks/loadout-two.sh"} {
+			if _, err := os.Stat(filepath.Join(home, f)); err == nil {
+				out += filepath.Base(f) + " "
+			}
+		}
+		return out
+	}
+	// answer opens the question and gives the answers; all but the last only
+	// lead to the next question.
+	answer := func(keys ...string) {
+		t.Helper()
+		updated, _ := m.Update(m.loadSnapshot()())
+		m = updated.(*Model)
+		var cmd tea.Cmd
+		for _, k := range append([]string{"s"}, keys...) {
+			if cmd != nil {
+				t.Fatal("applied before the last answer")
+			}
+			for strings.Contains(m.View(), "more line(s)") && k == "y" {
+				m.Update(key("j"))
+			}
+			updated, cmd = m.Update(key(k))
+			m = updated.(*Model)
+		}
+		if cmd != nil {
+			if msg := cmd().(appliedMsg); msg.err != nil {
+				t.Fatal(msg.err)
+			}
+		}
+	}
+
+	answer("y", "y", "esc")
+	if got := installed(); got != "" {
+		t.Errorf("cancelled, but installed %s", got)
+	}
+	answer("y", "n", "y")
+	if got := installed(); got != "SKILL.md loadout-two.sh " {
+		t.Errorf("installed %s", got)
+	}
+	answer("n") // only hook one is left, so that is the first question
+	if got := installed(); strings.Contains(got, "one") {
+		t.Errorf("no, but installed %s", got)
+	}
+	answer("y")
+	if got := installed(); got != "SKILL.md loadout-one.sh loadout-two.sh " {
+		t.Errorf("installed %s", got)
+	}
 }
