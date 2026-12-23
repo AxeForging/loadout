@@ -1,7 +1,7 @@
 // Package geminicli adapts canonical artifacts to Gemini CLI's home layout:
 // skills under ~/.gemini/skills/, instructions as a managed block in
-// ~/.gemini/GEMINI.md, commands as skills, and settings fragments merged
-// into ~/.gemini/settings.json.
+// ~/.gemini/GEMINI.md, commands as skills, and settings fragments and
+// hooks merged into ~/.gemini/settings.json.
 package geminicli
 
 import (
@@ -31,14 +31,14 @@ func (a *Adapter) Detect(ctx context.Context) (adapter.Detection, error) {
 
 func (a *Adapter) Supports(kind domain.ArtifactKind) bool {
 	switch kind {
-	case domain.KindSkill, domain.KindInstruction, domain.KindCommand, domain.KindSettings, domain.KindMCP:
+	case domain.KindSkill, domain.KindInstruction, domain.KindCommand, domain.KindSettings, domain.KindMCP, domain.KindHook:
 		return true
 	}
 	return false
 }
 
 func (a *Adapter) Owned(home string) ([]string, error) {
-	return []string{"skills/"}, nil
+	return []string{"skills/", "hooks/loadout-"}, nil
 }
 
 func (a *Adapter) Render(art domain.Artifact, content domain.Content) ([]adapter.TargetFile, error) {
@@ -49,6 +49,8 @@ func (a *Adapter) Render(art domain.Artifact, content domain.Content) ([]adapter
 		return adapter.InstructionBlock("GEMINI.md", art, content)
 	case domain.KindCommand:
 		return adapter.CommandSkillFiles("skills", art, content)
+	case domain.KindHook:
+		return adapter.HookFiles(a, art, content, "")
 	case domain.KindSettings:
 		fragment, err := adapter.SettingsFragment("gemini-cli.yaml", content)
 		if err != nil || fragment == nil {

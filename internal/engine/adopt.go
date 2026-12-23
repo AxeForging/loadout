@@ -213,16 +213,7 @@ func (e *Engine) recordInstalled(ctx context.Context, artifactID string, agent d
 			return fmt.Errorf("%s on %s %w (%s) — re-run adopt", artifactID, agent, errNotInstalled, it.RelPath)
 		}
 	}
-	return e.alone(func() error {
-		if err := e.rememberReplaced(p); err != nil {
-			return err
-		}
-		return e.changeState(func(st *state) {
-			for key, files := range groupFragments(p.Items) {
-				st.setGroup(key.artifact, key.agent, files)
-			}
-		})
-	})
+	return e.recordItems(p)
 }
 
 // targetPath resolves a rendered target to its absolute path.

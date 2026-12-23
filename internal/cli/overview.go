@@ -64,7 +64,7 @@ func Overview(ctx context.Context, cmd *cli.Command) error {
 
 	printBroken(plan)
 	var stateBits []string
-	for _, st := range []domain.SyncState{domain.StateInSync, domain.StateMissing, domain.StateDriftedLocal, domain.StateDriftedStore, domain.StateConflict} {
+	for _, st := range []domain.SyncState{domain.StateInSync, domain.StateUnrecorded, domain.StateMissing, domain.StateDriftedLocal, domain.StateDriftedStore, domain.StateConflict} {
 		if worst[st] > 0 {
 			stateBits = append(stateBits, fmt.Sprintf("%d %s", worst[st], st))
 		}

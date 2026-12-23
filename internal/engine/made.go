@@ -25,9 +25,10 @@ func missingFolders(targets []snapTarget) []string {
 	return out
 }
 
-// noteFolders records those of missing that were made, and removes the ones
-// loadout made before that a target was in and that are empty now.
-func (st *state) noteFolders(targets []snapTarget, missing []string) {
+// noteFolders records those of missing that were made, and removes every one
+// loadout ever made that is empty now: the last thing in it went, or a run
+// ended before it put something there.
+func (st *state) noteFolders(missing []string) {
 	for _, dir := range missing {
 		if isFolder(dir) && !slices.Contains(st.Made, dir) {
 			st.Made = append(st.Made, dir)
@@ -35,13 +36,7 @@ func (st *state) noteFolders(targets []snapTarget, missing []string) {
 	}
 	slices.SortFunc(st.Made, func(a, b string) int { return strings.Compare(b, a) }) // the inner ones first
 	st.Made = slices.DeleteFunc(st.Made, func(dir string) bool {
-		if !isFolder(dir) {
-			return true // gone, or something else by now
-		}
-		above := func(t snapTarget) bool {
-			return strings.HasPrefix(t.absPath, dir+string(filepath.Separator))
-		}
-		return slices.ContainsFunc(targets, above) && os.Remove(dir) == nil // only an empty one goes
+		return !isFolder(dir) || os.Remove(dir) == nil // only an empty one goes
 	})
 }
 

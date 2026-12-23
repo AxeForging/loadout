@@ -3,6 +3,8 @@ package review
 import (
 	"bytes"
 	"path/filepath"
+	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/AxeForging/loadout/internal/domain"
@@ -28,14 +30,25 @@ type File struct {
 	Masked bool   `json:"masked,omitempty"` // the text has a token as ***
 	Binary bool   `json:"binary,omitempty"`
 	Path   string `json:"path,omitempty"`
+	// Agents: who gets exactly this file, when others are asked about too.
+	Agents []string `json:"agents,omitempty"`
 }
 
-// Title is the name above the text, and says when a token in it is hidden.
+// Title is the name above the text. It says who gets the file, when several
+// were asked about, and when a token in it is hidden.
 func (f File) Title() string {
-	if f.Masked {
-		return f.Name + " (*** looks like a token)"
+	title := f.Name
+	switch len(f.Agents) {
+	case 0:
+	case 1:
+		title += ", only for " + f.Agents[0]
+	default:
+		title += ", the same for " + strings.Join(f.Agents, ", ")
 	}
-	return f.Name
+	if f.Masked {
+		title += " (*** looks like a token)"
+	}
+	return title
 }
 
 func fileOf(name, raw string) File {
@@ -75,4 +88,55 @@ func At(notices []Notice, dir string) []Notice {
 		}
 	}
 	return notices
+}
+
+// Together shows files that several lines about an item have in common once,
+// below the last of those lines, with every agent that gets them. Only files
+// that are the same byte for byte count; any other version stays in full.
+func Together(notices []Notice) []Notice {
+	var out []Notice
+	placed := make([]bool, len(notices))
+	for i, n := range notices {
+		if placed[i] {
+			continue
+		}
+		others := false // more agents are asked about, with other files
+		same := []Notice{n}
+		for j := i + 1; j < len(notices) && len(n.Files) > 0; j++ {
+			if o := notices[j]; !placed[j] && n.sameSubject(o) && SameFiles(n, o) {
+				same, placed[j] = append(same, o), true
+			}
+		}
+		for _, o := range notices {
+			others = others || len(o.Files) > 0 && n.sameSubject(o) && !SameFiles(n, o)
+		}
+		if len(same) > 1 || others {
+			var agents []string
+			for k := range same {
+				for _, a := range same[k].Agents {
+					if !slices.Contains(agents, a) {
+						agents = append(agents, a)
+					}
+				}
+				same[k].Files = nil
+			}
+			files := slices.Clone(n.Files)
+			for k := range files {
+				files[k].Agents = agents
+			}
+			same[len(same)-1].Files = files
+		}
+		out = append(out, same...)
+	}
+	return out
+}
+
+// sameSubject reports whether two lines are always shown together.
+func (n Notice) sameSubject(o Notice) bool {
+	return n.Artifact == o.Artifact && n.Kind == o.Kind && n.Does == o.Does && n.OnlyIfReplaced == o.OnlyIfReplaced
+}
+
+// SameFiles reports whether two lines are about the same files, byte for byte.
+func SameFiles(a, b Notice) bool {
+	return slices.EqualFunc(a.Files, b.Files, func(x, y File) bool { return x.Name == y.Name && x.SHA256 == y.SHA256 })
 }

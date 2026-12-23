@@ -34,6 +34,7 @@ func Commands() []*cli.Command {
 		loadoutsCmd(),
 		tuiCmd(),
 		serveCmd(),
+		panelCmd(),
 		agentsCmd(),
 		lintCmd(),
 		doctorCmd(),

@@ -171,7 +171,7 @@ func runLoadoutSwitch(ctx context.Context, cmd *cli.Command, eng *engine.Engine,
 	if len(validIDs) == 0 {
 		installPlan = &engine.Plan{}
 	} else {
-		installPlan, err = eng.Plan(ctx, engine.Filter{Artifacts: validIDs, Leaving: removeIDs, Whole: true})
+		installPlan, err = eng.Plan(ctx, engine.Filter{Artifacts: validIDs, Leaving: removeIDs, Whole: true, Force: cmd.Bool("force")})
 		if err != nil {
 			return err
 		}
@@ -188,6 +188,7 @@ func runLoadoutSwitch(ctx context.Context, cmd *cli.Command, eng *engine.Engine,
 	}
 	printBroken(installPlan)
 	printSkips(installPlan)
+	printNotFor(installPlan)
 	printChanges(installPlan)
 	printRemovals(removalPlan, installPlan)
 	printClashes(installPlan)
@@ -196,6 +197,11 @@ func runLoadoutSwitch(ctx context.Context, cmd *cli.Command, eng *engine.Engine,
 	if len(installPlan.Changes()) == 0 && len(removalPlan.Items) == 0 {
 		if c := installPlan.Conflicts(); len(c) > 0 && !installPlan.OverwriteConflicts {
 			return nil
+		}
+		if !cmd.Bool("dry-run") {
+			if err := eng.RememberValues(installPlan); err != nil {
+				return err
+			}
 		}
 		if unreadError(removalPlan) == nil {
 			say("Already on loadout %q — nothing to do.\n", name)
@@ -224,5 +230,6 @@ func runLoadoutSwitch(ctx context.Context, cmd *cli.Command, eng *engine.Engine,
 		return err
 	}
 	say("Applied %d install change(s), %d removal change(s).\n", installed, removed)
+	printTodos(append(installPlan.Todos(), removalPlan.Todos()...)...)
 	return errors.Join(waitingError(cmd, installPlan, removalPlan), undecidedError(cmd, installPlan), brokenError(installPlan), unreadError(removalPlan))
 }

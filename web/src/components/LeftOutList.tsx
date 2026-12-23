@@ -1,5 +1,5 @@
 import type { LeftOut } from "../api";
-import { word } from "../word";
+import { quote, word } from "../word";
 
 const kinds: Record<LeftOut["kind"], [one: string, many: string]> = {
   skill: ["skill", "skills"],
@@ -17,7 +17,7 @@ const why: Record<LeftOut["reason"], string> = {
   "not-taken": "in the repo, you don't have it",
   "name-taken": "you already have an item with this name from somewhere else",
   "same-name": "several folders have this name",
-  "bad-name": "its name can't be one here (lowercase letters, digits and dashes)",
+  "bad-name": "needs another name here (lowercase letters, digits and dashes)",
   unreadable: "it can't be used",
 };
 
@@ -29,7 +29,7 @@ export function LeftOutList({ source, items }: { source: string; items: LeftOut[
       kind,
       names: items
         .filter((i) => i.reason === reason && i.kind === kind)
-        .map((i) => (i.problem ? `${i.name} (${i.problem})` : i.name)),
+        .map((i) => (i.problem ? `${quote(i.name)} (${i.problem})` : quote(i.name))),
     })),
   );
   const renames = items.filter((i) => i.reason === "bad-name");
@@ -46,7 +46,7 @@ export function LeftOutList({ source, items }: { source: string; items: LeftOut[
         ))}
       {renames.map((i) => (
         <li key={`as-${i.kind}/${i.name}`}>
-          To take {i.name} under a name of yours, in a terminal:
+          To take {quote(i.name)} under a name of yours, in a terminal:
           <TakeAs source={source} item={i} />
         </li>
       ))}

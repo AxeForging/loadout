@@ -1,0 +1,155 @@
+{
+  "agent": "gemini-cli",
+  "version": "0.74.1",
+  "from": "run",
+  "events": {
+    "prompt-submit": [
+      {
+        "session_id": "00000000-0000-0000-0000-000000000000",
+        "transcript_path": "/home/you/.gemini/tmp/work/chats/session-2026-01-02T03-04-00000000.jsonl",
+        "cwd": "/home/you/work",
+        "hook_event_name": "BeforeAgent",
+        "timestamp": "2026-01-02T03:04:05.000Z",
+        "prompt": "say done"
+      }
+    ],
+    "pre-tool": [
+      {
+        "session_id": "00000000-0000-0000-0000-000000000000",
+        "transcript_path": "/home/you/.gemini/tmp/work/chats/session-2026-01-02T03-04-00000000.jsonl",
+        "cwd": "/home/you/work",
+        "hook_event_name": "BeforeTool",
+        "timestamp": "2026-01-02T03:04:05.000Z",
+        "tool_name": "run_shell_command",
+        "tool_input": {
+          "command": "echo hi >> /home/you/work/ran.txt"
+        }
+      },
+      {
+        "session_id": "00000000-0000-0000-0000-000000000000",
+        "transcript_path": "/home/you/.gemini/tmp/work/chats/session-2026-01-02T03-04-00000000.jsonl",
+        "cwd": "/home/you/work",
+        "hook_event_name": "BeforeTool",
+        "timestamp": "2026-01-02T03:04:05.000Z",
+        "tool_name": "write_file",
+        "tool_input": {
+          "file_path": "/home/you/work/new.txt",
+          "content": "one\n"
+        }
+      },
+      {
+        "session_id": "00000000-0000-0000-0000-000000000000",
+        "transcript_path": "/home/you/.gemini/tmp/work/chats/session-2026-01-02T03-04-00000000.jsonl",
+        "cwd": "/home/you/work",
+        "hook_event_name": "BeforeTool",
+        "timestamp": "2026-01-02T03:04:05.000Z",
+        "tool_name": "replace",
+        "tool_input": {
+          "file_path": "/home/you/work/new.txt",
+          "old_string": "one",
+          "new_string": "two",
+          "instruction": "x"
+        }
+      }
+    ],
+    "post-tool": [
+      {
+        "session_id": "00000000-0000-0000-0000-000000000000",
+        "transcript_path": "/home/you/.gemini/tmp/work/chats/session-2026-01-02T03-04-00000000.jsonl",
+        "cwd": "/home/you/work",
+        "hook_event_name": "AfterTool",
+        "timestamp": "2026-01-02T03:04:05.000Z",
+        "tool_name": "run_shell_command",
+        "tool_input": {
+          "command": "echo hi >> /home/you/work/ran.txt"
+        },
+        "tool_response": {
+          "llmContent": "<untrusted_context>\nOutput: (empty)\nProcess Group PGID: 1\n</untrusted_context>",
+          "returnDisplay": ""
+        }
+      },
+      {
+        "session_id": "00000000-0000-0000-0000-000000000000",
+        "transcript_path": "/home/you/.gemini/tmp/work/chats/session-2026-01-02T03-04-00000000.jsonl",
+        "cwd": "/home/you/work",
+        "hook_event_name": "AfterTool",
+        "timestamp": "2026-01-02T03:04:05.000Z",
+        "tool_name": "write_file",
+        "tool_input": {
+          "file_path": "/home/you/work/new.txt",
+          "content": "one\n"
+        },
+        "tool_response": {
+          "llmContent": "Successfully created and wrote to new file: /home/you/work/new.txt. Here is the updated code:\none\n",
+          "returnDisplay": {
+            "fileDiff": "Index: new.txt\n===================================================================\n--- new.txt\tOriginal\n+++ new.txt\tWritten\n@@ -0,0 +1,1 @@\n+one\n",
+            "fileName": "new.txt",
+            "filePath": "/home/you/work/new.txt",
+            "originalContent": "",
+            "newContent": "one\n",
+            "diffStat": {
+              "model_added_lines": 1,
+              "model_removed_lines": 0,
+              "model_added_chars": 3,
+              "model_removed_chars": 0,
+              "user_added_lines": 0,
+              "user_removed_lines": 0,
+              "user_added_chars": 0,
+              "user_removed_chars": 0
+            },
+            "isNewFile": true,
+            "isBuildFile": false
+          }
+        }
+      },
+      {
+        "session_id": "00000000-0000-0000-0000-000000000000",
+        "transcript_path": "/home/you/.gemini/tmp/work/chats/session-2026-01-02T03-04-00000000.jsonl",
+        "cwd": "/home/you/work",
+        "hook_event_name": "AfterTool",
+        "timestamp": "2026-01-02T03:04:05.000Z",
+        "tool_name": "replace",
+        "tool_input": {
+          "file_path": "/home/you/work/new.txt",
+          "old_string": "one",
+          "new_string": "two",
+          "instruction": "x"
+        },
+        "tool_response": {
+          "llmContent": "Successfully modified file: /home/you/work/new.txt (1 replacements). Here is the updated code:\ntwo\n",
+          "returnDisplay": {
+            "fileDiff": "Index: new.txt\n===================================================================\n--- new.txt\tCurrent\n+++ new.txt\tProposed\n@@ -1,1 +1,1 @@\n-one\n+two\n",
+            "fileName": "new.txt",
+            "filePath": "/home/you/work/new.txt",
+            "originalContent": "one\n",
+            "newContent": "two\n",
+            "diffStat": {
+              "model_added_lines": 1,
+              "model_removed_lines": 1,
+              "model_added_chars": 3,
+              "model_removed_chars": 3,
+              "user_added_lines": 0,
+              "user_removed_lines": 0,
+              "user_added_chars": 0,
+              "user_removed_chars": 0
+            },
+            "isNewFile": false,
+            "isBuildFile": false
+          }
+        }
+      }
+    ],
+    "stop": [
+      {
+        "session_id": "00000000-0000-0000-0000-000000000000",
+        "transcript_path": "/home/you/.gemini/tmp/work/chats/session-2026-01-02T03-04-00000000.jsonl",
+        "cwd": "/home/you/work",
+        "hook_event_name": "AfterAgent",
+        "timestamp": "2026-01-02T03:04:05.000Z",
+        "prompt": "say done",
+        "prompt_response": "done",
+        "stop_hook_active": false
+      }
+    ]
+  }
+}

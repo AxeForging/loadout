@@ -68,6 +68,7 @@ func (e *Engine) loadState() (state, error) {
 	if err != nil {
 		return raw, err
 	}
+	raw.settle()
 	st := state{
 		Artifacts: map[string]map[string]map[string]string{},
 		elsewhere: map[string]map[string]map[string]string{},
@@ -106,7 +107,7 @@ func (e *Engine) loadState() (state, error) {
 
 // inFileForm is the inverse of loadState's split.
 func (s state) inFileForm() state {
-	out := state{Artifacts: map[string]map[string]map[string]string{}, Yes: s.Yes, Choices: s.Choices, Made: s.Made}
+	out := state{Artifacts: map[string]map[string]map[string]string{}, Yes: s.Yes, Choices: s.Choices, Made: s.Made, Unfinished: s.Unfinished}
 	for art, groups := range s.elsewhere {
 		for group, files := range groups {
 			addRecords(out.Artifacts, art, group, files)

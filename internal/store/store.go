@@ -19,6 +19,7 @@ import (
 
 	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/gitcmd"
+	"github.com/AxeForging/loadout/internal/safetext"
 	"github.com/goccy/go-yaml"
 )
 
@@ -285,10 +286,10 @@ func ValidateName(name string) error {
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
 			continue
 		}
-		return fmt.Errorf("invalid name %q: use lowercase letters, digits and dashes", name)
+		return fmt.Errorf("invalid name %s: use lowercase letters, digits and dashes", safetext.Quote(name))
 	}
 	if strings.HasPrefix(name, "-") || strings.HasSuffix(name, "-") {
-		return fmt.Errorf("invalid name %q: must not start or end with a dash", name)
+		return fmt.Errorf("invalid name %s: must not start or end with a dash", safetext.Quote(name))
 	}
 	return nil
 }

@@ -130,7 +130,10 @@ type Content struct {
 type SyncState string
 
 const (
-	StateInSync       SyncState = "in-sync"
+	StateInSync SyncState = "in-sync"
+	// StateUnrecorded: it is there as the store has it, but loadout has no
+	// record of putting it there.
+	StateUnrecorded   SyncState = "unrecorded"
 	StateMissing      SyncState = "missing"
 	StateDriftedLocal SyncState = "drifted-local"
 	StateDriftedStore SyncState = "drifted-store"

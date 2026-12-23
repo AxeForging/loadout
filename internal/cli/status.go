@@ -2,7 +2,10 @@ package cli
 
 import (
 	"context"
+	"slices"
 
+	"github.com/AxeForging/loadout/internal/domain"
+	"github.com/AxeForging/loadout/internal/engine"
 	"github.com/urfave/cli/v3"
 )
 
@@ -49,9 +52,13 @@ func statusCmd() *cli.Command {
 			if err := w.Flush(); err != nil {
 				return err
 			}
+			if slices.ContainsFunc(rows, func(r engine.StatusRow) bool { return r.State == domain.StateUnrecorded }) {
+				say("  unrecorded: it is there just as the store has it, but loadout has no record of putting it there. A sync makes one.\n")
+			}
 			printBroken(plan)
 			printClashes(plan)
 			printSkips(plan)
+			printNotFor(plan)
 			if err := printFolders(ctx, eng, f); err != nil {
 				return err
 			}

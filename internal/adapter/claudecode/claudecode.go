@@ -5,23 +5,12 @@ package claudecode
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"path"
-	"path/filepath"
-	"strings"
 
 	"github.com/AxeForging/loadout/internal/adapter"
 	"github.com/AxeForging/loadout/internal/domain"
 )
-
-// hookEvents maps canonical hook events to Claude Code's native names.
-var hookEvents = map[string]string{
-	"pre-tool":      "PreToolUse",
-	"post-tool":     "PostToolUse",
-	"prompt-submit": "UserPromptSubmit",
-	"stop":          "Stop",
-}
 
 type Adapter struct {
 	// homeOverride is used by tests; empty means homeRule.
@@ -63,7 +52,7 @@ func (a *Adapter) Render(art domain.Artifact, content domain.Content) ([]adapter
 	case domain.KindCommand:
 		return renderCommand(art, content)
 	case domain.KindHook:
-		return a.renderHook(art, content)
+		return adapter.HookFiles(a, art, content, "")
 	case domain.KindSettings:
 		return renderSettings(content)
 	case domain.KindMCP:
@@ -134,62 +123,6 @@ func renderCommand(art domain.Artifact, content domain.Content) ([]adapter.Targe
 		Mode:    0o644,
 		Merge:   adapter.MergeReplace,
 	}}, nil
-}
-
-func (a *Adapter) renderHook(art domain.Artifact, content domain.Content) ([]adapter.TargetFile, error) {
-	rawSpec, ok := content.Files["hook.yaml"]
-	if !ok {
-		return nil, fmt.Errorf("hook %s: missing hook.yaml", art.ID)
-	}
-	spec, err := domain.ParseHookSpec(rawSpec)
-	if err != nil {
-		return nil, fmt.Errorf("hook %s: %w", art.ID, err)
-	}
-	event, ok := hookEvents[spec.Event]
-	if !ok {
-		return nil, fmt.Errorf("hook %s: unknown event %q", art.ID, spec.Event)
-	}
-	script, ok := content.Files[spec.Script]
-	if !ok {
-		return nil, fmt.Errorf("hook %s: missing script %s", art.ID, spec.Script)
-	}
-
-	scriptRel := path.Join("hooks", "loadout-"+art.ID+".sh")
-	det, err := a.Detect(context.Background())
-	if err != nil {
-		return nil, err
-	}
-	command := "~/.claude/" + scriptRel
-	if det.MovedTo() != "" {
-		command = shellQuote(filepath.ToSlash(det.Home) + "/" + scriptRel)
-	}
-	entry := map[string]any{
-		"type":    "command",
-		"command": command,
-	}
-	if spec.TimeoutSeconds > 0 {
-		entry["timeout"] = spec.TimeoutSeconds
-	}
-	matcherEntry := map[string]any{"hooks": []any{entry}}
-	if spec.Matcher != "" {
-		matcherEntry["matcher"] = spec.Matcher
-	}
-	fragment, err := json.Marshal(map[string]any{
-		"hooks": map[string]any{event: []any{matcherEntry}},
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return []adapter.TargetFile{
-		{RelPath: scriptRel, Content: script, Mode: 0o755, Merge: adapter.MergeReplace},
-		{RelPath: "settings.json", Content: fragment, Mode: 0o644, Merge: adapter.MergeJSON},
-	}, nil
-}
-
-// shellQuote makes a path one word for the shell Claude Code runs hooks in.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func renderSettings(content domain.Content) ([]adapter.TargetFile, error) {

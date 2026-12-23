@@ -1,0 +1,74 @@
+{
+  "manifest": 1,
+  "id": "loadout",
+  "name": "loadout",
+  "version": "0.4.0",
+  "panels": [
+    {
+      "id": "sources",
+      "title": "Sources and sync",
+      "scope": "machine",
+      "command": ["loadout", "panel", "--json"]
+    }
+  ],
+  "actions": [
+    {
+      "id": "check",
+      "title": "Check for updates",
+      "command": ["loadout", "check"]
+    },
+    {
+      "id": "update",
+      "title": "Update",
+      "style": "primary",
+      "command": ["loadout", "update", "{source}"]
+    },
+    {
+      "id": "update-all",
+      "title": "Update all",
+      "command": ["loadout", "update"]
+    },
+    {
+      "id": "pin",
+      "title": "Pin to this version",
+      "command": ["loadout", "source", "pin", "{source}", "{revision}"],
+      "fields": [
+        {
+          "name": "source",
+          "type": "select",
+          "label": "Source",
+          "required": true
+        },
+        {
+          "name": "revision",
+          "type": "text",
+          "label": "Version",
+          "help": "A tag, a branch or a commit of the source. loadout shows what changes and asks before it writes.",
+          "required": true,
+          "max_length": 200
+        }
+      ]
+    },
+    {
+      "id": "previous",
+      "title": "Go back one",
+      "command": ["loadout", "source", "pin", "{source}", "--previous"]
+    },
+    {
+      "id": "unpin",
+      "title": "Follow updates again",
+      "command": ["loadout", "source", "unpin", "{source}"]
+    },
+    {
+      "id": "sync-plan",
+      "title": "Show the plan",
+      "command": ["loadout", "sync", "--dry-run"]
+    },
+    {
+      "id": "sync",
+      "title": "Sync",
+      "style": "primary",
+      "command": ["loadout", "sync"]
+    }
+  ]
+}

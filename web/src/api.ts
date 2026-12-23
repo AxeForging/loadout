@@ -36,7 +36,7 @@ export type ReviewNotice = {
 };
 
 /** A file that gets run, to read before the yes. Without text it is long or no text at all: path says where it is. */
-export type RunFile = { name: string; lines: number; bytes: number; sha256: string; text?: string; masked?: boolean; binary?: boolean; path?: string };
+export type RunFile = { name: string; lines: number; bytes: number; sha256: string; text?: string; masked?: boolean; binary?: boolean; path?: string; agents?: string[] };
 
 export type Overview = {
   store: { name: string; root: string; artifacts: number };
@@ -101,8 +101,12 @@ export type Clash = {
   changed?: boolean;
 };
 /** `held`: files left alone because they changed after the plan was made. */
-export type SyncResult = { applied: number; held?: Change[]; waiting?: Ask[] };
-export type SyncPlan = { token: string; changes: Change[]; conflicts: Change[]; broken: BrokenItem[]; review: ReviewNotice[]; asks: Ask[]; settings?: Clash[] };
+/** An agent that doesn't get something, or not all of it, and why. */
+export type NotFor = { artifact: string; agent: string; reason: string; partly: boolean; active: boolean };
+/** What is left to do in an agent itself, such as trusting a new hook. */
+export type Todo = { agent: string; text: string };
+export type SyncResult = { applied: number; held?: Change[]; waiting?: Ask[]; todos?: Todo[] };
+export type SyncPlan = { token: string; changes: Change[]; conflicts: Change[]; broken: BrokenItem[]; review: ReviewNotice[]; asks: Ask[]; settings?: Clash[]; notFor?: NotFor[] };
 /** An item that runs something or loosens permissions: it needs a yes of its own. */
 export type Ask = {
   artifact: string;

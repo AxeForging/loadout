@@ -9,17 +9,17 @@ loadout is built in shippable milestones — every milestone leaves `main` relea
 | M1 | Core store + sync engine + Claude Code adapter | ✅ shipped |
 | M2 | All five agent adapters + `doctor` + `add` | ✅ shipped |
 | M3 | External git skill sources (pinned, gated updates) | ✅ shipped |
-| M4 | Shareable bundles (export/import) | ✅ shipped — **released as v0.4.0** |
-| M5 | Builder wizard (conventions + SDD presets) | ✅ shipped — released as v0.5.0 |
-| M6 | TUI dashboard | ✅ shipped — released as v0.6.0 |
+| M4 | Shareable bundles (export/import) | ✅ shipped |
+| M5 | Builder wizard (conventions + SDD presets) | ✅ shipped |
+| M6 | TUI dashboard | ✅ shipped |
 | M6.5 | Continuity (context handoff) + testing strategy + AI drafting via logged-in agents + no-args overview | ✅ shipped |
-| M7 | Embedded web UI (React SPA) | ✅ shipped — released as v0.7.0 |
+| M7 | Embedded web UI (React SPA) | ✅ shipped |
 | M7.5 | Crash-safe SDD plans + EXAMPLES walkthrough (real-session proof) | ✅ shipped |
-| M8 | v1.0 hardening | ✅ shipped — **released as v1.0.0** |
+| M8 | v1.0 hardening | ✅ shipped |
 
 **The v1 roadmap is complete.** Post-1.0 ideas live under "Open questions / parked" below.
 
-## M1 — Core + Claude Code adapter ✅ (v0.1.0)
+## M1 — Core + Claude Code adapter ✅
 
 - ✅ Canonical git-friendly store: `loadout.yaml` manifest + `skills/`, `instructions/`, `commands/`, `hooks/`, `settings/`
 - ✅ Sync engine: plan/diff/status/apply, three-way drift classification (`in-sync`, `missing`, `drifted-local`, `drifted-store`, `conflict`), machine-local state in the platform data dir
@@ -29,7 +29,7 @@ loadout is built in shippable milestones — every milestone leaves `main` relea
 - ✅ CLI: `init` · `status` · `diff` · `sync` · `install` · `new` · `agents` · `version` · `completion`
 - ✅ Full CI: conventional-commit gate, reviewforge, structlint, golangci-lint v2, race tests, integration suite, goreleaser + releaseforge
 
-## M2 — All adapters + doctor + adopt ✅ (v0.2.0)
+## M2 — All adapters + doctor + adopt ✅
 
 - ✅ Codex adapter: skills → `~/.codex/skills/`, instructions → managed block in `~/.codex/AGENTS.md`, commands rendered as skills (native prompts are deprecated)
 - ✅ Gemini CLI adapter: skills → `~/.gemini/skills/`, instructions → `~/.gemini/GEMINI.md` block, commands as skills, settings → `settings.json` JSON-merge
@@ -39,7 +39,7 @@ loadout is built in shippable milestones — every milestone leaves `main` relea
 - ✅ `loadout add <path>`: adopt an existing native artifact (skill dir, command/instruction file, hook dir) into the store
 - Deferred from this milestone (tracked below): Codex `config.toml` merge (a TOML rewrite would destroy user comments — needs a comment-preserving strategy), Cursor `.mdc` rules and Antigravity workflows (project-scoped; loadout manages global homes until project-scope support lands)
 
-## M3 — External sources ✅ (v0.3.0)
+## M3 — External sources ✅
 
 - ✅ `loadout source add|list|remove <url>` — track skills from external git repos
 - ✅ `sources.lock.yaml` committed in the store: url, ref, pinned commit, subdir — reproducible and shareable
@@ -48,7 +48,7 @@ loadout is built in shippable milestones — every milestone leaves `main` relea
 - ✅ Design change vs. the original plan: git operations shell out to the **system git** instead of go-git — private repos authenticate through the user's existing SSH agent / credential helpers, so the keyring secrets package became unnecessary
 - ⏳ `skillsStrategy: shared-agents-dir` — install skills once into `~/.agents/skills/` for agents that read it (Cursor, Gemini CLI) — moved to M4
 
-## M4 — Bundles ✅ (v0.4.0)
+## M4 — Bundles ✅
 
 - ✅ `loadout bundle export [--archive]` — one shareable artifact of the whole setup (git-friendly dir by default, `.loadout.tar.gz` optional)
 - ✅ `bundle.yaml` metadata + the store tree (manifest, artifacts, sources.lock) — sources not registered locally are merged on import
@@ -56,7 +56,7 @@ loadout is built in shippable milestones — every milestone leaves `main` relea
 - ⏳ import from URL and a `rename` conflict policy — deferred; extend rename into an **import-time namespace prefix** (`<prefix>-` applied to command/skill IDs on import so a shared loadout never collides with the receiver's names — needs cross-reference rewriting inside generated content, so it's a spec of its own)
 - ⏳ `skillsStrategy: shared-agents-dir` (carried from M3) — install skills once into `~/.agents/skills/` for Cursor + Gemini CLI
 
-## M5 — Builder wizard ✅ (v0.5.0)
+## M5 — Builder wizard ✅
 
 - ✅ `loadout wizard` (alias `create`) — guided questionnaire → generated artifacts; single question schema (`internal/wizard/schema.go`) shared by CLI (charmbracelet/huh) and, later, TUI and web
 - ✅ Sections: profile (app types, languages) · toolchain (tools + versions, package managers, docker) · standards (inline vs referenced) · targets (which agents)
@@ -66,7 +66,7 @@ loadout is built in shippable milestones — every milestone leaves `main` relea
 - ✅ Engine fix uncovered by M5: multiple managed blocks merging into the same file within one sync now compose instead of clobbering each other (permanent regression test)
 - ⏳ Custom skill builder (freeform task → agentskills.io-valid SKILL.md) — lands with the web `/builder` where the UX fits; `loadout new skill` covers scaffolding meanwhile
 
-## M6 — TUI ✅ (v0.6.0)
+## M6 — TUI ✅
 
 - ✅ Bubble Tea dashboard (`loadout tui`, alias `dash`): Overview (agent cards + drift counts + pending changes) · Store (artifact browser + content preview) · Agents (drift rows, `d` diff view, `s` sync behind a confirm modal) · Sources (pins, `c` on-demand remote check) · Log (session activity)
 - ✅ The confirmation gate holds in the TUI: declining the modal dispatches nothing (unit-tested via model messages, no PTY needed)
@@ -78,7 +78,7 @@ loadout is built in shippable milestones — every milestone leaves `main` relea
 - ✅ **Headless runner layer** (`internal/runner`): drives already-logged-in agents (`claude -p --output-format json`, `codex exec` read-only sandbox, `gemini -p`) — no API keys, rides the user's plan. `loadout new skill --ai "desc"` drafts validated SKILL.md; `loadout wizard --ai` deepens testing/conventions/toolchain for the exact stack. Templates stay the deterministic base; AI output is validated + confirmation-gated; `loadout agents` shows a HEADLESS column
 - ✅ Bare `loadout` shows a friendly overview (store, agents, pending changes, contextual next steps) instead of a help wall
 
-## M7 — Web UI ✅ (v0.7.0)
+## M7 — Web UI ✅
 
 - ✅ Embedded React SPA (React 19 + Vite + Tailwind v4 + TanStack Router/Query) built into the binary via `embed.FS`; **dist/ is committed** so `go install` ships the real UI. Zustand dropped — TanStack Query + local state covers everything
 - ✅ `loadout serve [--dev]` on localhost — REST JSON API; **two-phase sync** (POST plan → single-use token → POST apply) is the permission gate over HTTP; wizard schema served as JSON so the Builder reuses the exact CLI questionnaire
@@ -91,15 +91,16 @@ loadout is built in shippable milestones — every milestone leaves `main` relea
 - ✅ **Crash-safe SDD**: `/plan` writes `docs/specs/NNN-<name>.plan.md` as a checked-off-as-you-go checklist — the plan file, not the conversation, carries progress; `/resume` continues at the first unchecked item; `/handoff` references the active spec/plan pair
 - ✅ **EXAMPLES.md**: hands-on walkthrough with a real dogfood transcript — a live Claude Code session (Haiku) driven via yoink executed the loadout-installed `/spec` and `/handoff`; AI drafting shown with a real logged-in `agy` run
 
-## M8 — v1.0 hardening ✅ (v1.0.0)
+## M8 — v1.0 hardening ✅
 
 - ✅ Full-matrix e2e: the complete wizard kit + a hook synced across all five fake agent homes ends fully in-sync with a clean `doctor`; deleting an installed file by hand is detected and `sync` restores it
 - ✅ `doctor` completeness: new vanished-install check (recorded installs missing from disk) alongside store validation, agent detection, managed-block balance and orphaned-state reporting
 - ✅ Docs: EXAMPLES.md linked from the README; README current-release line kept honest
 
-## Team kit (next release)
+## Team kit (v0.3.0) and hooks for every agent (v0.4.0)
 
 - ✅ One item at a time: `source add --only|--none`, `source import`, `source undo`, `source keep-back`
+- ✅ Hooks for Codex, Gemini CLI and Cursor too, with the same script; which agents don't get a hook is said, with the reason (#38)
 - ✅ Every kind: commands, instructions, settings one by one, hooks and MCP servers, each shown before it can run
 - ✅ `loadout share <url> <item...>`: put items into a git repo others follow
 

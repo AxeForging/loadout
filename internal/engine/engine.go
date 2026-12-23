@@ -118,6 +118,10 @@ type Item struct {
 	// both store and disk moved). Skipped unless OverwriteConflicts is set,
 	// and its install record is kept as-is. See spec 010.
 	LocalEdit bool
+	// Follows marks a hook's entry that stays as it is because its script does.
+	Follows bool
+	// starts is the script a hook's entry was planned for.
+	starts startsVersion
 	// ChangedKeys names the keys of a settings or MCP file that this item
 	// changes, or, when it is held back, would replace or put back. New keys
 	// only count when the artifact was installed before. Names only: the
@@ -172,6 +176,14 @@ type Skip struct {
 type NotApplicable struct {
 	Agent    domain.AgentID
 	Artifact string
+	// Reason is said to the person. Without one it is only n/a in status.
+	Reason string
+	// Partly: the agent gets the rest of it.
+	Partly bool
+	// Active: a copy installed before is still there and runs.
+	Active bool
+	// NotMeant: the store doesn't have it for this agent.
+	NotMeant bool
 }
 
 // Broken is an artifact a plan left out because its files are missing or can't
@@ -246,13 +258,15 @@ type Plan struct {
 	allowed   map[string]bool
 	storeRoot string
 	contents  map[string]domain.Content // by artifact
+	// alsoIn are agents that start another agent's copy of a hook's script.
+	alsoIn map[string][]domain.AgentID
 }
 
 // holdBack returns the changes that may be written: what still needs a yes
 // goes to Waiting, what changed since the plan was made to Held. Their install
 // records stay as they were.
 func (p *Plan) holdBack() []Item {
-	ready, held := splitHeld(p.leaveOut())
+	ready, held := withScripts(splitHeld(p.leaveOut()))
 	p.Held = held
 	for _, h := range held {
 		for i := range p.Items {
@@ -343,6 +357,9 @@ type Filter struct {
 	// disagrees about with another item, "<setting>=<item>" for one setting,
 	// and then also over the person's own value.
 	Use []string
+	// Force: held-back files get replaced in this run, so an agent can count on
+	// the store's version there.
+	Force bool
 }
 
 func (f Filter) wantsAgent(id domain.AgentID) bool {
@@ -429,10 +446,14 @@ func (e *Engine) Plan(ctx context.Context, f Filter) (*Plan, error) {
 		p.findClashes(ad, e.settingsItems(ad, read, st, f), st, f)
 
 		for _, art := range e.Store.Manifest.Artifacts {
-			if !f.wantsArtifact(art.ID) || !e.Store.Manifest.Targeted(art, ad.ID()) {
+			if !f.wantsArtifact(art.ID) {
 				continue
 			}
-			if !ad.Supports(art.Kind) {
+			if !e.Store.Manifest.Targeted(art, ad.ID()) {
+				p.runsAnyway(ad.ID(), art, st, e.readHook(ad.ID(), art, pending))
+				continue
+			}
+			if art.Kind != domain.KindHook && !ad.Supports(art.Kind) {
 				p.NotApplicable = append(p.NotApplicable, NotApplicable{Agent: ad.ID(), Artifact: art.ID})
 				continue
 			}
@@ -441,7 +462,22 @@ func (e *Engine) Plan(ctx context.Context, f Filter) (*Plan, error) {
 				leaveOut(art, err, "", "")
 				continue
 			}
-			targets, err := ad.Render(art, content)
+			var shared readHook
+			if art.Kind == domain.KindHook {
+				shared = e.readHook(ad.ID(), art, pending)
+				if !p.fits(ad.ID(), art, content, st, shared) {
+					continue
+				}
+			}
+			render := func() ([]adapter.TargetFile, error) { return ad.Render(art, content) }
+			if !shared.isStores(content) {
+				shared = readHook{}
+			}
+			if shared.command != "" {
+				p.sharesHook(ad.ID(), art)
+				render = func() ([]adapter.TargetFile, error) { return adapter.HookFiles(ad, art, content, shared.command) }
+			}
+			targets, err := render()
 			if err != nil {
 				leaveOut(art, fmt.Errorf("render %s for %s: %w", art.ID, ad.ID(), err), "", "")
 				continue
@@ -456,10 +492,14 @@ func (e *Engine) Plan(ctx context.Context, f Filter) (*Plan, error) {
 				if err == nil {
 					if err := store.CheckFile(projectOf(tf.Root, abs, tf.RelPath), abs); err != nil {
 						leaveOut(art, err, abs, "")
+						if art.Kind == domain.KindHook { // no entry without the script
+							p.Items = p.Items[:first]
+							break
+						}
 						continue
 					}
 				}
-				item, err := e.buildItem(ad.ID(), det.Home, art, tf, st, pending)
+				item, err := e.buildItem(ad.ID(), det.Home, art, tf, st, f, pending)
 				if err == nil && tf.Merge == adapter.MergeJSON {
 					var items []Item
 					items, err = e.splitItem(ad, item, st, f, p, pending)
@@ -478,6 +518,7 @@ func (e *Engine) Plan(ctx context.Context, f Filter) (*Plan, error) {
 					break
 				}
 			}
+			entriesFollow(p.Items[first:], shared, f, pending)
 			p.noteQuestion(p.Items[first:], content, st)
 		}
 	}
@@ -559,7 +600,7 @@ func joinUnder(base, rel string) (string, error) {
 	return abs, nil
 }
 
-func (e *Engine) buildItem(agent domain.AgentID, home string, art domain.Artifact, tf adapter.TargetFile, st state, pending map[string][]byte) (Item, error) {
+func (e *Engine) buildItem(agent domain.AgentID, home string, art domain.Artifact, tf adapter.TargetFile, st state, f Filter, pending map[string][]byte) (Item, error) {
 	base, err := e.resolveBase(tf.Root, home)
 	if err != nil {
 		return Item{}, fmt.Errorf("%s (%s): %w", tf.RelPath, art.ID, err)
@@ -606,7 +647,7 @@ func (e *Engine) buildItem(agent domain.AgentID, home string, art domain.Artifac
 	// held-back item must not leak into them: otherwise a second managed
 	// block in the same CLAUDE.md would carry the store version of the
 	// skipped block and overwrite the local edit anyway.
-	if it.blocked() {
+	if it.blocked() && !f.Force {
 		pending[abs] = current
 	} else {
 		pending[abs] = it.Desired
@@ -632,9 +673,20 @@ func (it *Item) compute() (err error) {
 
 // merge puts the item's part into the target's content.
 func (it Item) merge(current []byte) ([]byte, error) {
+	current, err := it.withNeeds(current)
+	if err != nil {
+		return nil, err
+	}
+	if it.Merge == adapter.MergeJSON && len(it.gone) > 0 {
+		if current, err = replaceHooks(current, it.Fragment, it.gone, it.back); err != nil {
+			return nil, err
+		}
+	}
 	out, err := merged(it.Merge, current, it.Fragment)
 	if err == nil && len(it.gone) > 0 {
-		out, _, _, err = jsonRemove(out, it.gone, removeValues, it.back)
+		if out, _, _, err = jsonRemove(out, it.gone, removeValues, it.back); err == nil {
+			out, err = it.withNeeds(out)
+		}
 	}
 	return out, err
 }
@@ -743,6 +795,9 @@ func (e *Engine) splitItem(ad adapter.Adapter, it Item, st state, f Filter, p *P
 		}
 		out = append(out, held)
 	}
+	if f.Force {
+		pending[it.AbsPath] = out[len(out)-1].Desired
+	}
 	return out, nil
 }
 
@@ -796,7 +851,7 @@ func (e *Engine) Apply(ctx context.Context, p *Plan, confirm func(*Plan) bool) (
 			return err
 		}
 		write := func() error { return each(changes, writeChange) }
-		return e.carryOut("sync", itemSnapTargets(changes), write, p.record)
+		return e.carryOut("sync", p.Items, itemSnapTargets(changes), write, p.record)
 	})
 	if err != nil {
 		return 0, err
@@ -806,10 +861,16 @@ func (e *Engine) Apply(ctx context.Context, p *Plan, confirm func(*Plan) bool) (
 
 func (p *Plan) record(st *state) {
 	p.recordYes(st)
-	for key, files := range groupFragments(p.stateItems()) {
+	st.recordInstalled(p.stateItems())
+	p.recordChoices(st)
+}
+
+// recordInstalled makes the install records of items that are in place.
+func (st *state) recordInstalled(items []Item) {
+	for key, files := range groupFragments(items) {
+		keepOwnScript(st.Artifacts[key.artifact][key.agent], files, key.artifact, domain.AgentID(key.agent))
 		st.setGroup(key.artifact, key.agent, files)
 	}
-	p.recordChoices(st)
 }
 
 // InstalledArtifactIDs returns the artifact IDs state.yaml currently has an
@@ -913,6 +974,9 @@ func (e *Engine) Status(ctx context.Context, f Filter) ([]StatusRow, *Plan, erro
 		}
 	}
 	for _, na := range p.NotApplicable {
+		if na.Partly || na.NotMeant {
+			continue
+		}
 		agg[groupKey{artifact: na.Artifact, agent: string(na.Agent)}] = domain.StateUnsupported
 	}
 
@@ -940,10 +1004,11 @@ func (e *Engine) Status(ctx context.Context, f Filter) ([]StatusRow, *Plan, erro
 var severity = map[domain.SyncState]int{
 	domain.StateInSync:       0,
 	domain.StateUnsupported:  0,
-	domain.StateMissing:      1,
-	domain.StateDriftedStore: 2,
-	domain.StateDriftedLocal: 3,
-	domain.StateConflict:     4,
+	domain.StateUnrecorded:   1,
+	domain.StateMissing:      2,
+	domain.StateDriftedStore: 3,
+	domain.StateDriftedLocal: 4,
+	domain.StateConflict:     5,
 }
 
 func worse(a, b domain.SyncState) bool { return severity[a] > severity[b] }
@@ -953,6 +1018,9 @@ func worse(a, b domain.SyncState) bool { return severity[a] > severity[b] }
 // and what is on disk now.
 func classify(it Item) domain.SyncState {
 	if it.Exists && bytes.Equal(it.Current, it.Desired) {
+		if it.unrecorded() {
+			return domain.StateUnrecorded
+		}
 		return domain.StateInSync
 	}
 	if !it.Exists {

@@ -608,9 +608,12 @@ describe("SourcesPage items", () => {
     });
     renderPage();
     expect(await screen.findByText(command)).toBeInTheDocument();
+    // Quoted in the sentence too: people copy both.
+    expect(document.body.textContent).not.toMatch(/(^|[^'/])My \$\(x\)/);
     expect(screen.queryByRole("button", { name: /^Take: My/ })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "See what changed" }));
     expect(await screen.findAllByText(command)).toHaveLength(2);
+    expect(document.body.textContent).not.toMatch(/(^|[^'/])My \$\(x\)/);
   });
 
   it("says which text belongs to which item", async () => {

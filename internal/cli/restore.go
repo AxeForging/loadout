@@ -93,6 +93,7 @@ func restoreSnapshot(ctx context.Context, cmd *cli.Command, eng *engine.Engine, 
 		return err
 	}
 	say("Restored %d file(s).\n", n)
+	printTodos(snap.Todos...)
 	say("Note: 'loadout status' may now show drift — what you restored is kept; 'loadout sync --force' goes back to the store's version.\n")
 	return nil
 }

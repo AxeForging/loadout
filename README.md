@@ -8,7 +8,7 @@ Your agentic gear kit. loadout keeps AI-agent configs — skills, instructions, 
 
 Skills use the open [Agent Skills](https://agentskills.io) standard (`SKILL.md`), so the canonical format is the native format: loadout places them, tracks them, and keeps them in sync everywhere.
 
-**Current release: v0.3.0** — share a kit with your team through a git repo (`loadout share`), take one item at a time from a repo you follow, settings too, and go back one version ([ROADMAP.md](ROADMAP.md)). Still on v0.1.0? Please update: it has known security problems. Pre-1.0: minor versions may still move things around.
+**Current release: v0.4.0** — a hook now goes to Claude Code, Codex, Gemini CLI and Cursor, with one script for all of them, and loadout says which agent doesn't get it ([ROADMAP.md](ROADMAP.md)). Do you have hooks, or run `sync --yes` in a script? Read [Coming from 0.3.0](#hooks) first. Still on v0.1.0? Please update: it has known security problems. Pre-1.0: minor versions may still move things around.
 
 **New here? Read [EXAMPLES.md](EXAMPLES.md)** — a hands-on walkthrough ending with a real Claude session using loadout-installed `/spec` and `/handoff`.
 
@@ -33,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/AxeForging/loadout/main/install.sh 
 
 The installer resolves the latest release, downloads the binary for your
 platform and verifies its SHA-256 checksum before installing. Set
-`LOADOUT_VERSION=v0.3.0` to pin a release or `LOADOUT_INSTALL_DIR=~/.local/bin`
+`LOADOUT_VERSION=v0.4.0` to pin a release or `LOADOUT_INSTALL_DIR=~/.local/bin`
 to choose the destination. Installing from a private fork? Export a
 `GITHUB_TOKEN` with repo read access — the installer switches to the GitHub
 REST API automatically (private release assets are not served on the plain
@@ -77,6 +77,7 @@ loadout sync                     # install into detected agents (asks first)
 | `loadout source undo <source> <item>` | Go back one version for one item (shows the difference, asks) and keep it there until the repo changes it again |
 | `loadout source keep-back <source> <item>...` | Say no to the version the repo has now; nothing you have changes |
 | `loadout source versions\|pin\|unpin <name>` | List a source's tags and recent commits; move it to a tag, commit or branch (forwards or back, `--previous` for the pin before the last update) through the update plan, and hold it there; `unpin` lets `update` follow it again — see [Versions, pin and go back](#versions-pin-and-go-back) |
+| `loadout panel --json` | The state of your sources and of a sync, for a panel in Grove; reads only, see [In Grove](#in-grove) |
 | `loadout check` (also `source check`) | Check the repos you follow: how each item you have compares, and what each holds that you don't have, by kind and name. Downloads new commits into loadout's own copy and changes nothing in your store; no hooks, filters, submodules or LFS of the repo or your git config run (`--json`) |
 | `loadout update [source [item...]]` | Fetch updates (with items, only those) and classify every skill three-way (upstream-changed / locally-edited / conflict), apply after confirmation — your local edits are never discarded unless you pass `--force-discard` (`--yes` alone never does); skips held sources; `--dry-run` prints the plan and writes nothing (`--dry-run --json`) |
 | `loadout share <url> [item...]` | Put items of your store into a git repo others follow: shows every line that would go out, commits on this machine, and asks again before it sends (`--all`, `--remove <item>`, `--dry-run`, `--yes`, `--push`, `--json`) |
@@ -120,6 +121,7 @@ A file in the store may be a link to another file in the store: agents get its c
 | State | Meaning |
 |-------|---------|
 | `in-sync` | Agent file matches the store |
+| `unrecorded` | Agent file matches the store, but loadout has no record of putting it there, for example after `loadout add` or `loadout restore`. The next sync makes the record, and from then on `rm` removes that copy too, also a skill of your own that equals the store's |
 | `missing` | Not installed yet |
 | `drifted-local` | The agent file was edited after install |
 | `drifted-store` | The store was updated after install |
@@ -136,7 +138,7 @@ Instructions render into agents' global instruction files (e.g. `~/.claude/CLAUD
 <!-- loadout:end style -->
 ```
 
-Everything outside the markers is preserved byte-for-byte. Hooks and settings fragments deep-merge into `settings.json` instead of replacing it.
+Everything outside the markers is preserved byte-for-byte. Hooks and settings fragments deep-merge into the agent's own JSON file (`settings.json`, for Codex hooks `hooks.json`) instead of replacing it.
 
 ## Linting skills
 
@@ -282,21 +284,21 @@ loadout will never silently destroy config you already had. Three guards protect
     ! removes settings team (claude-code): protection that goes away: permissions.deny: Read(.env)
   ```
 
-  Nothing is left out silently: a hook with more than a command, other hook types, arguments, variables and unknown settings are shown as they are, padding is counted (`[900 spaces or empty lines]`), and what can't be read for sure says "can't tell" and shows the text as it is: a skill's header is only quiet when all of it is plain text under names like `name` and `description`. A script is shown in full below its line; one over 200 lines or 20 KB with its size and the place where you can read it before you answer. In commands, arguments, scripts and shell blocks only a token is hidden, where a name in front of it says that a secret stands there (`--token`, `API_KEY=`, `Authorization:`), and the line then says "looks like a token". Names of programs, files and addresses are always shown. Elsewhere `***` stands for a value that is a secret. Settings with a secret in any other form are refused, with the advice to use a variable. Plain text adds no line. A setting loadout doesn't know is listed as `unknown` and counts as one that runs something.
+  Nothing is left out silently: a hook with more than a command, other hook types, arguments, variables and unknown settings are shown as they are, padding is counted (`[900 spaces or empty lines]`), and what can't be read for sure says "can't tell" and shows the text as it is: a skill's header is only quiet when all of it is plain text under names like `name` and `description`. A script is shown in full below its line, and once when several agents get exactly the same one: its title names them all, and a version that differs by a single character is shown by itself (`run.sh, only for codex`). One over 200 lines or 20 KB with its size and the place where you can read it before you answer. In commands, arguments, scripts and shell blocks only a token is hidden, where a name in front of it says that a secret stands there (`--token`, `API_KEY=`, `Authorization:`), and the line then says "looks like a token". Names of programs, files and addresses are always shown. Elsewhere `***` stands for a value that is a secret. Settings with a secret in any other form are refused, with the advice to use a variable. Plain text adds no line. A setting loadout doesn't know is listed as `unknown` and counts as one that runs something.
 - **What runs something needs a yes of its own.** Hooks, MCP servers, skills and commands with scripts or `` !`…` ``, and settings that start a program, set variables, loosen permissions or no longer protect are asked for one by one, after the question about the rest. In the web review each has its own box, and none is ticked for you.
 
   ```text
   Apply 3 change(s)? [y/N]: y
 
-  Install hook guard? [y/N]: y
+  Install hook guard in claude-code, codex? [y/N]: y
 
     ! runs    mcp db (claude-code): MCP server db starts npx -y db-server; downloads the newest version each time
-  It changed since your last yes. Install mcp db? [y/N]: n
+  It changed since your last yes. Install mcp db in claude-code? [y/N]: n
   Applied 4 change(s).
     ! not installed: mcp db: changed since your last yes
   ```
 
-  - The yes counts for exactly that content. When the content changes, loadout asks again. (For a settings item, only the settings that run or loosen something count.)
+  - The yes counts for exactly that content in the agents the question names. When the content changes, or a further agent would get it, loadout asks again. (For a settings item, only the settings that run or loosen something count.)
   - It is kept on this machine, outside the store. A cloned store or an imported bundle brings none along.
   - `--yes` doesn't answer it. For a script, name the items: `loadout sync --yes --allow guard,db`. Without that they are left out, and the command says so and exits with an error.
   - `loadouts switch` asks the same way before it takes away something that protects you: a guard hook or a list of denied commands. With `--yes` it stays, unless you name it in `--allow`.
@@ -319,6 +321,7 @@ loadout will never silently destroy config you already had. Three guards protect
 - **Some content is refused, whatever you answer.** A skill that is also a plugin (`.claude-plugin/`, `.codex-plugin/`, `hooks/hooks.json`, `.mcp.json` and the like in its folder) would start hooks or servers without anyone using it: install it as a plugin in the agent, or take those files out. The same goes for an instruction with loadout's own block marks in its text, and for two files whose names differ in upper and lower case only, and `add`, sources and bundles bring in nothing with a private key in it. `add`, `source import` and `bundle import` stop; `source add`, `update` and `sync` leave that one item out, say why, and do the rest. If a copy of it is already installed, the agent goes on using it: `status`, `sync`, `diff`, `doctor` and the web UI say where it is and which command removes it, and `sync` offers to remove it with a question of its own that `--yes` never answers.
 - **Permissions are yours.** An existing file keeps its mode, so a private `~/.claude.json` stays private; hook scripts only gain the execute bits they need. Settings and MCP files that loadout creates are `0600`, and `doctor` names those that other users of the machine can read.
 
+- **A run can end halfway**, by a write that fails or a kill, and loadout still knows what it wrote. Before the first write it notes what is about to change, and the next command looks at the files to see how far it came. So `status` is right, `sync` goes on from there, and `rm` takes everything out. A hook or an instruction block that has no record, because an older version was interrupted, is found by its name too.
 - **A snapshot is taken before any overwrite or delete.** Right before `sync`, a loadout `switch`, an `rm`, or a `--force` write touches an existing file, loadout copies the originals into a timestamped snapshot under the machine-local data dir (`<data>/loadout/backups/<timestamp>/`), which only you can open. An `rm` snapshot also captures the artifact's store files (manifest entry + content), so restoring it resurrects the artifact even in a store that isn't git-tracked. Recover them any time:
 
   ```
@@ -335,7 +338,7 @@ loadout will never silently destroy config you already had. Three guards protect
 A store or bundle can come from someone else, so loadout checks every entry before it uses it — when it opens a store, and before a bundle of any format is unpacked or planned:
 
 - `path` is inside the folder of its kind (`skills/…`, `commands/…`), without `..`. It doesn't have to match the `id`, so an artifact you renamed by hand keeps working.
-- `id` is a single name: no slashes, no leading dot. Prefer lowercase letters, digits and dashes; `loadout new` and `add` insist on them.
+- `id` is a single name: no slashes, no leading dot. Prefer lowercase letters, digits and dashes; `loadout new` and `add` insist on them. In a store written by hand, letters of any alphabet, capitals, digits, spaces and `. _ + @ -` work as well, except that a hook can't have a space and an instruction needs the letters a to z. An item with any other character is left out, with what to rename, and the rest of the store goes on; but a name that is empty or too long, has a slash or a control character, or starts with a dot or a dash stops the whole store.
 - An `id` appears once per kind, and no two ids or paths differ in upper and lower case only. A bundle can't reuse a path that a different artifact of yours already has.
 
 An entry that breaks a rule stops the command before anything is written, and the error names it: fix or remove it in `loadout.yaml`. Deleting never reaches outside the store or the agent's own skills folder, not even through a link, and files that a second artifact still uses are kept.
@@ -404,7 +407,7 @@ loadout source keep-back team-skills lint           # no to the version the repo
 - **Answering no** to an update writes nothing: it is offered again next time. `keep-back` is the lasting no.
 - Without `--only` or `--none`, an update still takes the repo's new skills too, after your yes. With either, new ones are only offered. Everything else that is new is always only offered.
 - **Stop following a repo:** `loadout source remove <source>` keeps its items. `--purge` deletes them too: it saves a copy first (`loadout restore` brings it back), and asks when you edited one (`--yes` for scripts).
-- A skill you take out with `loadout rm` stays out, for sources added or updated since this version.
+- An item you take out with `loadout rm` stays out, for sources added or updated since this version.
 - This is written down in `sources.items.yaml` in the store: for each item, the commit it came from, the one before, and the version you said no to. Commit it with the store. It is left out of bundles.
 - **An older loadout on the same store** doesn't read that file and doesn't change it, so nothing in it is lost, but it doesn't follow it either: its `update` takes versions you kept back and skills you left out. Update loadout on every machine that shares the store.
 
@@ -611,14 +614,16 @@ A revision that the source doesn't have fails before anything is written, naming
 | `loadout share <url> … --json` | `{"address","branch","public","author","message","items":[{"kind","id","yours","state","from"}],"files":[{"path","state","executable","bytes","diff"}],"leftOut":[{"kind","id","setting","file","line","why","secret","theirs"}],"stays","listAnew","listLoses","commit","sent"}`; without `--yes` nothing is committed. `public` is `yes`, `no`, `unknown`, or empty for a folder on this machine |
 | `loadout source list --json` | `{"sources":[{"name","url","ref","pinned","subdir","held","heldAt","previous","skills":{"ok","edited","legacy"}}]}` |
 | `loadout source versions <name> --json` | `{"source","ref","pinned","held","heldAt","tags":[{"name","commit","date","subject","current"}],"commits":[{"commit","date","subject","current"}]}` |
-| `loadout status --json` | `{"artifacts":[{"artifact","kind","agent","state"}],"skipped":[{"agent","reason"}],"broken":[{"artifact","kind","reason","agent","file"}],"settings":[{"agent","setting","chosen","options":[{"item","source","value"}],"gone","changed"}]}` — `settings` are the ones items in your store disagree about |
+| `loadout status --json` | `{"artifacts":[{"artifact","kind","agent","state"}],"skipped":[{"agent","reason"}],"notFor":[{"artifact","agent","reason","partly","active"}],"broken":[{"artifact","kind","reason","agent","file"}],"settings":[{"agent","setting","chosen","options":[{"item","source","value"}],"gone","changed"}]}` — `settings` are the ones items in your store disagree about |
+| `loadout sync --dry-run --json` | `{"changes":[<change>],"conflicts":[<change>],"notFor":[{"artifact","agent","reason","partly","active"}],"broken":[{"artifact","kind","reason","agent","file","active"}],"skipped":[{"agent","reason"}],"review":[…],"asks":[{"artifact","kind","agents","again","review"}],"settings":[…]}`, `<change>`: `{"op","agent","artifact","relPath"}`, for settings also `changedKeys`, `settings` and `notes` where there are any. The plan the web UI shows: `conflicts` stay as they are without `--force`, `asks` need a yes of their own |
+| `loadout panel --json` | A panel for Grove, see [In Grove](#in-grove) |
 | `loadout source undo <source> <item> --dry-run --json` | `<plan>`, with `undo: true` and the difference in `diff` |
 | `loadout update --dry-run --json` | `{"plans":[<plan>],"errors":[{"source","error"}]}` |
 | `loadout source pin <name> <rev> --dry-run --json` | `<plan>`: `{"source","from","to","target":{"revision","kind","commit"}\|null,"held","upToDate","back","log","added","changed","locallyEdited","conflicts","removed","notAtTarget","ownedElsewhere","legacyBaseline","ambiguous":[{"name","paths"}],"only","keptBack","leftOut","items","undo","diff"}` |
 
 `broken` names artifacts whose files in the store are missing or can't be used; with `agent` and `file` it is that file of the agent that can't be read. `status`, `diff` and `sync` leave those out, do the rest, and exit 1.
 
-`--json` on `update`/`source pin` requires `--dry-run`, so a tool can never write by accident. In a plan, `held` is whether the source is held once applied (a held source skipped by `update` has `held: true`, `target: null` and empty lists), `back` counts the commits a pin goes back, `removed` lists items gone from the tracked ref (your copy stays, its `origin` becomes `dropped-by:<source>`) and `notAtTarget` lists skills a pin's target lacks, which stay the source's.
+`--json` on `sync`/`update`/`source pin` requires `--dry-run`, so a tool can never write by accident. In a plan, `held` is whether the source is held once applied (a held source skipped by `update` has `held: true`, `target: null` and empty lists), `back` counts the commits a pin goes back, `removed` lists items gone from the tracked ref (your copy stays, its `origin` becomes `dropped-by:<source>`) and `notAtTarget` lists skills a pin's target lacks, which stay the source's.
 
 ### Aliases — reuse a skill under your own name
 
@@ -653,6 +658,13 @@ updates:
 ```
 
 That check may take 5 seconds, takes nothing, and says nothing when you are offline.
+
+### In Grove
+
+Grove can show loadout in a panel: the repos you follow, whether an update is ready, and what a sync would do. The plugin file for it is [`docs/grove/grove-plugin.json`](docs/grove/grove-plugin.json), an example of what the panel gets is [`docs/grove/panel.json`](docs/grove/panel.json).
+
+- `loadout panel --json` only reads what is on this machine. It asks no repo, writes nothing, and ends with exit code 0 also when something is wrong: the panel then says what, and which command tells more.
+- A button starts a normal loadout command in a terminal. What writes shows its plan and asks there, as always; no button answers for you.
 
 ## The wizard — conventions in, artifacts out
 
@@ -827,12 +839,66 @@ The web UI covers the same import flow: from the dashboard's "share" section, ei
 | Agent | Skills | Instructions | Commands | Hooks | Settings | MCP |
 |-------|--------|--------------|----------|-------|----------|-----|
 | Claude Code | ✔ `~/.claude/skills/` | ✔ `CLAUDE.md` block | ✔ `commands/` | ✔ script + `settings.json` merge | ✔ JSON merge | ✔ `~/.claude.json` / `.mcp.json` |
-| Codex | ✔ `~/.codex/skills/` | ✔ `AGENTS.md` block | ✔ as skill | — | — (`config.toml` merge parked: comment-preserving TOML needed) | — (same TOML blocker) |
-| Gemini CLI | ✔ `~/.gemini/skills/` | ✔ `GEMINI.md` block | ✔ as skill | — | ✔ JSON merge | ✔ `settings.json` merge |
+| Codex | ✔ `~/.codex/skills/` | ✔ `AGENTS.md` block | ✔ as skill | ✔ script + `hooks.json` merge | — (`config.toml` merge parked: comment-preserving TOML needed) | — (same TOML blocker) |
+| Gemini CLI | ✔ `~/.gemini/skills/` | ✔ `GEMINI.md` block | ✔ as skill | ✔ script + `settings.json` merge | ✔ JSON merge | ✔ `settings.json` merge |
 | Antigravity | ✔ `~/.gemini/antigravity-cli/skills/` | ✔ shared `GEMINI.md` | project-scoped (roadmap) | — | — | — (config path unverified, roadmap) |
-| Cursor | ✔ `~/.cursor/skills/` | project-scoped `.mdc` rules (roadmap) | ✔ as skill | — | — | ✔ `mcp.json` / `.cursor/mcp.json` |
+| Cursor | ✔ `~/.cursor/skills/` | project-scoped `.mdc` rules (roadmap) | ✔ as skill | ✔ script + `hooks.json` merge (not run yet) | — | ✔ `mcp.json` / `.cursor/mcp.json` |
 
 Commands render "as skill" on agents whose slash commands are backed by the Agent Skills standard. Unsupported cells show as `n/a` in `loadout status` — nothing is silently skipped.
+
+### Hooks
+
+`loadout new hook fmt` writes a hook that finds the files an agent edited, whichever agent it is. `hook.yaml` says when it runs, and loadout translates that for each agent:
+
+```yaml
+event: post-tool        # pre-tool | post-tool | prompt-submit | stop
+matcher: Edit|Write     # Claude Code's names of tools, with | between them; leave it out for all
+timeoutSeconds: 30
+script: run.sh
+```
+
+| | Claude Code | Codex | Gemini CLI | Cursor (not run) |
+|---|---|---|---|---|
+| Events, in that order | `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop` | the same | `BeforeTool`, `AfterTool`, `BeforeAgent`, `AfterAgent` | `preToolUse`, `postToolUse`, `beforeSubmitPrompt`, `stop` |
+| `Bash` | `Bash` | `Bash` | `run_shell_command` | `Shell` |
+| `Edit`, `Write` | `Edit`, `Write` | `apply_patch` | `replace`, `write_file` | `Write` |
+| `Read`, `Grep` | the same | not known | `read_file`, `grep_search` | `Read`, `Grep` |
+| `Glob` | the same | not known | `glob` | not known |
+| `WebFetch`, `WebSearch` | the same | not known | `web_fetch`, `google_web_search` | the same |
+| Any other tool | as you write it, patterns too | said by name, not installed | said by name, not installed | `Task`; others said by name, not installed |
+| Command in the input | `.tool_input.command` | `.tool_input.command` | `.tool_input.command` | `.tool_input.command` |
+| Edited file in the input | `.tool_input.file_path` | only inside the patch in `.tool_input.command` | `.tool_input.file_path` | `.tool_input.file_path` |
+
+The script runs directly, without loadout in between, and gets the agent's own JSON on stdin. `.cwd`, `.hook_event_name`, `.tool_name` and `.prompt` are called the same everywhere. For a script that works in every agent:
+
+- `exit 0` goes on, `exit 2` with the reason on stderr blocks, and `exit 1` goes on with a warning. Use no other code: Gemini CLI takes any other one as a block.
+- Print nothing on stdout. In a `stop` hook, Codex counts plain text there as an error.
+- A `stop` hook that always ends with 2 never lets the agent finish: check `.stop_hook_active`. In Gemini CLI, blocking there runs the `prompt-submit` hooks again.
+
+A guard is as short as this:
+
+```bash
+#!/usr/bin/env bash
+command -v jq >/dev/null || { echo "guard needs jq" >&2; exit 2; }
+case $(jq -r '.tool_input.command // ""') in
+*"push --force"*) echo "no force pushes here" >&2; exit 2 ;;
+esac
+```
+
+- **Who doesn't get it is said**, in `sync`, `status`, the terminal UI and the web review:
+
+  ```text
+    ~ not for antigravity: hook guard — a script can't block there the way it does elsewhere, so a guard would let everything through without a word
+    ~ only partly for codex: hook log — loadout knows no tool there for Read
+  ```
+
+- **Codex asks you to trust each hook**, and skips it until then: open Codex and type `/hooks`. It ties that to the hook's place in `hooks.json`. So loadout adds its own at the end, changes them where they are, and tells you when some moved because one before them was removed. loadout never marks a hook as trusted. Codex doesn't notice when only the script changes; loadout asks you then.
+- **Nobody has run loadout's hooks in Cursor yet.** What it does here comes from its documentation and code, and `sync` says so when the first hook goes there.
+- **Cursor also runs Claude Code's hooks**, those in the usual `~/.claude/settings.json`, unless that is switched off in its settings. So that a hook never runs twice, Cursor gets the same command as Claude Code, and starts the same script. When Claude Code isn't there, `CLAUDE_CONFIG_DIR` names another folder, or Claude Code's copy won't be the store's version after the sync (you edited it, say), Cursor gets a copy of its own. A hook that Cursor doesn't get from loadout may still run there this way, and `sync` and `status` say it.
+- **An entry never stays without its script.** An entry is written after its script and taken out before it, because Gemini CLI blocks its tools when the script is missing. If you changed an entry, `rm` leaves it and its script, and says so. If you changed the script, or something else stands in its place, the entry isn't written or changed either: what the question shows is what runs.
+- **Coming from 0.3.0:** a hook for all agents now also goes to Codex, Gemini CLI and Cursor, so `sync` asks for it again and names the agents. With `sync --yes` it stays out there, and the command ends with an error, until you add `--allow <name>`.
+- On Windows only Claude Code gets hooks for now.
+- To choose the agents a hook is for, set `targets` for it in the store's `loadout.yaml`. If another agent has it already, `sync` and `status` say that it still runs there and how to take it out.
 
 ### Agents with a moved folder
 

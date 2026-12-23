@@ -2,7 +2,6 @@ package cli
 
 import (
 	"errors"
-	"sort"
 
 	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/engine"
@@ -270,23 +269,13 @@ func newPlanDoc(p *source.UpdatePlan) planDoc {
 // ---- status ----
 
 type statusDoc struct {
-	Artifacts []statusRowDoc `json:"artifacts"`
-	Skipped   []skipDoc      `json:"skipped"`
-	Broken    []brokenDoc    `json:"broken"`
+	Artifacts []statusRowDoc     `json:"artifacts"`
+	Skipped   []engine.SkipDoc   `json:"skipped"`
+	Broken    []engine.BrokenDoc `json:"broken"`
 	// Settings are the ones items in the store disagree about.
 	Settings []engine.Clash `json:"settings"`
-}
-
-// brokenDoc is an artifact left out because its files in the store can't be used.
-type brokenDoc struct {
-	Artifact string `json:"artifact"`
-	Kind     string `json:"kind"`
-	Reason   string `json:"reason"`
-	// Agent and File are set when that file of the agent is the problem.
-	Agent string `json:"agent"`
-	File  string `json:"file"`
-	// Active are the copies agents still use.
-	Active []engine.ActiveCopy `json:"active"`
+	// NotFor says which agents don't get something, and why.
+	NotFor []engine.NotForDoc `json:"notFor"`
 }
 
 type statusRowDoc struct {
@@ -296,25 +285,14 @@ type statusRowDoc struct {
 	State    string `json:"state"`
 }
 
-type skipDoc struct {
-	Agent  string `json:"agent"`
-	Reason string `json:"reason"`
-}
-
 func newStatusDoc(rows []engine.StatusRow, plan *engine.Plan) statusDoc {
-	doc := statusDoc{Artifacts: []statusRowDoc{}, Skipped: []skipDoc{}, Broken: []brokenDoc{}, Settings: []engine.Clash{}}
+	doc := statusDoc{Artifacts: []statusRowDoc{}, Skipped: []engine.SkipDoc{}, Broken: []engine.BrokenDoc{}, Settings: []engine.Clash{}, NotFor: []engine.NotForDoc{}}
 	for _, r := range rows {
 		doc.Artifacts = append(doc.Artifacts, statusRowDoc{Artifact: r.Artifact, Kind: string(r.Kind), Agent: string(r.Agent), State: string(r.State)})
 	}
 	if plan != nil {
 		doc.Settings = append(doc.Settings, plan.Clashes...)
-		for _, b := range plan.Broken {
-			doc.Broken = append(doc.Broken, brokenDoc{Artifact: b.Artifact.ID, Kind: string(b.Artifact.Kind), Reason: b.Reason, Agent: string(b.Agent), File: b.Place, Active: append([]engine.ActiveCopy{}, b.Active...)})
-		}
-		for _, s := range plan.Skips {
-			doc.Skipped = append(doc.Skipped, skipDoc{Agent: string(s.Agent), Reason: s.Reason})
-		}
+		doc.Broken, doc.Skipped, doc.NotFor = plan.BrokenDocs(), plan.SkipDocs(), plan.NotForDocs()
 	}
-	sort.SliceStable(doc.Skipped, func(i, j int) bool { return doc.Skipped[i].Agent < doc.Skipped[j].Agent })
 	return doc
 }

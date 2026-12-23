@@ -489,8 +489,8 @@ describe("what runs something needs a yes of its own", () => {
   it("ticks none for you, and writes only the ones you tick", async () => {
     vi.mocked(api.syncApply).mockResolvedValue({ applied: 2, waiting: [plan.asks[1]] });
     await openReview();
-    const guard = await screen.findByRole("checkbox", { name: "Install hook guard" });
-    const lint = screen.getByRole("checkbox", { name: "Install hook lint — changed since your last yes" });
+    const guard = await screen.findByRole("checkbox", { name: "Install hook guard in claude-code" });
+    const lint = screen.getByRole("checkbox", { name: "Install hook lint in claude-code — changed since your last yes" });
     expect(guard).not.toBeChecked();
     expect(lint).not.toBeChecked();
     expect(screen.getAllByText("guard.sh on Stop")).toHaveLength(1);
@@ -502,12 +502,36 @@ describe("what runs something needs a yes of its own", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Left out, because you didn't tick it: lint.");
   });
 
+  it("names every agent a yes is for, who doesn't get it, and what is left to do there", async () => {
+    vi.mocked(api.syncPlan).mockResolvedValue({
+      ...plan,
+      asks: [{ ...plan.asks[0], agents: ["claude-code", "codex"] }],
+      notFor: [
+        { artifact: "guard", agent: "antigravity", reason: "a script can't block there", partly: false, active: true },
+        { artifact: "log", agent: "codex", reason: "loadout knows no tool there for Read", partly: true, active: false },
+        { artifact: "reads", agent: "codex", reason: "loadout knows no tool there for Read", partly: false, active: false },
+      ],
+    });
+    vi.mocked(api.syncApply).mockResolvedValue({ applied: 2, todos: [{ agent: "codex", text: "open Codex and type /hooks" }] });
+    await openReview();
+    const box = await screen.findByRole("checkbox", { name: "Install hook guard in claude-code, codex" });
+    const notFor = screen.getByRole("region", { name: "Not for every agent" });
+    expect(notFor).toHaveTextContent("hook guard — not for antigravity: a script can't block there");
+    expect(notFor).toHaveTextContent("still active there");
+    expect(notFor).toHaveTextContent("loadout rm --keep-store guard");
+    expect(notFor).toHaveTextContent("hook log — only partly for codex: loadout knows no tool there for Read");
+    expect(notFor).toHaveTextContent("hook reads — not for codex: loadout knows no tool there for Read");
+    await userEvent.click(box);
+    await userEvent.click(screen.getByRole("button", { name: "Write 3 files" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Left to do: open Codex and type /hooks");
+  });
+
   it("forgets the ticks when the review is made again", async () => {
     await openReview();
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Install hook guard" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Install hook guard in claude-code" }));
     await userEvent.keyboard("{Escape}");
     await userEvent.click(await screen.findByRole("button", { name: "Review changes" }));
-    expect(await screen.findByRole("checkbox", { name: "Install hook guard" })).not.toBeChecked();
+    expect(await screen.findByRole("checkbox", { name: "Install hook guard in claude-code" })).not.toBeChecked();
   });
 
   it("asks for what only replacing brings when that is chosen", async () => {
@@ -519,10 +543,10 @@ describe("what runs something needs a yes of its own", () => {
     });
     await openReview();
     const replace = await screen.findByRole("checkbox", { name: /Replace my file/ });
-    expect(screen.queryByRole("checkbox", { name: "Install hook guard" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Install hook guard in claude-code" })).not.toBeInTheDocument();
     await userEvent.click(replace);
     expect(screen.getByRole("button", { name: "Tick what to install" })).toBeDisabled();
-    await userEvent.click(screen.getByRole("checkbox", { name: "Install hook guard" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Install hook guard in claude-code" }));
     expect(screen.getByRole("button", { name: "Write 1 file — replacing 1 of mine" })).toBeEnabled();
   });
 });

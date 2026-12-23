@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -46,6 +47,8 @@ type Snapshot struct {
 
 	// Force puts shared JSON files back whole, also over keys changed since.
 	Force bool `yaml:"-"`
+	// Todos is filled by ApplyRestore: what is left to do in the agents.
+	Todos []Todo `yaml:"-"`
 
 	dir string // on-disk snapshot directory; set by List/Load, not serialized
 }
@@ -90,23 +93,32 @@ func (e *Engine) saveBefore(trigger string, targets []snapTarget) (*Snapshot, er
 }
 
 // carryOut is an operation, inside alone, in its fixed order: snapshot everything about to be
-// overwritten or deleted BEFORE the first write, write, keep a copy of the
-// result, record. It fails closed: a safety feature that fails silently is
-// worse than an aborted apply.
-func (e *Engine) carryOut(trigger string, targets []snapTarget, write func() error, record func(*state)) error {
+// overwritten or deleted BEFORE the first write, announce what changes, write,
+// keep a copy of the result, record. It fails closed: a safety feature that
+// fails silently is worse than an aborted apply. When a write fails, what came
+// before it is recorded.
+func (e *Engine) carryOut(trigger string, items []Item, targets []snapTarget, write func() error, record func(*state)) error {
 	before, err := e.saveBefore(trigger, targets)
 	if err != nil {
 		return err
 	}
 	missing := missingFolders(targets)
+	checkpoint()
+	if err := e.announce(items, missing, record); err != nil {
+		return fmt.Errorf("save state: %w", err)
+	}
+	checkpoint()
 	if err := write(); err != nil {
-		return err
+		return errors.Join(err, e.changeState(func(st *state) { st.noteFolders(missing) }))
 	}
 	before.keepResult()
-	return e.changeState(func(st *state) {
+	checkpoint()
+	err = e.changeState(func(st *state) {
 		record(st)
-		st.noteFolders(targets, missing)
+		st.noteFolders(missing)
 	})
+	checkpoint()
+	return err
 }
 
 func each(items []Item, do func(Item) error) error {
@@ -114,6 +126,7 @@ func each(items []Item, do func(Item) error) error {
 		if err := do(it); err != nil {
 			return err
 		}
+		checkpoint()
 	}
 	return nil
 }
@@ -351,7 +364,8 @@ func (e *Engine) ApplyRestore(ctx context.Context, snap *Snapshot, confirm func(
 			return err
 		}
 
-		for _, en := range snap.Entries {
+		for _, en := range scriptsFirst(snap.Entries) {
+			checkpoint()
 			src := snap.copyOf("files", en)
 			if en.IsDir {
 				if err := store.RemoveInside(en.deleteRoot(), en.AbsPath); err != nil {
@@ -368,9 +382,11 @@ func (e *Engine) ApplyRestore(ctx context.Context, snap *Snapshot, confirm func(
 				if err != nil {
 					return err
 				}
+				was := readBefore(en)
 				if err := writeRestored(en, content); err != nil {
 					return fmt.Errorf("restore %s: %w", en.AbsPath, err)
 				}
+				snap.Todos = addTodo(snap.Todos, en.Agent, was, content)
 				continue
 			}
 			if err := copyFilePreserving(src, en.AbsPath, en.Mode); err != nil {

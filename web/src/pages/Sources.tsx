@@ -1,3 +1,4 @@
+import { quote } from "../word";
 import { useState } from "react";
 import type { CSSProperties } from "react";
 import { useQuery, useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
@@ -369,7 +370,7 @@ function UpdatePlanner({
                 ))}
                 {p.leftOut.filter((l) => l.reason === "bad-name").map((l) => (
                   <li key={`b-${l.kind}/${l.name}`} className="text-ink-dim">
-                    . {l.name} — its name can't be one here, so it is not taken. Under a name of yours, in a terminal:
+                    . {quote(l.name)} needs another name here, so it is not taken. Under a name of yours, in a terminal:
                     <TakeAs source={p.source} item={l} />
                   </li>
                 ))}

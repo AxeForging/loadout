@@ -215,11 +215,11 @@ func printFiles(files []review.File) {
 			say("      %s:\n", f.Title())
 			printText("        ", f.Text)
 		case f.Bytes == 0:
-			say("      %s: empty\n", f.Name)
+			say("      %s: empty\n", f.Title())
 		case f.Binary:
-			say("      %s: %d bytes that aren't text, so nobody can read what it does: %s\n", f.Name, f.Bytes, f.Path)
+			say("      %s: %d bytes that aren't text, so nobody can read what it does: %s\n", f.Title(), f.Bytes, f.Path)
 		default:
-			say("      %s: too long to show here (%d lines, %d bytes). Read it first: %s\n", f.Name, f.Lines, f.Bytes, f.Path)
+			say("      %s: too long to show here (%d lines, %d bytes). Read it first: %s\n", f.Title(), f.Lines, f.Bytes, f.Path)
 		}
 	}
 }
@@ -357,6 +357,27 @@ func printSkips(p *engine.Plan) {
 	}
 }
 
+// printNotFor says which agents don't get something of the store.
+func printNotFor(p *engine.Plan) {
+	for _, line := range p.NotFor("") {
+		say("  ~ %s\n", line)
+	}
+	for _, n := range p.NotForDocs() {
+		if n.Active {
+			say("  ! hook %s: the copy installed before is still active there (%s). To take it out everywhere, then sync again:\n        loadout rm --keep-store %s\n", n.Artifact, n.Agent, safetext.Word(n.Artifact))
+		}
+	}
+}
+
+// printTodos says what is left to do in the agents.
+func printTodos(todos ...engine.Todo) {
+	for i, t := range todos {
+		if !slices.Contains(todos[:i], t) {
+			say("  ! %s\n", t.Text)
+		}
+	}
+}
+
 // printChanges lists what Apply would write, plus every item it holds back
 // by default — files loadout never installed and local edits it would
 // discard — or, with --force, overwrites after snapshotting.
@@ -381,6 +402,10 @@ func printChanges(p *engine.Plan) {
 		return
 	}
 	for _, it := range p.Conflicts() {
+		if it.Follows {
+			say("  ! keep   %s: %s  (%s) — %s\n", it.Agent, it.RelPath, it.Artifact.ID, strings.Join(it.Notes, "; "))
+			continue
+		}
 		if names := strings.Join(it.ChangedKeys, ", "); it.Merge == adapter.MergeJSON {
 			if it.LocalEdit {
 				say("  ! keep   %s: %s  (%s) — yours is kept: %s\n", it.Agent, it.RelPath, it.Artifact.ID, names)
@@ -408,6 +433,7 @@ func printHeldBack(p *engine.Plan) {
 	var texts, keys, unowned, set []engine.Item
 	for _, it := range p.Conflicts() {
 		switch isJSON := it.Merge == adapter.MergeJSON; {
+		case it.Follows: // its script is listed
 		case isJSON && it.LocalEdit:
 			keys = append(keys, it)
 		case isJSON:

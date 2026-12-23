@@ -87,7 +87,7 @@ func TestYes_EachIsAskedAndNoIsKept(t *testing.T) {
 
 	// The others, then guard, db, team, tool.
 	out, _ = e.run("y\nn\ny\n\ny\n", "sync")
-	wantContains(t, out, "hook guard?", "mcp db?", "settings team?", "skill tool?")
+	wantContains(t, out, "hook guard in claude-code?", "mcp db in claude-code?", "settings team in claude-code?", "skill tool in claude-code?")
 	e.wantInstalled("notes db tool")
 
 	// A yes to the last ones alone; nothing else is left to ask about.

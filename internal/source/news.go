@@ -40,6 +40,10 @@ type lookResult struct {
 	Items []seenItem `yaml:"items,omitempty"`
 	// New are items you could take, as kind/name.
 	New []string `yaml:"new,omitempty"`
+	// Newer is a version above the one the source is held at.
+	Newer string `yaml:"newer,omitempty"`
+	// Held: it looked at the version the source was held at, not the newest.
+	Held bool `yaml:"held,omitempty"`
 }
 
 type seenItem struct {
@@ -78,11 +82,7 @@ func (m *Manager) News(now time.Time) News {
 	}
 	n.Sources = len(refs)
 	for i, ref := range refs {
-		seen := fresh.recall(ref)
-		// A time that hasn't come yet is as good as none.
-		if seen.CheckedAt.After(now) {
-			seen.CheckedAt = time.Time{}
-		}
+		seen := fresh.recallAt(ref, now)
 		if now.Sub(seen.CheckedAt) >= checkEvery && (now.Sub(seen.FailedAt) >= retryAfter || seen.FailedAt.After(now)) {
 			n.Due = true
 		}
@@ -107,6 +107,57 @@ func (m *Manager) News(now time.Time) News {
 		n.New += added
 	}
 	return n
+}
+
+// Seen is what is known about one source without asking the network.
+type Seen struct {
+	Ref domain.SourceRef
+	// Err says why the entry can't be used; its address may hold anything then.
+	Err error
+	// CheckedAt is the last check that worked, zero before any; Failed: one
+	// since then didn't.
+	CheckedAt time.Time
+	Failed    bool
+	Items     int    // in the store
+	Updates   int    // of them with an update ready
+	New       int    // items you could take
+	Newer     string // a version above the one it is held at
+}
+
+// Seen lists the sources with what the last checks found, as far as it still
+// holds. Unlike News it reports a list or record that can't be read.
+func (m *Manager) Seen(now time.Time) ([]Seen, error) {
+	refs, err := m.Lock()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := m.readRecords(); err != nil {
+		return nil, err
+	}
+	out := make([]Seen, 0, len(refs))
+	for _, ref := range refs {
+		s := Seen{Ref: ref, Err: store.ValidateSourceRef(ref)}
+		if s.Err == nil {
+			seen := m.recallAt(ref, now)
+			if seen.Held && !ref.Held {
+				seen.CheckedAt = time.Time{} // it says nothing about the newest
+			}
+			s.CheckedAt, s.Failed = seen.CheckedAt, !seen.FailedAt.IsZero()
+			if !seen.CheckedAt.IsZero() {
+				s.Updates, s.New = m.stillNews(ref, seen)
+			}
+			if ref.Held {
+				s.Newer = NewestTagAbove(ref.HeldAt, []string{seen.Newer})
+			}
+			for _, art := range m.Store.Manifest.Artifacts {
+				if art.Origin == domain.OriginSource(ref.Name) {
+					s.Items++
+				}
+			}
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 // stillNews counts what a look found and the store hasn't dealt with since.
@@ -155,8 +206,8 @@ func (m *Manager) stillNews(ref domain.SourceRef, seen lookResult) (updates, add
 }
 
 // remember notes what a plan about the source's newest commit found.
-func (m *Manager) remember(p *UpdatePlan) {
-	seen := lookResult{CheckedAt: time.Now(), Commit: p.NewCommit}
+func (m *Manager) remember(p *UpdatePlan, newer string) {
+	seen := lookResult{CheckedAt: time.Now(), Commit: p.NewCommit, Newer: newer, Held: p.Ref.Held}
 	for _, it := range p.Items {
 		switch it.State {
 		case ItemUpdateReady:
@@ -211,6 +262,15 @@ func (m *Manager) recall(ref domain.SourceRef) lookResult {
 	var seen lookResult
 	if err != nil || domain.UnmarshalYAML(raw, &seen) != nil || seen.URL != digest(ref.URL) {
 		return lookResult{}
+	}
+	return seen
+}
+
+// recallAt is recall with a last check that hasn't come yet taken as none.
+func (m *Manager) recallAt(ref domain.SourceRef, now time.Time) lookResult {
+	seen := m.recall(ref)
+	if seen.CheckedAt.After(now) {
+		seen.CheckedAt = time.Time{}
 	}
 	return seen
 }

@@ -111,11 +111,8 @@ func hookCommand(t *testing.T, folder string) string {
 // some project folder.
 func (e *env) runHook(command string) {
 	e.t.Helper()
-	cmd := exec.Command("sh", "-c", command)
-	cmd.Dir = e.t.TempDir()
-	cmd.Env = []string{"HOME=" + e.home, "PATH=/usr/bin:/bin"}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		e.t.Fatalf("installed hook command %q does not run: %v\n%s", command, err, out)
+	if code, out := e.startHook(command, ""); code != 0 {
+		e.t.Fatalf("installed hook command %q ends with %d\n%s", command, code, out)
 	}
 }
 

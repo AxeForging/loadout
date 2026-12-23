@@ -308,7 +308,7 @@ func (m *Manager) plan(ctx context.Context, ref domain.SourceRef, rev, label str
 		return nil, err
 	}
 	if plan.Target == nil && len(only) == 0 {
-		m.remember(plan)
+		m.remember(plan, "")
 	}
 	return plan, nil
 }
