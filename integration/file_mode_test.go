@@ -20,6 +20,7 @@ func modeOf(t *testing.T, path string) fs.FileMode {
 }
 
 func TestSync_FilesKeepThePermissionsTheyHave(t *testing.T) {
+	t.Parallel()
 	script := storeArtifact{"h", "hook", "hooks/h", map[string]string{
 		"hook.yaml": "event: stop\nscript: run.sh\n", "run.sh": "#!/bin/sh\necho v2\n",
 	}}
@@ -48,7 +49,7 @@ func TestSync_FilesKeepThePermissionsTheyHave(t *testing.T) {
 			if err := os.Chmod(file, c.have); err != nil {
 				t.Fatal(err)
 			}
-			e.mustRun("sync", "--yes", "--force")
+			e.mustAllow("sync", "--yes", "--force")
 			if mustRead(t, file) == c.before {
 				t.Fatal("sync did not write the file, so this proves nothing")
 			}
@@ -90,7 +91,7 @@ func TestRm_FilesKeepThePermissionsTheyHave(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	e.mustRun("sync", "--yes")
+	e.mustAllow("sync", "--yes")
 	e.mustRun("rm", "m", "i", "--yes")
 	for _, f := range private {
 		if s := mustRead(t, f); strings.Contains(s, "m-server") || strings.Contains(s, "TEXT") {
@@ -108,7 +109,7 @@ func TestSync_NewFilesThatHoldSettingsArePrivate(t *testing.T) {
 	// Two artifacts per file: the second write must not open it up again.
 	e.addToStore(mcp("m1"), mcp("m2"), settings("s1", "model: opus\n"), settings("s2", "theme: dark\n"),
 		instruction("i", "TEXT"), hook("h"))
-	e.mustRun("sync", "--yes")
+	e.mustAllow("sync", "--yes")
 	for file, want := range map[string]fs.FileMode{
 		e.home + "/.claude.json":          0o600,
 		e.claude("settings.json"):         0o600,

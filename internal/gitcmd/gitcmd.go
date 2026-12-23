@@ -11,13 +11,21 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
+
+	"github.com/AxeForging/loadout/internal/tempdir"
 )
 
-// settings hold whatever any config file says: no hooks and no file monitor.
+// settings hold whatever any config file says: no hooks, no file monitor and no
+// download of submodules.
 // A hooks folder set for all repositories can be a relative one, and then it
 // is the downloaded repository that fills it.
-var settings = []string{"--no-pager", "-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false"}
+var settings = []string{
+	"--no-pager", "-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false",
+	"-c", "submodule.recurse=false", "-c", "fetch.recurseSubmodules=false",
+}
 
 // EmptyFolder makes a folder to start a program in that must not see the one
 // the person stands in; remove deletes it. It is private and has a full path.
@@ -33,8 +41,7 @@ func EmptyFolder() (dir string, remove func(), err error) {
 			return "", func() {}, err
 		}
 	}
-	dir, err = os.MkdirTemp(base, "loadout-run-")
-	return dir, func() { _ = os.RemoveAll(dir) }, err
+	return tempdir.Make(base, "loadout-run-")
 }
 
 // inRepository reports whether dir, or a folder above it, is one git would
@@ -77,6 +84,57 @@ func In(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	return run(ctx, dir, []string{"GIT_CEILING_DIRECTORIES=" + filepath.Dir(dir)}, args)
 }
 
+// WriteTree writes the files of a commit of the repository at dir into the
+// empty folder tree, with an index file of its own: the repository's files and
+// index stay as they are. options are further git settings, as -c takes them.
+func WriteTree(ctx context.Context, dir, commit, tree, index string, options ...string) error {
+	var args []string
+	for _, o := range options {
+		args = append(args, "-c", o)
+	}
+	args = append(args, "--git-dir="+filepath.Join(dir, ".git"), "--work-tree="+tree, "read-tree", "--reset", "-u", commit)
+	_, err := run(ctx, tree, []string{"GIT_INDEX_FILE=" + index}, args)
+	return err
+}
+
+// NoFilters switches off every content filter the person's git config names
+// (LFS above all): a source's .gitattributes picks which of them runs.
+func NoFilters(ctx context.Context, dir string) []string {
+	raw, err := In(ctx, dir, "config", "--name-only", "--get-regexp", `^filter\..*\.(smudge|clean|process|required)$`)
+	if err != nil { // git's answer when there are none
+		return nil
+	}
+	var out []string
+	for _, key := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		value := ""
+		if strings.HasSuffix(key, ".required") {
+			value = "false"
+		}
+		out = append(out, key+"="+value)
+	}
+	return out
+}
+
+// WithIndex is In with another index file than the repository's own.
+func WithIndex(ctx context.Context, dir, index string, args ...string) ([]byte, error) {
+	return run(ctx, dir, []string{"GIT_INDEX_FILE=" + index}, args)
+}
+
+// AsStranger is Anywhere without anything that says who the person is: no git
+// settings, sign-in helpers, stored passwords or prompts.
+func AsStranger(ctx context.Context, args ...string) ([]byte, error) {
+	dir, remove, err := EmptyFolder()
+	if err != nil {
+		return nil, err
+	}
+	defer remove()
+	return run(ctx, dir, []string{
+		"HOME=" + dir, "USERPROFILE=" + dir, "XDG_CONFIG_HOME=" + dir, "NETRC=" + filepath.Join(dir, "none"),
+		"GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_SYSTEM=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_ASKPASS=", "SSH_ASKPASS=", "SSH_AUTH_SOCK=",
+	}, append([]string{"-c", "credential.helper="}, args...))
+}
+
 // OriginOf reads the origin address of the project dir is in. It is the only
 // question asked of a repository that isn't loadout's.
 func OriginOf(ctx context.Context, dir string) (string, error) {
@@ -95,6 +153,7 @@ func OriginOf(ctx context.Context, dir string) (string, error) {
 func run(ctx context.Context, dir string, env, args []string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", append(settings[:len(settings):len(settings)], args...)...)
 	cmd.Dir = dir
+	cmd.WaitDelay = 2 * time.Second // a helper left behind by a stopped git can't hold us
 	var out, errBuf bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errBuf
@@ -104,4 +163,10 @@ func run(ctx context.Context, dir string, env, args []string) ([]byte, error) {
 		return nil, fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(errBuf.String()))
 	}
 	return out.Bytes(), nil
+}
+
+// Said reports whether git's error has one of these lower-case texts in it.
+func Said(err error, texts ...string) bool {
+	msg := strings.ToLower(err.Error())
+	return slices.ContainsFunc(texts, func(t string) bool { return strings.Contains(msg, t) })
 }

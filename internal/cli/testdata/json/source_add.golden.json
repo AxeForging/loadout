@@ -1,0 +1,45 @@
+{
+  "source": "team",
+  "url": "https://github.com/acme/skills.git",
+  "ref": "main",
+  "subdir": "",
+  "pinned": "1111111111111111111111111111111111111111",
+  "added": [
+    "alpha"
+  ],
+  "skipped": [
+    "beta"
+  ],
+  "items": [],
+  "ambiguous": [],
+  "leftOut": [
+    {
+      "kind": "mcp",
+      "name": "github",
+      "reason": "not-taken",
+      "paths": [],
+      "problem": "",
+      "settings": [],
+      "review": [],
+      "needs": []
+    },
+    {
+      "kind": "skill",
+      "name": "beta",
+      "reason": "name-taken",
+      "paths": [],
+      "problem": "",
+      "settings": [],
+      "review": [],
+      "needs": []
+    }
+  ],
+  "review": [
+    {
+      "artifact": "alpha",
+      "kind": "skill",
+      "does": "allows",
+      "what": "allowed-tools: Bash"
+    }
+  ]
+}

@@ -72,6 +72,12 @@ func (e *Engine) loadState() (state, error) {
 		Artifacts: map[string]map[string]map[string]string{},
 		elsewhere: map[string]map[string]map[string]string{},
 		folders:   map[string]agentFolder{},
+		Yes:       raw.Yes,
+		Choices:   raw.Choices,
+		Made:      raw.Made,
+	}
+	if st.befores, err = e.readBefores(); err != nil {
+		return raw, err
 	}
 	if e.Registry != nil {
 		for _, ad := range e.Registry.All() {
@@ -100,7 +106,7 @@ func (e *Engine) loadState() (state, error) {
 
 // inFileForm is the inverse of loadState's split.
 func (s state) inFileForm() state {
-	out := state{Artifacts: map[string]map[string]map[string]string{}}
+	out := state{Artifacts: map[string]map[string]map[string]string{}, Yes: s.Yes, Choices: s.Choices, Made: s.Made}
 	for art, groups := range s.elsewhere {
 		for group, files := range groups {
 			addRecords(out.Artifacts, art, group, files)
@@ -122,6 +128,11 @@ func (s state) inFileForm() state {
 		}
 	}
 	return out
+}
+
+// group is the state file's name for an agent with the folder it uses now.
+func (s state) group(agent domain.AgentID) string {
+	return joinGroup(string(agent), s.folders[string(agent)].moved)
 }
 
 func addRecords(to map[string]map[string]map[string]string, art, group string, files map[string]string) {
@@ -248,5 +259,5 @@ func (e *Engine) changeState(change func(*state)) error {
 	if err := st.save(e.StatePath); err != nil {
 		return fmt.Errorf("save state: %w", err)
 	}
-	return nil
+	return e.forgetReplaced(st.inFileForm())
 }

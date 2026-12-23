@@ -17,6 +17,17 @@ type state struct {
 	// Artifacts: artifact ID → agent ID → target rel path → fragment hash.
 	// Holds the agent folders in use; see folders.go for the others.
 	Artifacts map[string]map[string]map[string]string `yaml:"artifacts"`
+	// Yes: artifact ID → agent, with its folder if moved → hash of the content
+	// the person said may run on this machine (see yes.go).
+	Yes map[string]map[string]string `yaml:"yes,omitempty"`
+	// Choices: agent, with its folder if moved → whose value counts where items
+	// disagree about a setting (see choices.go).
+	Choices map[string][]choice `yaml:"choices,omitempty"`
+	// Made are the folders loadout made for installs (see made.go).
+	Made []string `yaml:"made,omitempty"`
+	// befores is what settings items replaced, from a file of its own (see
+	// replaced.go).
+	befores allBefores
 	// elsewhere holds, by the same keys as the file, the records of agent
 	// folders that are not in use; save writes them back unchanged.
 	elsewhere map[string]map[string]map[string]string

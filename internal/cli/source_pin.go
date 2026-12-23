@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/AxeForging/loadout/internal/safetext"
+	"github.com/AxeForging/loadout/internal/source"
 	"github.com/urfave/cli/v3"
 )
 
@@ -46,7 +48,7 @@ func sourceVersionsCmd() *cli.Command {
 			for _, c := range v.Commits {
 				say("  %s %.10s  %.10s  %s\n", marker(c.Current), c.Commit, c.Date, c.Subject)
 			}
-			say("\nMove with 'loadout source pin %s <tag|commit|branch>' (* marks the pin).\n", name)
+			say("\n* marks the pin. Move it with:\n        loadout source pin %s <tag|commit|branch>\n", safetext.Word(name))
 			return nil
 		},
 	}
@@ -68,7 +70,7 @@ func sourcePinCmd() *cli.Command {
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "previous", Usage: "Go back to the pin before the last update or pin"},
 			&cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Apply without the interactive confirmation prompt (never discards local edits)"},
-			&cli.BoolFlag{Name: "force-discard", Usage: "Also apply conflicting skills, DISCARDING your local edits"},
+			&cli.BoolFlag{Name: "force-discard", Usage: "Also apply conflicting items, DISCARDING your local edits"},
 			dryRunFlag(),
 			&cli.BoolFlag{Name: "json", Usage: "With --dry-run: print the plan as a stable JSON document on stdout"},
 		},
@@ -78,29 +80,9 @@ func sourcePinCmd() *cli.Command {
 			if name == "" || (rev == "") == !previous || cmd.Args().Len() > 2 {
 				return fmt.Errorf("usage: loadout source pin <name> <revision> | loadout source pin <name> --previous")
 			}
-			opts, err := planOptionsFrom(cmd)
-			if err != nil {
-				return err
-			}
-			m, err := newSourceManager(cmd)
-			if err != nil {
-				return err
-			}
-			plan, err := m.PlanPin(ctx, name, rev, previous)
-			if err != nil {
-				return err
-			}
-			if opts.json {
-				return writeJSON(newPlanDoc(plan))
-			}
-			applied, err := reviewAndApply(m, plan, opts)
-			if err != nil {
-				return err
-			}
-			if applied && (plan.Changes() > 0 || (opts.force && len(plan.Conflicts) > 0)) {
-				say("\nStore updated. Run 'loadout sync' to roll the changes out to your agents.\n")
-			}
-			return nil
+			return runSourcePlan(cmd, func(m *source.Manager) (*source.UpdatePlan, error) {
+				return m.PlanPin(ctx, name, rev, previous)
+			})
 		},
 	}
 }
@@ -111,15 +93,7 @@ func sourceUnpinCmd() *cli.Command {
 		Name:      "unpin",
 		Usage:     "Stop holding a source (content unchanged); the next 'loadout update' follows its tracked ref again",
 		ArgsUsage: "<name>",
-		Action: func(ctx context.Context, cmd *cli.Command) error {
-			name := cmd.Args().First()
-			if name == "" {
-				return fmt.Errorf("usage: loadout source unpin <name>")
-			}
-			m, err := newSourceManager(cmd)
-			if err != nil {
-				return err
-			}
+		Action: withSource("loadout source unpin <name>", 1, func(ctx context.Context, cmd *cli.Command, m *source.Manager, name string) error {
 			var changed bool
 			if err := m.Store.Change(func() error {
 				var unpinErr error
@@ -134,6 +108,6 @@ func sourceUnpinCmd() *cli.Command {
 			}
 			say("Unpinned %q: content unchanged; 'loadout update' follows it again.\n", name)
 			return nil
-		},
+		}),
 	}
 }

@@ -133,6 +133,7 @@ func TestStore_GoesOnAfterAProgramWasKilledDuringAChange(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "git"), []byte("#!/bin/sh\necho $$ > '"+started+"'\nexec sleep 100\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	e.setenv("TMPDIR", dir) // nothing can clean up after a killed program
 	busy := e.command("", dir, "source", "add", "https://host.invalid/team.git")
 	if err := busy.Start(); err != nil {
 		t.Fatal(err)

@@ -19,9 +19,9 @@ var authFailures = []string{
 	"the requested url returned error: 403",
 }
 
-// isAuthFailure reports whether git's error output is an authentication
+// IsAuthFailure reports whether git's error output is an authentication
 // failure on the smart-http endpoint.
-func isAuthFailure(msg string) bool {
+func IsAuthFailure(msg string) bool {
 	l := strings.ToLower(msg)
 	for _, s := range authFailures {
 		if strings.Contains(l, s) {
@@ -59,7 +59,7 @@ func onPath(name string) bool {
 // withAuthHint appends authHint's line to a git error that is an
 // authentication failure for url; any other error is returned as it is.
 func withAuthHint(err error, url string) error {
-	if err == nil || !isAuthFailure(err.Error()) {
+	if err == nil || !IsAuthFailure(err.Error()) {
 		return err
 	}
 	hint := authHint(url, onPath)

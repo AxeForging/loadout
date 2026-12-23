@@ -8,6 +8,7 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
+import type { SourcesNews } from "../api";
 import { SyncDock } from "../components/SyncDock";
 
 // Renders one page inside a real router and query client, at `at`
@@ -46,4 +47,15 @@ export const overview = (pending: number) => ({
   conflicts: 0,
   states: {},
   broken: [],
+});
+
+// What the api remembers of the last check; nothing new unless told.
+export const news = (over: Partial<SourcesNews>): SourcesNews => ({
+  updates: 0,
+  new: 0,
+  unreachable: 0,
+  checkedAt: "2026-01-01T00:00:00Z",
+  due: false,
+  byItself: true,
+  ...over,
 });

@@ -90,8 +90,9 @@ func loadoutsCmd() *cli.Command {
 				Usage:     "Install a loadout's artifacts and remove whatever isn't in it (always asks before writing)",
 				ArgsUsage: "<name>",
 				Flags: []cli.Flag{
-					&cli.BoolFlag{Name: "dry-run", Usage: "Show the plan and exit without writing"},
-					&cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Apply without the interactive confirmation prompt"},
+					dryRunFlag(),
+					yesFlag(),
+					allowFlag(),
 					forceFlag(),
 				},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -170,7 +171,7 @@ func runLoadoutSwitch(ctx context.Context, cmd *cli.Command, eng *engine.Engine,
 	if len(validIDs) == 0 {
 		installPlan = &engine.Plan{}
 	} else {
-		installPlan, err = eng.Plan(ctx, engine.Filter{Artifacts: validIDs, Leaving: removeIDs})
+		installPlan, err = eng.Plan(ctx, engine.Filter{Artifacts: validIDs, Leaving: removeIDs, Whole: true})
 		if err != nil {
 			return err
 		}
@@ -188,15 +189,18 @@ func runLoadoutSwitch(ctx context.Context, cmd *cli.Command, eng *engine.Engine,
 	printBroken(installPlan)
 	printSkips(installPlan)
 	printChanges(installPlan)
-	printRemovals(removalPlan)
+	printRemovals(removalPlan, installPlan)
+	printClashes(installPlan)
 	printHeldBack(installPlan)
 
 	if len(installPlan.Changes()) == 0 && len(removalPlan.Items) == 0 {
 		if c := installPlan.Conflicts(); len(c) > 0 && !installPlan.OverwriteConflicts {
 			return nil
 		}
-		say("Already on loadout %q — nothing to do.\n", name)
-		return brokenError(installPlan)
+		if unreadError(removalPlan) == nil {
+			say("Already on loadout %q — nothing to do.\n", name)
+		}
+		return errors.Join(brokenError(installPlan), unreadError(removalPlan))
 	}
 	printReview(append(installPlan.Review(), removalPlan.Review(installPlan)...), installPlan.OverwriteConflicts)
 	if cmd.Bool("dry-run") {
@@ -204,7 +208,9 @@ func runLoadoutSwitch(ctx context.Context, cmd *cli.Command, eng *engine.Engine,
 		return nil
 	}
 
-	installed, removed, err := eng.ApplySwitch(ctx, installPlan, removalPlan, confirmSwitch(cmd, installPlan, removalPlan))
+	installed, removed, err := eng.ApplySwitch(ctx, installPlan, removalPlan, func(p *engine.Plan, rp *engine.RemovalPlan) bool {
+		return answers(cmd, p, rp)
+	})
 	if errors.Is(err, engine.ErrNotConfirmed) {
 		say("Aborted — nothing written.\n")
 		return nil
@@ -218,5 +224,5 @@ func runLoadoutSwitch(ctx context.Context, cmd *cli.Command, eng *engine.Engine,
 		return err
 	}
 	say("Applied %d install change(s), %d removal change(s).\n", installed, removed)
-	return brokenError(installPlan)
+	return errors.Join(waitingError(cmd, installPlan, removalPlan), undecidedError(cmd, installPlan), brokenError(installPlan), unreadError(removalPlan))
 }

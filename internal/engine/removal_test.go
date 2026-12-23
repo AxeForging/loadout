@@ -286,7 +286,7 @@ func TestPlanRemoval_AgentNotDetected_SkipsButClearsState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := eng.Apply(context.Background(), plan, func(*Plan) bool { return true }); err != nil {
+	if _, err := eng.Apply(context.Background(), plan, yesToAll); err != nil {
 		t.Fatal(err)
 	}
 
@@ -334,7 +334,7 @@ func TestPlanRemoval_RejectsDeleteOutsideOwnedPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := eng.Apply(context.Background(), plan, func(*Plan) bool { return true }); err != nil {
+	if _, err := eng.Apply(context.Background(), plan, yesToAll); err != nil {
 		t.Fatal(err)
 	}
 

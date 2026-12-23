@@ -56,7 +56,7 @@ func (env *testEnv) applyAll(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Plan() error = %v", err)
 	}
-	if _, err := env.eng.Apply(context.Background(), plan, func(*Plan) bool { return true }); err != nil {
+	if _, err := env.eng.Apply(context.Background(), plan, yesToAll); err != nil {
 		t.Fatalf("Apply() error = %v", err)
 	}
 }
@@ -431,7 +431,7 @@ func TestApply_LeavesConflictingFileUntouchedByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := env.eng.Apply(context.Background(), plan, func(*Plan) bool { return true })
+	n, err := env.eng.Apply(context.Background(), plan, yesToAll)
 	if err != nil {
 		t.Fatalf("Apply() error = %v", err)
 	}
@@ -486,7 +486,7 @@ func TestApply_OverwritesConflictWhenForced(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan.OverwriteConflicts = true
-	n, err := env.eng.Apply(context.Background(), plan, func(*Plan) bool { return true })
+	n, err := env.eng.Apply(context.Background(), plan, yesToAll)
 	if err != nil {
 		t.Fatalf("Apply() error = %v", err)
 	}
@@ -544,4 +544,12 @@ func TestPlan_FilterLimitsArtifacts(t *testing.T) {
 	if len(changes) != 1 || changes[0].Artifact.ID != "one" {
 		t.Errorf("filter leaked: %v", changes)
 	}
+}
+
+// yesToAll confirms a plan, with the yes that what runs something needs.
+func yesToAll(p *Plan) bool {
+	for _, a := range p.Asks() {
+		p.Allow(a.Artifact.ID)
+	}
+	return true
 }

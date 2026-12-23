@@ -44,7 +44,7 @@ loadout is built in shippable milestones — every milestone leaves `main` relea
 - ✅ `loadout source add|list|remove <url>` — track skills from external git repos
 - ✅ `sources.lock.yaml` committed in the store: url, ref, pinned commit, subdir — reproducible and shareable
 - ✅ `loadout check` — non-intrusive update check (`git ls-remote`, no clone); opt-in `updates.checkOnRun` with cached results and a single hint line, never auto-apply
-- ✅ `loadout update [source]` — fetch, show commit log + artifact diff, permission-gated apply; user-owned (origin `local`) artifacts are never overwritten, upstream-removed skills are kept and relabeled
+- ✅ `loadout update [source]` — fetch, show commit log + artifact diff, permission-gated apply; user-owned (origin `local`) artifacts are never overwritten, items the repo dropped are kept and marked `dropped-by:<source>`
 - ✅ Design change vs. the original plan: git operations shell out to the **system git** instead of go-git — private repos authenticate through the user's existing SSH agent / credential helpers, so the keyring secrets package became unnecessary
 - ⏳ `skillsStrategy: shared-agents-dir` — install skills once into `~/.agents/skills/` for agents that read it (Cursor, Gemini CLI) — moved to M4
 
@@ -96,6 +96,12 @@ loadout is built in shippable milestones — every milestone leaves `main` relea
 - ✅ Full-matrix e2e: the complete wizard kit + a hook synced across all five fake agent homes ends fully in-sync with a clean `doctor`; deleting an installed file by hand is detected and `sync` restores it
 - ✅ `doctor` completeness: new vanished-install check (recorded installs missing from disk) alongside store validation, agent detection, managed-block balance and orphaned-state reporting
 - ✅ Docs: EXAMPLES.md linked from the README; README current-release line kept honest
+
+## Team kit (next release)
+
+- ✅ One item at a time: `source add --only|--none`, `source import`, `source undo`, `source keep-back`
+- ✅ Every kind: commands, instructions, settings one by one, hooks and MCP servers, each shown before it can run
+- ✅ `loadout share <url> <item...>`: put items into a git repo others follow
 
 ## Open questions / parked
 

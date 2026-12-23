@@ -98,11 +98,15 @@ func (e *Engine) carryOut(trigger string, targets []snapTarget, write func() err
 	if err != nil {
 		return err
 	}
+	missing := missingFolders(targets)
 	if err := write(); err != nil {
 		return err
 	}
 	before.keepResult()
-	return e.changeState(record)
+	return e.changeState(func(st *state) {
+		record(st)
+		st.noteFolders(targets, missing)
+	})
 }
 
 func each(items []Item, do func(Item) error) error {

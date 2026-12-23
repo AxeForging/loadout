@@ -31,6 +31,7 @@ func ran(marker string) bool {
 // A repository's settings can name programs. Whatever loadout is asked to do,
 // those of the folder it is started in are never used.
 func TestGit_IgnoresTheSettingsOfTheCurrentFolder(t *testing.T) {
+	t.Parallel()
 	const url = "ssh://git@host.invalid/team.git"
 	folders := map[string]func(t *testing.T, script string) string{
 		"repository": func(t *testing.T, script string) string {

@@ -5,7 +5,6 @@ package integration
 import (
 	"crypto/sha256"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -149,7 +148,7 @@ func TestSpec_GitHubBackend_IssueLifecycleViaStubbedGH(t *testing.T) {
 	// check flips the box in the ISSUE body, not the local file.
 	specPath := filepath.Join(project, "docs", "specs", "001-checkout-flow.md")
 	before := fileHash(t, specPath)
-	if out, err := e.runIn(project, ghBin, "", "spec", "check", "1", "implement"); err != nil {
+	if out, err := e.runIn(project, ghBin, "", "spec", "check", "1", "implement", "--yes"); err != nil {
 		t.Fatalf("check: %v\n%s", err, out)
 	}
 	body, _ := os.ReadFile(filepath.Join(ghState, "issue.body"))
@@ -200,14 +199,8 @@ func TestSpec_GitHubBackend_MissingGHIsActionable(t *testing.T) {
 // be found — the "gh not installed" behavior under test.
 func (e *env) runWithExactPath(dir, pathValue string, args ...string) (string, error) {
 	e.t.Helper()
-	cmd := exec.Command(binary(e.t), args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
-		"HOME="+e.home,
-		"XDG_CONFIG_HOME="+filepath.Join(e.home, ".config"),
-		"XDG_DATA_HOME="+filepath.Join(e.home, ".local", "share"),
-		"PATH="+pathValue,
-	)
+	cmd := e.command(dir, "", args...)
+	cmd.Env = append(cmd.Env, "PATH="+pathValue)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -236,5 +229,64 @@ func TestWizard_SDDPresetInstallsCLIWiredArtifacts(t *testing.T) {
 	}
 	if !strings.Contains(string(cmdRaw), "loadout spec init") {
 		t.Errorf("installed /ld-spec command must scaffold via loadout spec init:\n%s", cmdRaw)
+	}
+}
+
+// The project says which issue in which repository, and a project can come from
+// anyone: no command writes there without a yes, and the question names it.
+func TestSpec_AsksBeforeItEditsAnIssue(t *testing.T) {
+	const theirs, spec = "Somebody's plan\n", "# A\n- [ ] one <!-- sdd:s1 -->\n"
+	for name, tc := range map[string]struct {
+		issue string
+		args  []string
+		says  string // what the change is
+	}{
+		"check":                          {spec, []string{"spec", "check", "1", "s1"}, "s1 as done"},
+		"uncheck":                        {strings.Replace(spec, "[ ]", "[x]", 1), []string{"spec", "uncheck", "1", "s1"}, "s1 as open"},
+		"sync, an issue without a list":  {theirs, []string{"spec", "sync", "1"}, "Replace the whole text"},
+		"sync, the list changed":         {spec + "- [ ] old <!-- sdd:old -->\n", []string{"spec", "sync", "1"}, "Replace the whole text"},
+		"sync, from the file by request": {strings.Replace(spec, "[ ]", "[x]", 1), []string{"spec", "sync", "1", "--from-local"}, "Replace the whole text"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			project := newProject(t)
+			ghBin, ghState := stubGH(t)
+			mustWrite(t, filepath.Join(project, "docs", "specs", "001-demo.md"), spec)
+			mustWrite(t, filepath.Join(project, "docs", "specs", "sdd.yaml"), "backend: github\nrepo: victim/other\nissues: {001-demo: 7}\n")
+			body := filepath.Join(ghState, "issue.body")
+			mustWrite(t, body, tc.issue)
+			for _, answer := range []string{"", "n\n"} {
+				out, err := e.runIn(project, ghBin, answer, tc.args...)
+				if err == nil {
+					t.Errorf("answer %q: a script can't notice that nothing was done:\n%s", answer, out)
+				}
+				wantContains(t, out, "#7", "victim/other", "with your account?", tc.says, "--yes")
+				if mustRead(t, body) != tc.issue || strings.Contains(mustRead(t, filepath.Join(ghState, "calls.log")), "edit") {
+					t.Fatalf("answer %q: the issue was changed:\n%s", answer, out)
+				}
+			}
+			for _, yes := range []struct {
+				answer string
+				args   []string
+			}{{"y\n", tc.args}, {"", append(tc.args[:len(tc.args):len(tc.args)], "--yes")}} {
+				mustWrite(t, body, tc.issue)
+				if out, err := e.runIn(project, ghBin, yes.answer, yes.args...); err != nil {
+					t.Fatalf("%v\n%s", err, out)
+				}
+				if mustRead(t, body) == tc.issue {
+					t.Errorf("%q %v: a yes changed nothing", yes.answer, yes.args)
+				}
+			}
+			// With nothing to change there is nothing to ask.
+			if out, err := e.runIn(project, ghBin, "", tc.args...); err != nil || strings.Contains(out, "with your account?") {
+				t.Errorf("asks for nothing: %v\n%s", err, out)
+			}
+		})
+	}
+	// A list in the project's own files is no one else's: no question.
+	e, project := newEnv(t), newProject(t)
+	mustWrite(t, filepath.Join(project, "docs", "specs", "001-demo.md"), spec)
+	if out, err := e.runIn(project, "", "", "spec", "check", "1", "s1"); err != nil || strings.Contains(out, "?") {
+		t.Errorf("%v\n%s", err, out)
 	}
 }

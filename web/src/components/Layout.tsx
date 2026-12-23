@@ -1,6 +1,8 @@
 import type { CSSProperties } from "react";
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { SyncDock } from "./SyncDock";
+import { useSourcesNews } from "../hooks/useSourcesNews";
+import type { SourcesNews } from "../api";
 
 const nav = [
   { to: "/", label: "Overview" },
@@ -17,6 +19,26 @@ function activeIndex(pathname: string): number {
   if (pathname === "/") return 0;
   const i = nav.findIndex((n) => n.to !== "/" && pathname.startsWith(n.to));
   return i;
+}
+
+/** "Sources, 2 updates, 1 new", or nothing when there is no news. */
+function newsLabel(news: SourcesNews | undefined): string | undefined {
+  const parts = [];
+  if (news?.updates) parts.push(`${news.updates} ${news.updates === 1 ? "update" : "updates"}`);
+  if (news?.new) parts.push(`${news.new} new`);
+  return parts.length > 0 ? ["Sources", ...parts].join(", ") : undefined;
+}
+
+// A filled count for updates to what you have; only new things get a word.
+function NewsSign({ news }: { news: SourcesNews }) {
+  if (news.updates > 0) {
+    return (
+      <span className="tnum rounded bg-ember px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-axe-accent-contrast">
+        {news.updates > 99 ? "99+" : news.updates}
+      </span>
+    );
+  }
+  return <span className="font-mono text-[10px] leading-none text-ink-dim">new</span>;
 }
 
 // The AxeForge mark (branding kit logo.svg, inlined so the blades follow
@@ -45,6 +67,8 @@ function Mark() {
 export function Layout() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const idx = activeIndex(pathname);
+  const news = useSourcesNews();
+  const sourcesLabel = newsLabel(news);
 
   return (
     <div className="technical-grid flex min-h-screen flex-col">
@@ -77,6 +101,7 @@ export function Layout() {
                   key={item.to}
                   to={item.to}
                   aria-current={on ? "page" : undefined}
+                  aria-label={item.to === "/sources" ? sourcesLabel : undefined}
                   className={`group relative flex min-h-12 items-center gap-2 whitespace-nowrap px-1 py-2 text-sm transition-colors sm:min-h-0 sm:px-3 ${
                     on ? "text-ink" : "text-ink-dim hover:text-ink"
                   }`}
@@ -89,6 +114,7 @@ export function Layout() {
                     {String(i + 1).padStart(2, "0")}
                   </span>
                   <span className={on ? "font-medium" : ""}>{item.label}</span>
+                  {item.to === "/sources" && news && sourcesLabel ? <NewsSign news={news} /> : null}
                   <span
                     aria-hidden
                     className={`absolute inset-x-1 bottom-1 h-[2px] origin-left bg-ember transition-transform duration-300 sm:inset-x-3 sm:bottom-0 ${

@@ -77,9 +77,11 @@ func Overview(ctx context.Context, cmd *cli.Command) error {
 	say("\n")
 	if changes > 0 {
 		say("Next: %d pending change(s) — 'loadout diff' to inspect, 'loadout sync' to apply (asks first).\n", changes)
+	} else if n := len(plan.Undecided()); n > 0 {
+		say("Next: %d setting(s) need a choice, items in your store disagree: 'loadout status' names them.\n", n)
 	} else if len(plan.Broken) == 0 {
 		say("Everything in sync. 'loadout status' for the full matrix, 'loadout tui' for the dashboard.\n")
 	}
-	maybeUpdateHint(ctx, cmd)
+	printNews(ctx, cmd)
 	return nil
 }

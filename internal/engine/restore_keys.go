@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -9,8 +8,8 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/store"
-	"github.com/tidwall/sjson"
 )
 
 // Agents keep writing to the JSON files they share with loadout: logins,
@@ -73,11 +72,11 @@ func (s *Snapshot) restored(en SnapshotEntry) (content []byte, kept []string, er
 			return now, []string{"the whole file"}, nil
 		}
 	}
-	return takeBack(now, "", nil, docs[0], docs[1], docs[2])
+	return takeBack(now, nil, docs[0], docs[1], docs[2])
 }
 
 // takeBack changes doc (now) back to then wherever it is still as after.
-func takeBack(doc []byte, at string, names []string, then, after, now map[string]any) ([]byte, []string, error) {
+func takeBack(doc []byte, names []string, then, after, now map[string]any) ([]byte, []string, error) {
 	var kept []string
 	for _, k := range keysOf(then, after) {
 		t, wasThen := then[k]
@@ -86,7 +85,7 @@ func takeBack(doc []byte, at string, names []string, then, after, now map[string
 		if wasThen == wasAfter && reflect.DeepEqual(t, a) || wasThen == isNow && reflect.DeepEqual(t, n) {
 			continue
 		}
-		sub, keys := joinPath(at, k), append(names[:len(names):len(names)], k)
+		keys := append(names[:len(names):len(names)], k)
 		inServers := keys[0] == serversKey
 		tMap, tIsMap := t.(map[string]any)
 		aMap, aIsMap := a.(map[string]any)
@@ -97,12 +96,12 @@ func takeBack(doc []byte, at string, names []string, then, after, now map[string
 		var err error
 		switch {
 		case wasAfter == isNow && reflect.DeepEqual(a, n):
-			if doc, err = setOrDelete(doc, sub, t, wasThen); err != nil {
+			if doc, err = setOrDelete(doc, keys, t, wasThen); err != nil {
 				return nil, nil, err
 			}
 		case (tIsMap || !wasThen) && aIsMap && nIsMap:
 			var more []string
-			if doc, more, err = takeBack(doc, sub, keys, tMap, aMap, nMap); err != nil {
+			if doc, more, err = takeBack(doc, keys, tMap, aMap, nMap); err != nil {
 				return nil, nil, err
 			}
 			kept = append(kept, more...)
@@ -118,25 +117,21 @@ func takeBack(doc []byte, at string, names []string, then, after, now map[string
 					out = append(out, v)
 				}
 			}
-			if doc, err = setOrDelete(doc, sub, out, wasThen || len(out) > 0); err != nil {
+			if doc, err = setOrDelete(doc, keys, out, wasThen || len(out) > 0); err != nil {
 				return nil, nil, err
 			}
 		default:
-			kept = append(kept, keyName(keys))
+			kept = append(kept, domain.KeyName(keys))
 		}
 	}
 	return doc, kept, nil
 }
 
-func setOrDelete(doc []byte, at string, v any, keep bool) ([]byte, error) {
+func setOrDelete(doc []byte, at []string, v any, keep bool) ([]byte, error) {
 	if !keep {
-		return sjson.DeleteBytes(doc, at)
+		return deleteKey(doc, at)
 	}
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	return sjson.SetRawBytes(doc, at, raw)
+	return setKey(doc, at, v)
 }
 
 // writeRestored leaves the permissions of a file that exists as they are.

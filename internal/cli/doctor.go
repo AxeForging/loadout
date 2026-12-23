@@ -12,6 +12,7 @@ import (
 	"github.com/AxeForging/loadout/internal/engine"
 	"github.com/AxeForging/loadout/internal/lint"
 	"github.com/AxeForging/loadout/internal/review"
+	"github.com/AxeForging/loadout/internal/source"
 	"github.com/AxeForging/loadout/internal/store"
 	"github.com/urfave/cli/v3"
 )
@@ -44,6 +45,11 @@ func doctorCmd() *cli.Command {
 			for _, art := range s.Manifest.Artifacts {
 				if err := checkArtifact(s, art); err != nil {
 					fail("artifact %s: %v", art.ID, err)
+				}
+				if art.Kind == domain.KindMCP {
+					if missing := unsetNeeds(s, art); len(missing) > 0 {
+						note("MCP server %q needs %s, not set here", art.ID, strings.Join(missing, ", "))
+					}
 				}
 				if w := domain.ReservedNameWarning(art.Kind, art.ID); w != "" {
 					note("artifact %q: %s", art.ID, w)
@@ -126,9 +132,13 @@ func doctorCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
+			for _, f := range plan.BadFiles() {
+				fail("%s's file %s can't be read, so nothing is put into it: %s", f.Agent, f.Path, f.Reason)
+			}
 			for _, b := range plan.Broken {
 				for _, line := range activeLines(b) {
-					fail("%s %s can't be used, but is %s", b.Artifact.Kind, b.Artifact.ID, line)
+					fail("%s %s can't be used, but is %s", b.Artifact.Kind, b.Artifact.ID, line.text)
+					line.sayCommand()
 				}
 			}
 			vanished := 0
@@ -204,4 +214,17 @@ func checkArtifact(s storeReader, art domain.Artifact) error {
 // checkArtifact is trivially testable.
 type storeReader interface {
 	Content(a domain.Artifact) (domain.Content, error)
+}
+
+// unsetNeeds names the variables an MCP server is filled from that this
+// machine doesn't have.
+func unsetNeeds(s *store.Store, art domain.Artifact) []string {
+	needs, _ := (&source.Manager{Store: s}).Needs(art.ID) // checkArtifact names what can't be read
+	var out []string
+	for _, n := range needs {
+		if !n.Set {
+			out = append(out, n.Name)
+		}
+	}
+	return out
 }

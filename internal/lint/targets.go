@@ -122,6 +122,23 @@ func pathIDsOnCollision(ts []Target) {
 	}
 }
 
+// Unloadable says why an agent can't load a skill with this SKILL.md: no
+// header, one that can't be read, or no name or description in it. "" when it
+// can. Everything else lint finds doesn't stop one.
+func Unloadable(skillMD []byte) string {
+	p := parse(&Target{Kind: domain.KindSkill, Files: map[string][]byte{"SKILL.md": skillMD}})
+	checkFrontmatter(p, Config{}, Error)
+	checkFrontInvalid(p, Config{}, Error)
+	if len(p.findings) == 0 && (!p.hasName || strings.TrimSpace(p.name) == "") {
+		p.add("name-format", Error, 1, "frontmatter has no name")
+	}
+	checkDescMissing(p, Config{}, Error)
+	if len(p.findings) == 0 {
+		return ""
+	}
+	return p.findings[0].Message
+}
+
 // ValidateDraft lints a single SKILL.md (an AI draft about to become skill
 // name) with the default rules; any error finding rejects it.
 func ValidateDraft(name string, skillMD []byte) error {

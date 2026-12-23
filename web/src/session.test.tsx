@@ -3,7 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "./api";
 import { SignedIn } from "./components/SignedIn";
-import { key, takeKey } from "./session";
+import { key, refuseKey, takeKey } from "./session";
 
 const one = "0123456789abcdef0123456789abcdef";
 const two = one.split("").reverse().join("");
@@ -14,6 +14,7 @@ let answer: () => Response;
 
 beforeEach(() => {
   localStorage.clear();
+  refuseKey(key()); // what the last test left in this tab
   history.replaceState(null, "", "/");
   calls = [];
   answer = () => Response.json({});
@@ -73,9 +74,37 @@ describe("the key in the printed address", () => {
   it("is the newest one, also when another tab opened it", async () => {
     history.replaceState(null, "", `/#${one}`);
     takeKey();
+    await api.overview();
     localStorage.setItem("loadout-key", two);
     await api.overview();
-    expect(calls[0].headers.get("Authorization")).toBe(`Bearer ${two}`);
+    expect(calls.map((c) => c.headers.get("Authorization"))).toEqual([`Bearer ${one}`, `Bearer ${two}`]);
+  });
+
+  // Any website can open http://127.0.0.1:4600/# with 32 letters of its choice.
+  it("never puts a key that opens nothing in place of the one that works", async () => {
+    localStorage.setItem("loadout-key", one);
+    history.replaceState(null, "", `/#${"0".repeat(32)}`);
+    expect(takeKey()).toBe(true);
+    answer = () =>
+      calls.at(-1)?.headers.get("Authorization") === `Bearer ${one}` ? Response.json({}) : Response.json({ error: "not signed in" }, { status: 401 });
+    show();
+    expect(await screen.findByText("the store")).toBeInTheDocument();
+    expect(localStorage.getItem("loadout-key")).toBe(one);
+    calls = [];
+    await api.syncPlan();
+    expect(calls.map((c) => c.headers.get("Authorization"))).toEqual([`Bearer ${one}`]);
+  });
+
+  it("is kept for other tabs once it opened something, and tried only once when it doesn't", async () => {
+    history.replaceState(null, "", `/#${two}`);
+    takeKey();
+    expect(localStorage.getItem("loadout-key")).toBeNull();
+    await api.overview();
+    expect(localStorage.getItem("loadout-key")).toBe(two);
+    answer = () => Response.json({ error: "not signed in" }, { status: 401 });
+    calls = [];
+    await expect(api.overview()).rejects.toThrow("not signed in");
+    expect(calls).toHaveLength(1);
   });
 
   it("still works in a browser that gives the page no storage", () => {

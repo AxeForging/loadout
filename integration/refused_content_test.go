@@ -20,6 +20,7 @@ var alsoAPlugin = map[string]map[string]string{
 }
 
 func TestRefused_ASkillThatIsAlsoAPluginNeverGetsIn(t *testing.T) {
+	t.Parallel()
 	why := []string{"is also a plugin", "without anyone using the skill"}
 	for name, extra := range alsoAPlugin {
 		for how, enter := range entrances {
@@ -59,7 +60,7 @@ func TestRefused_ASkillThatIsAlsoAPluginNeverGetsIn(t *testing.T) {
 			}
 			// It leaves out only itself: said each time, and the rest goes on.
 			wantContains(t, e.mustRun("update", "--yes"), why...)
-			wantContains(t, e.mustRun("update", "--yes"), why...)
+			wantContains(t, e.mustRun("check"), why...)
 			if mustRead(t, e.store("loadout.yaml")) != before || exists(e.store("skills", "s")) {
 				t.Error("a refused source changed the store")
 			}
@@ -139,7 +140,7 @@ func TestWhatRuns_SaysWhichProtectionGoesAway(t *testing.T) {
 	e := newEnv(t)
 	e.mustRun("init")
 	e.addToStore(settings("team", "permissions: {deny: [WebFetch, 'Read(.env)']}\n"), storeArtifact{"guard", "hook", "hooks/guard", map[string]string{"hook.yaml": "event: pre-tool\nscript: run.sh\n", "run.sh": "#!/bin/sh\n"}})
-	e.mustRun("sync", "--yes")
+	e.mustAllow("sync", "--yes")
 	replaceIn(t, e.store("settings", "team", "claude-code.yaml"), ", 'Read(.env)'", "")
 	out := e.mustRun("sync", "--dry-run")
 	wantContains(t, out, "! removes settings team", "permissions.deny: Read(.env)")

@@ -25,7 +25,11 @@ var (
 
 	// textLineRe is one line of a known key and its text. An agent can't find
 	// another key in it, however it reads the line.
-	textLineRe = regexp.MustCompile(`^([A-Za-z_-]+):(?: +[^ {}&*!|>%@` + "`" + `].*| *)$`)
+	textLineRe = regexp.MustCompile(`^([A-Za-z_-]+):(?: +([^ {}&*!|>%@` + "`" + `].*)| *)$`)
+	// closedRe is a value that starts with a quote or bracket and ends with it.
+	// Behind the closing one some readers take another key, so there may be more
+	// of the same (a hint like [file] [other]), but no colon.
+	closedRe = regexp.MustCompile(`^(?:'(?:[^']|'')*'|"(?:[^"\\]|\\.)*"|\[[^\[\]:]*\](?:[^:]*\])?) *$`)
 
 	longKeyRe = regexp.MustCompile(`(?m)^[\s\p{Cf}]*\?(\s|$)`)
 	colonRe   = regexp.MustCompile(`:(?:[\s\p{Z}\p{Cf}]|$)`)
@@ -67,7 +71,7 @@ func header(document string) Facts {
 		out = append(out, facts...)
 	}
 	if unread != "" {
-		shown, _ := running(strings.TrimSpace(strings.ReplaceAll(unread, "\n\x00", "\n")))
+		shown, _ := running("", strings.TrimSpace(strings.ReplaceAll(unread, "\n\x00", "\n")))
 		out = append(out, Fact{does: Runs, label: "can't tell what this header starts: ", item: shown, sum: hash([]byte(unread))})
 	}
 	return out
@@ -133,7 +137,7 @@ func onlyText(head string) bool {
 			continue
 		}
 		m := textLineRe.FindStringSubmatch(line)
-		if m == nil || !prose[m[1]] && !quiet[m[1]] || m[1] == "metadata" || !visible(line) {
+		if m == nil || !prose[m[1]] && !quiet[m[1]] || m[1] == "metadata" || !visible(line) || m[2] != "" && strings.Contains(`'"[`, m[2][:1]) && !closedRe.MatchString(m[2]) {
 			return false
 		}
 	}

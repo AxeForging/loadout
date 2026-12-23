@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/AxeForging/loadout/internal/engine"
+	"github.com/AxeForging/loadout/internal/safetext"
+	"github.com/AxeForging/loadout/internal/source"
 	"github.com/urfave/cli/v3"
 )
 
@@ -16,7 +18,7 @@ func rmCmd() *cli.Command {
 		Usage:     "Remove artifacts: uninstall from every agent and delete from the store (always asks first)",
 		ArgsUsage: "<artifact>...",
 		Flags: []cli.Flag{
-			&cli.BoolFlag{Name: "dry-run", Usage: "Show the plan and exit without writing"},
+			dryRunFlag(),
 			&cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Apply without the interactive confirmation prompt"},
 			&cli.BoolFlag{Name: "force", Usage: "Also remove targets whose content changed since loadout installed them (a snapshot is taken first)"},
 			&cli.BoolFlag{Name: "keep-store", Usage: "Only uninstall from agent homes; keep the artifact in the store"},
@@ -83,7 +85,7 @@ func runRemove(ctx context.Context, cmd *cli.Command, eng *engine.Engine, ids []
 			break
 		}
 	}
-	printRemovals(rp)
+	printRemovals(rp, nil)
 	for _, sk := range rp.Skips {
 		say("  ~ %s skipped: %s\n", sk.Agent, sk.Reason)
 	}
@@ -92,13 +94,34 @@ func runRemove(ctx context.Context, cmd *cli.Command, eng *engine.Engine, ids []
 			say("  delete store: %s\n", sf.RelPath)
 		}
 	}
+	held := map[string]bool{} // stays in the store, so rm can be run again
+	for _, w := range rp.Warnings {
+		if w.Path != "" {
+			held[w.Artifact] = true // its values are still in that file
+		}
+	}
 	for _, id := range ids {
-		if art, found := s.Artifact(id); found && strings.HasPrefix(art.Origin, "source:") {
+		if art, found := s.Artifact(id); found && !keepStore && !held[id] && strings.HasPrefix(art.Origin, "source:") {
 			name := strings.TrimPrefix(art.Origin, "source:")
-			say("  ! %s came from source %q — the next 'loadout update' will re-add it; 'loadout source remove %s' drops the whole source\n", id, name, name)
+			m, err := newSourceManager(cmd)
+			if err != nil {
+				return err
+			}
+			away, err := m.StaysAway(art)
+			if err != nil {
+				return err
+			}
+			if away {
+				say("  %s came from source %q: updates leave it out from now on. To take it again:\n        loadout source import %s %s\n", id, name, safetext.Word(name), source.ItemWord(art.Kind, art.UpstreamName()))
+				continue
+			}
+			say("  ! %s came from source %q — the next 'loadout update' will re-add it. To drop the whole source:\n        loadout source remove %s\n", id, name, safetext.Word(name))
 		}
 	}
 
+	if err := unreadError(rp); err != nil && len(rp.Items) == 0 && len(rp.StoreFiles) == 0 {
+		return err
+	}
 	if len(rp.Items) == 0 && len(rp.StoreFiles) == 0 && len(rp.ClearState) == 0 {
 		say("Nothing to remove.\n")
 		return nil
@@ -122,7 +145,6 @@ func runRemove(ctx context.Context, cmd *cli.Command, eng *engine.Engine, ids []
 	}
 
 	printHeld(rp.Held)
-	held := map[string]bool{}
 	for _, h := range rp.Held {
 		held[h.Item.Artifact.ID] = true
 	}
@@ -131,10 +153,10 @@ func runRemove(ctx context.Context, cmd *cli.Command, eng *engine.Engine, ids []
 	if !keepStore {
 		for _, id := range ids {
 			if _, found := s.Artifact(id); !found || held[id] {
-				continue // held back: stays in the store so rm can be run again
+				continue
 			}
 			if err := s.RemoveArtifact(id); err != nil {
-				return fmt.Errorf("store entry for %q: %w (agent homes already cleaned — re-run 'loadout rm %s' to retry)", id, err, id)
+				return fmt.Errorf("store entry for %q: %w (agent homes already cleaned). To retry:\n  loadout rm %s", id, err, safetext.Word(id))
 			}
 			storeRemoved++
 		}
@@ -145,7 +167,7 @@ func runRemove(ctx context.Context, cmd *cli.Command, eng *engine.Engine, ids []
 		say("%d warning(s) above — those targets were left in place.\n", len(rp.Warnings))
 	}
 	say("Next: 'loadout status' to verify — 'loadout restore' can undo this.\n")
-	return nil
+	return unreadError(rp)
 }
 
 // confirmRemoval prompts on stdin unless --yes was passed. CLI side of

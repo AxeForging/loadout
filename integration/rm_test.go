@@ -21,7 +21,7 @@ func TestRm_FullRemovalCleansAgentHomesAndStore(t *testing.T) {
 	e.mustRun("init")
 	e.mustRun("new", "skill", "demo")
 	e.mustRun("new", "hook", "lint")
-	e.mustRun("sync", "--yes")
+	e.mustAllow("sync", "--yes")
 
 	if raw, err := os.ReadFile(e.claude("settings.json")); err != nil || !strings.Contains(string(raw), "loadout-lint") {
 		t.Fatalf("precondition: hook entry should be merged into settings.json, got %q (%v)", raw, err)

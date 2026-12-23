@@ -123,6 +123,14 @@ type Item struct {
 	// only count when the artifact was installed before. Names only: the
 	// values can be secrets.
 	ChangedKeys []string
+	// Notes are things to know before saying yes to this item.
+	Notes []string
+	// replaces is what of the person's writing this item takes the place of,
+	// and back what the file's keys had before loadout, for what goes.
+	replaces, back befores
+	// stay is the record of values that are left as they are, because it isn't
+	// said whose they should be (see choices.go).
+	stay map[string]any
 	// keys is the install record of this item's part of a JSON file once it
 	// is written, kept what stays recorded when it is held back, and gone what
 	// writing it (or, for a removal, removing it) takes out.
@@ -140,8 +148,6 @@ type Item struct {
 	// records are the install records a removal item clears, kept when the
 	// item is held back.
 	records map[string]string
-	// readAt is where what the artifact runs can be read in the store.
-	readAt string
 	// held is set when the target was left alone (see Plan.Held).
 	held bool
 	// keepState makes groupFragments record the previous StateHash instead
@@ -174,10 +180,45 @@ type Broken struct {
 	Artifact domain.Artifact
 	Reason   string
 	// Place is set when not the artifact but the file it goes to is the
-	// problem.
+	// problem. With Agent, that agent's file can't be read (see BadFiles).
 	Place string
+	Agent domain.AgentID
 	// Active are the copies agents still use.
 	Active []ActiveCopy
+}
+
+// Err is why the artifact was left out.
+func (b Broken) Err() error {
+	if b.Agent != "" {
+		return fmt.Errorf("%s can't be read and stays as it is: %s", b.Place, b.Reason)
+	}
+	return errors.New(b.Reason)
+}
+
+// BadFile is a file of an agent that can't be read, such as a settings file
+// with a syntax error. It stays as it is, and so does what is in it.
+type BadFile struct {
+	Agent     domain.AgentID
+	Path      string
+	Reason    string
+	Artifacts []domain.Artifact // left out for now
+}
+
+// BadFiles groups what a plan left out because of a file that can't be read.
+func (p *Plan) BadFiles() []BadFile {
+	var out []BadFile
+	for _, b := range p.Broken {
+		if b.Agent == "" {
+			continue
+		}
+		i := slices.IndexFunc(out, func(f BadFile) bool { return f.Agent == b.Agent && f.Path == b.Place })
+		if i < 0 {
+			i = len(out)
+			out = append(out, BadFile{Agent: b.Agent, Path: b.Place, Reason: b.Reason})
+		}
+		out[i].Artifacts = append(out[i].Artifacts, b.Artifact)
+	}
+	return out
 }
 
 type Plan struct {
@@ -194,13 +235,24 @@ type Plan struct {
 	// changed after the plan was made. OverwriteConflicts doesn't cover them:
 	// it was given for what the plan showed.
 	Held []Held
+	// Waiting is filled by Apply/ApplySwitch: what was left out because it
+	// runs something and got no yes of its own (see yes.go).
+	Waiting []Ask
+	// Clashes are the settings that items of the store disagree about.
+	Clashes   []Clash
+	used      map[int]bool // which of Filter.Use fit something
+	answered  bool         // one of them settles a clash
+	questions map[place]*question
+	allowed   map[string]bool
+	storeRoot string
+	contents  map[string]domain.Content // by artifact
 }
 
-// holdBack returns the changes that may be written and moves the ones that
-// changed since the plan was made to Held. Their install records stay as
-// they were.
+// holdBack returns the changes that may be written: what still needs a yes
+// goes to Waiting, what changed since the plan was made to Held. Their install
+// records stay as they were.
 func (p *Plan) holdBack() []Item {
-	ready, held := splitHeld(p.Changes())
+	ready, held := splitHeld(p.leaveOut())
 	p.Held = held
 	for _, h := range held {
 		for i := range p.Items {
@@ -284,6 +336,13 @@ type Filter struct {
 	// Leaving are artifacts the same run removes: their values in shared files
 	// are not in the way.
 	Leaving []string
+	// Whole: Artifacts is all there will be (a loadout), so an item that isn't
+	// in it or installed has no say in the settings.
+	Whole bool
+	// Use picks a value where there are several: "<item>" for every setting it
+	// disagrees about with another item, "<setting>=<item>" for one setting,
+	// and then also over the person's own value.
+	Use []string
 }
 
 func (f Filter) wantsAgent(id domain.AgentID) bool {
@@ -328,17 +387,17 @@ func (e *Engine) Plan(ctx context.Context, f Filter) (*Plan, error) {
 		err     error
 	}
 	contents := map[[2]string]result{}
-	p := &Plan{}
+	p := &Plan{used: map[int]bool{}, storeRoot: e.Store.Root, contents: map[string]domain.Content{}}
 	// pending threads the evolving desired content through plan items that
 	// merge into the same file (e.g. several instruction blocks in one
 	// CLAUDE.md), so later items build on earlier ones instead of clobbering
 	// them at apply time.
 	pending := map[string][]byte{}
 	broken := map[string]bool{}
-	leaveOut := func(art domain.Artifact, err error, place string) {
+	leaveOut := func(art domain.Artifact, err error, place string, agent domain.AgentID) {
 		if key := string(art.Kind) + "/" + art.ID + "/" + place; !broken[key] {
 			broken[key] = true
-			p.Broken = append(p.Broken, Broken{Artifact: art, Reason: err.Error(), Place: place})
+			p.Broken = append(p.Broken, Broken{Artifact: art, Reason: err.Error(), Place: place, Agent: agent})
 		}
 	}
 
@@ -356,14 +415,7 @@ func (e *Engine) Plan(ctx context.Context, f Filter) (*Plan, error) {
 			continue
 		}
 
-		for _, art := range e.Store.Manifest.Artifacts {
-			if !f.wantsArtifact(art.ID) || !e.Store.Manifest.Targeted(art, ad.ID()) {
-				continue
-			}
-			if !ad.Supports(art.Kind) {
-				p.NotApplicable = append(p.NotApplicable, NotApplicable{Agent: ad.ID(), Artifact: art.ID})
-				continue
-			}
+		read := func(art domain.Artifact) (domain.Content, error) {
 			at := [2]string{art.ID, art.Path}
 			got, ok := contents[at]
 			if !ok {
@@ -372,43 +424,92 @@ func (e *Engine) Plan(ctx context.Context, f Filter) (*Plan, error) {
 				}
 				contents[at] = got
 			}
-			if got.err != nil {
-				leaveOut(art, got.err, "")
+			return got.content, got.err
+		}
+		p.findClashes(ad, e.settingsItems(ad, read, st, f), st, f)
+
+		for _, art := range e.Store.Manifest.Artifacts {
+			if !f.wantsArtifact(art.ID) || !e.Store.Manifest.Targeted(art, ad.ID()) {
 				continue
 			}
-			targets, err := ad.Render(art, got.content)
+			if !ad.Supports(art.Kind) {
+				p.NotApplicable = append(p.NotApplicable, NotApplicable{Agent: ad.ID(), Artifact: art.ID})
+				continue
+			}
+			content, err := read(art)
 			if err != nil {
-				leaveOut(art, fmt.Errorf("render %s for %s: %w", art.ID, ad.ID(), err), "")
+				leaveOut(art, err, "", "")
 				continue
 			}
-			readAt := review.Place(art, got.content, filepath.Join(e.Store.Root, filepath.FromSlash(art.Path)))
+			targets, err := ad.Render(art, content)
+			if err != nil {
+				leaveOut(art, fmt.Errorf("render %s for %s: %w", art.ID, ad.ID(), err), "", "")
+				continue
+			}
+			first := len(p.Items)
 			for _, tf := range targets {
 				if tf.Root == adapter.RootProject && e.ProjectRoot == "" {
 					p.NotApplicable = append(p.NotApplicable, NotApplicable{Agent: ad.ID(), Artifact: art.ID})
 					continue
 				}
-				if abs, err := e.targetPath(tf, det.Home); err == nil {
+				abs, err := e.targetPath(tf, det.Home)
+				if err == nil {
 					if err := store.CheckFile(projectOf(tf.Root, abs, tf.RelPath), abs); err != nil {
-						leaveOut(art, err, abs)
+						leaveOut(art, err, abs, "")
 						continue
 					}
 				}
 				item, err := e.buildItem(ad.ID(), det.Home, art, tf, st, pending)
-				item.readAt = readAt
 				if err == nil && tf.Merge == adapter.MergeJSON {
 					var items []Item
-					items, err = e.splitItem(ad, item, st, f, pending)
+					items, err = e.splitItem(ad, item, st, f, p, pending)
 					p.Items = append(p.Items, items...)
 				} else if err == nil {
 					p.Items = append(p.Items, item)
 				}
 				if err != nil {
-					return nil, err
+					// Whatever is in the file stays, and half of an artifact is no
+					// use: a hook's script that nothing starts.
+					if cause := errors.Unwrap(err); cause != nil {
+						err = cause // without the item's name: the file is the problem
+					}
+					leaveOut(art, err, abs, ad.ID())
+					p.Items = p.Items[:first]
+					break
 				}
+			}
+			p.noteQuestion(p.Items[first:], content, st)
+		}
+	}
+	if err := e.findActive(ctx, p, f); err != nil {
+		return p, err
+	}
+	return p, p.unusedChoice(f)
+}
+
+// settingsItems reads what every settings item wants on an agent, also those
+// a run isn't about: they have a say in whose value counts.
+func (e *Engine) settingsItems(ad adapter.Adapter, read func(domain.Artifact) (domain.Content, error), st state, f Filter) []settingsItem {
+	var out []settingsItem
+	for _, art := range e.Store.Manifest.Artifacts {
+		if art.Kind != domain.KindSettings || !ad.Supports(art.Kind) || !e.Store.Manifest.Targeted(art, ad.ID()) {
+			continue
+		}
+		content, err := read(art)
+		if err != nil {
+			continue // the plan names it as broken
+		}
+		targets, _ := ad.Render(art, content)
+		for _, tf := range targets {
+			var want map[string]any
+			if tf.Merge == adapter.MergeJSON && json.Unmarshal(tf.Content, &want) == nil {
+				it := settingsItem{art: art, file: e.stateKey(tf.Root, tf.RelPath), want: want}
+				it.inPlay = !f.Whole || f.wantsArtifact(art.ID) || st.get(art.ID, string(ad.ID()), it.file) != "" && !slices.Contains(f.Leaving, art.ID)
+				out = append(out, it)
 			}
 		}
 	}
-	return p, e.findActive(ctx, p, f)
+	return out
 }
 
 // resolveBase returns the directory a target's RelPath joins against, per
@@ -533,7 +634,7 @@ func (it *Item) compute() (err error) {
 func (it Item) merge(current []byte) ([]byte, error) {
 	out, err := merged(it.Merge, current, it.Fragment)
 	if err == nil && len(it.gone) > 0 {
-		out, _, _, err = jsonRemove(out, it.gone, removeValues)
+		out, _, _, err = jsonRemove(out, it.gone, removeValues, it.back)
 	}
 	return out, err
 }
@@ -550,7 +651,7 @@ func (it Item) about() map[string]any {
 // on disk now. The first item is what follows the store. What the person
 // edited, and what was set before loadout came, are items of their own, held
 // back like an edited or unknown file is.
-func (e *Engine) splitItem(ad adapter.Adapter, it Item, st state, f Filter, pending map[string][]byte) ([]Item, error) {
+func (e *Engine) splitItem(ad adapter.Adapter, it Item, st state, f Filter, p *Plan, pending map[string][]byte) ([]Item, error) {
 	fail := func(err error) ([]Item, error) {
 		return nil, fmt.Errorf("%s (%s): %w", it.RelPath, it.Artifact.ID, err)
 	}
@@ -573,6 +674,13 @@ func (e *Engine) splitItem(ad adapter.Adapter, it Item, st state, f Filter, pend
 	if len(f.Leaving) > 0 {
 		s.leaving = e.otherKeys(st, ad, it.StateKey, func(id string) bool { return !leaving(id) })
 	}
+	skip, over := p.skips(it)
+	s.skip, s.take = skip, taken(f, it.Artifact.ID)
+	if len(over) > 0 {
+		s.leaving = append(s.leaving, e.otherKeys(st, ad, it.StateKey, func(id string) bool { return !over[id] })...)
+	}
+	everyone := e.otherKeys(st, ad, it.StateKey, func(string) bool { return false })
+	it.back = st.befores[st.group(it.Agent)][it.StateKey]
 	// A hook is one thing, under whichever event: when its entry was edited or
 	// taken out, the store's next version of it stays away.
 	hookEdited := it.Artifact.Kind == domain.KindHook && s.known && installed != nil &&
@@ -598,10 +706,13 @@ func (e *Engine) splitItem(ad adapter.Adapter, it Item, st state, f Filter, pend
 		}
 		it.keys = hashKeys(values, false)
 		it.Fragment, _ = json.Marshal(values)
+		if s.known || it.StateHash == "" {
+			it.noteBefore(values, everyone)
+		}
 		return it, it.compute()
 	}
 	main := it
-	main.gone = parts.gone
+	main.gone, main.stay = parts.gone, parts.stay
 	if main, err = part(main, parts.write); err != nil {
 		return nil, err
 	}
@@ -611,6 +722,7 @@ func (e *Engine) splitItem(ad adapter.Adapter, it Item, st state, f Filter, pend
 	if main.Op == OpUpdate {
 		main.ChangedKeys = changedNames(before, now, it.StateHash != "", nil)
 	}
+	main.Notes = append(main.Notes, it.back.lostSecrets(main.gone)...)
 	pending[it.AbsPath] = main.Desired
 	out := []Item{main}
 
@@ -666,14 +778,23 @@ func blockReason(it Item) (conflict, localEdit bool) {
 // callback sees the full plan; nil or false means nothing is written.
 func (e *Engine) Apply(ctx context.Context, p *Plan, confirm func(*Plan) bool) (int, error) {
 	changes := p.Changes()
-	if len(changes) == 0 {
+	if len(changes) == 0 && !p.answered {
 		return 0, nil
 	}
 	if confirm == nil || !confirm(p) {
 		return 0, ErrNotConfirmed
 	}
+	if len(changes) == 0 {
+		return 0, e.RememberChoices(p)
+	}
 	err := e.alone(func() error {
 		changes = p.holdBack()
+		if len(changes) == 0 && len(p.Held) == 0 {
+			return nil // everything still needs its own yes
+		}
+		if err := e.rememberReplaced(p); err != nil {
+			return err
+		}
 		write := func() error { return each(changes, writeChange) }
 		return e.carryOut("sync", itemSnapTargets(changes), write, p.record)
 	})
@@ -684,9 +805,11 @@ func (e *Engine) Apply(ctx context.Context, p *Plan, confirm func(*Plan) bool) (
 }
 
 func (p *Plan) record(st *state) {
+	p.recordYes(st)
 	for key, files := range groupFragments(p.stateItems()) {
 		st.setGroup(key.artifact, key.agent, files)
 	}
+	p.recordChoices(st)
 }
 
 // InstalledArtifactIDs returns the artifact IDs state.yaml currently has an
@@ -729,7 +852,7 @@ func groupFragments(items []Item) map[groupKey]map[string]string {
 			if it.keepState {
 				keys = it.kept
 			}
-			written[at] = joinRecords(written[at], keys)
+			written[at] = joinRecords(joinRecords(written[at], keys), it.stay)
 			groups[key][fileKey] = keysRecord(it.rendered, written[at])
 			continue
 		}
@@ -780,6 +903,13 @@ func (e *Engine) Status(ctx context.Context, f Filter) ([]StatusRow, *Plan, erro
 			agg[key] = s
 		} else if _, seen := agg[key]; !seen {
 			agg[key] = s
+		}
+	}
+	for _, c := range p.Undecided() {
+		for _, o := range c.Options {
+			if key := (groupKey{artifact: o.Item, agent: string(c.Agent)}); f.wantsArtifact(o.Item) {
+				agg[key] = domain.StateConflict
+			}
 		}
 	}
 	for _, na := range p.NotApplicable {

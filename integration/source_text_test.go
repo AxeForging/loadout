@@ -37,10 +37,7 @@ const (
 // Everything a source controls and loadout prints before asking: skill
 // folder names, tag names, commit subjects and file content.
 func TestSource_TextFromTheSourceCannotRedrawTheTerminal(t *testing.T) {
-	e := newEnv(t)
-	up := makeUpstream2(t)
-	e.mustRun("init")
-	e.mustRun("source", "add", up, "--name", "team")
+	e, up := following(t)
 
 	addSkillDir(t, up, "x/z"+eraseLine+"evil", "one")
 	addSkillDir(t, up, "y/z"+eraseLine+"evil", "two") // same name twice: named with its folders

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,6 +25,9 @@ type RemovalWarning struct {
 	Agent    domain.AgentID
 	RelPath  string
 	Reason   string
+	// Path is the full one of a file that can't be read now. What loadout put
+	// there is still noted, for a later run.
+	Path string
 }
 
 // StateKey identifies one artifact × agent state.yaml record.
@@ -82,6 +86,10 @@ type RemovalPlan struct {
 	// Held is filled by ApplySwitch/ApplyRemoval: targets left alone, with
 	// their install records, because they changed after the plan was made.
 	Held []Held
+	// Waiting is filled by ApplySwitch: what stays installed because it
+	// protects something and its removal got no yes of its own.
+	Waiting []Ask
+	allowed map[string]bool
 }
 
 // PlanRemoval computes what removing a set of previously-installed artifact
@@ -207,12 +215,21 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 					continue
 				}
 
+				// unreadable leaves what can't be read alone, and noted.
+				unreadable := func(at string, err error) {
+					rp.Warnings = append(rp.Warnings, RemovalWarning{
+						Artifact: artID, Agent: agentID, RelPath: relPath, Path: at,
+						Reason: fmt.Sprintf("this can't be read, so nothing is taken out of it: %v", err),
+					})
+					retain(relPath)
+				}
+
 				// readCurrent reads a shared file; when it is gone there is
 				// nothing of ours left in it.
 				readCurrent := func(abs string) ([]byte, bool) {
 					current, err := readFile(abs, projectOf(tf.Root, abs, tf.RelPath))
 					if err != nil && !os.IsNotExist(err) {
-						rp.Warnings = append(rp.Warnings, RemovalWarning{Artifact: artID, Agent: agentID, RelPath: relPath, Reason: fmt.Sprintf("could not read file: %v", err)})
+						unreadable(abs, err)
 					}
 					return current, err == nil
 				}
@@ -257,7 +274,8 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 						}
 						seen, err := readTarget(dirAbs, true, "")
 						if err != nil {
-							return nil, fmt.Errorf("read %s: %w", dirAbs, err)
+							unreadable(dirAbs, err)
+							continue
 						}
 						records := map[string]string{}
 						for rel, hash := range relPaths {
@@ -274,7 +292,8 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 					}
 					seen, err := readTarget(abs, false, projectOf(tf.Root, abs, tf.RelPath))
 					if err != nil {
-						return nil, fmt.Errorf("read %s: %w", abs, err)
+						unreadable(abs, err)
+						continue
 					}
 					if !opts.Force {
 						if seen.exists && store.HashBytes(seen.data) != relPaths[relPath] {
@@ -345,23 +364,24 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 					keys = withoutShared(keys, e.otherKeys(st, ad, relPath, func(id string) bool {
 						return id == artID || slices.Contains(artifactIDs, id) && !done[id]
 					}))
-					newContent, changed, drifted, err := jsonRemove(current, keys, removalMode(opts.Force))
+					back := st.befores[st.group(agentID)][relPath]
+					newContent, changed, drifted, err := jsonRemove(current, keys, removalMode(art.Kind, opts.Force), back)
 					if err != nil {
-						rp.Warnings = append(rp.Warnings, RemovalWarning{
-							Artifact: artID, Agent: agentID, RelPath: relPath,
-							Reason: fmt.Sprintf("could not compute JSON removal: %v — left untouched", err),
-						})
+						unreadable(abs, err)
 						continue
 					}
 					for _, p := range drifted {
 						reason := fmt.Sprintf("value at %q differs from what loadout installed — left in place (re-run with --force to remove; a snapshot is taken first)", p)
+						if art.Kind == domain.KindSettings && !opts.Force {
+							reason = fmt.Sprintf("you changed %s after loadout set it, so yours stays", p)
+						}
 						if opts.Force {
 							reason = fmt.Sprintf("installed entry at %q was edited or already removed by hand — cannot be identified anymore, left in place", p)
 						}
 						rp.Warnings = append(rp.Warnings, RemovalWarning{Artifact: artID, Agent: agentID, RelPath: relPath, Reason: reason})
 					}
 					if !changed {
-						if len(drifted) > 0 && !opts.Force {
+						if len(drifted) > 0 && !opts.Force && art.Kind != domain.KindSettings {
 							retain(relPath)
 						}
 						continue // nothing of ours present (or drift kept it whole)
@@ -374,7 +394,7 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 						Agent: agentID, Artifact: art, RelPath: tf.RelPath, AbsPath: abs,
 						Mode: mode, Merge: adapter.MergeJSON, Current: current, Exists: true,
 						Desired: newContent, Op: OpUpdate, Root: tf.Root, StateKey: relPath,
-						gone: keys, force: opts.Force,
+						gone: keys, back: back, force: opts.Force, Notes: back.lostSecrets(keys),
 						seen: onDisk{current, true}, removes: true, records: map[string]string{relPath: relPaths[relPath]},
 					})
 				}
@@ -383,7 +403,9 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 
 		done[artID] = true
 
-		if opts.RemoveStore {
+		// What is still in a file that can't be read needs the store's copy.
+		stays := slices.ContainsFunc(rp.Warnings, func(w RemovalWarning) bool { return w.Path != "" && w.Artifact == artID })
+		if opts.RemoveStore && !stays {
 			if art, found := e.Store.Artifact(artID); found {
 				storeTouched = true
 				abs := filepath.Join(e.Store.Root, art.Path)
@@ -397,6 +419,18 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 			}
 		}
 	}
+
+	// All of an artifact or nothing: an entry in a file that can't be read
+	// still starts the hook's script.
+	rp.Items = slices.DeleteFunc(rp.Items, func(it Item) bool {
+		stays := slices.ContainsFunc(rp.Warnings, func(w RemovalWarning) bool {
+			return w.Path != "" && w.Artifact == it.Artifact.ID && w.Agent == it.Agent
+		})
+		if stays {
+			rp.retain(it)
+		}
+		return stays
+	})
 
 	// Removing any manifest entry rewrites loadout.yaml — capture it too so a
 	// restore brings the entry back, not just the content files.
@@ -450,9 +484,12 @@ func skillDirDrifted(dirAbs, home string, recorded map[string]string) (bool, str
 	return reason != "", reason
 }
 
-func removalMode(force bool) removeMode {
-	if force {
+func removalMode(kind domain.ArtifactKind, force bool) removeMode {
+	switch {
+	case force:
 		return removeForced
+	case kind == domain.KindSettings:
+		return removeValues // each setting stands for itself
 	}
 	return removeUnits
 }
@@ -486,7 +523,9 @@ func (e *Engine) ApplySwitch(ctx context.Context, install *Plan, removal *Remova
 	}
 
 	err = e.alone(func() error {
-		instChanges, remChanges = install.holdBack(), removal.holdBack()
+		instChanges = install.holdBack()
+		removal.leaveOut(install)
+		remChanges = removal.holdBack()
 		var inPlace []Item // installs with nothing to write, as things stand
 		for _, it := range install.Items {
 			if it.Op == OpNoop && heldReason(it) == "" {
@@ -501,6 +540,9 @@ func (e *Engine) ApplySwitch(ctx context.Context, install *Plan, removal *Remova
 		rewritten := map[string]bool{}
 		for _, it := range remChanges {
 			rewritten[it.AbsPath] = rewritten[it.AbsPath] || it.Merge != adapter.MergeReplace
+		}
+		if err := e.rememberReplaced(install); err != nil {
+			return err
 		}
 		again := slices.DeleteFunc(inPlace, func(it Item) bool { return !rewritten[it.AbsPath] })
 		targets := append(itemSnapTargets(instChanges), itemSnapTargets(remChanges)...)
@@ -526,15 +568,33 @@ func (rp *RemovalPlan) holdBack() []Item {
 	ready, held := splitHeld(rp.Items)
 	rp.Held = held
 	for _, h := range held {
-		key := StateKey{Artifact: h.Item.Artifact.ID, Agent: h.Item.Agent}
-		if rp.RetainState[key] == nil {
-			rp.RetainState[key] = map[string]string{}
-		}
-		for rel, hash := range h.Item.records {
-			rp.RetainState[key][rel] = hash
-		}
+		rp.retain(h.Item)
 	}
 	return ready
+}
+
+// retain keeps the install records of an item that stays.
+func (rp *RemovalPlan) retain(it Item) {
+	key := StateKey{Artifact: it.Artifact.ID, Agent: it.Agent}
+	if rp.RetainState[key] == nil {
+		rp.RetainState[key] = map[string]string{}
+	}
+	maps.Copy(rp.RetainState[key], it.records)
+}
+
+// leaveOut takes what still needs a yes out of the plan, all of the artifact:
+// a guard's script is no use without the entry that starts it.
+func (rp *RemovalPlan) leaveOut(install *Plan) {
+	rp.Waiting = rp.Asks(install)
+	rp.Items = slices.DeleteFunc(rp.Items, func(it Item) bool {
+		waits := slices.ContainsFunc(rp.Waiting, func(a Ask) bool {
+			return a.Artifact.ID == it.Artifact.ID && slices.Contains(a.Agents, it.Agent)
+		})
+		if waits {
+			rp.retain(it)
+		}
+		return waits
+	})
 }
 
 // removeItem executes one removal item: OpDelete unlinks (idempotently — an
@@ -565,7 +625,7 @@ func removeItem(it Item) error {
 	if it.Merge == adapter.MergeBlock {
 		it.Desired, changed, err = adapter.RemoveBlock(current, it.Artifact.ID)
 	} else {
-		it.Desired, changed, _, err = jsonRemove(current, it.gone, removalMode(it.force))
+		it.Desired, changed, _, err = jsonRemove(current, it.gone, removalMode(it.Artifact.Kind, it.force), it.back)
 	}
 	if err != nil {
 		return fmt.Errorf("%s (%s): %w", it.RelPath, it.Artifact.ID, err)

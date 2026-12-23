@@ -13,6 +13,7 @@ import (
 
 	"github.com/AxeForging/loadout/internal/adapter"
 	"github.com/AxeForging/loadout/internal/domain"
+	"github.com/AxeForging/loadout/internal/safetext"
 	"github.com/AxeForging/loadout/internal/store"
 )
 
@@ -20,6 +21,10 @@ import (
 // artifact cannot be mapped back to store content byte-for-byte (e.g. a
 // command rendered as TOML or as a generated skill).
 var ErrNotReversible = errors.New("agent format is not reversible")
+
+// errNotInstalled is recordInstalled's answer when the agent has something else
+// than the store.
+var errNotInstalled = errors.New("changed during adopt")
 
 // AdoptPlan is the reverse of a sync for one artifact on one agent: the
 // store content rebuilt from what is on disk in that agent's home.
@@ -37,6 +42,26 @@ type AdoptPlan struct {
 	Ignored []string
 }
 
+// installedAgent is an agent by name that has a place for kind, and where it
+// is on this machine.
+func (e *Engine) installedAgent(ctx context.Context, agent domain.AgentID, kind domain.ArtifactKind) (adapter.Adapter, adapter.Detection, error) {
+	ad, ok := e.Registry.Get(agent)
+	if !ok {
+		return nil, adapter.Detection{}, fmt.Errorf("unknown agent %q", agent)
+	}
+	if !ad.Supports(kind) {
+		return nil, adapter.Detection{}, fmt.Errorf("%s does not support %s artifacts", agent, kind)
+	}
+	det, err := ad.Detect(ctx)
+	if err != nil {
+		return nil, det, fmt.Errorf("detect %s: %w", agent, err)
+	}
+	if !det.Installed {
+		return nil, det, fmt.Errorf("%s: %s", agent, det.WhyNotInstalled())
+	}
+	return ad, det, nil
+}
+
 // PlanAdopt rebuilds an artifact's store content from its installed copy in
 // one agent's home. It reads only; nothing is written. The mapping is
 // verified by re-rendering the candidate and requiring a byte-exact match
@@ -47,19 +72,9 @@ func (e *Engine) PlanAdopt(ctx context.Context, artifactID string, agent domain.
 	if !ok {
 		return nil, fmt.Errorf("unknown artifact %q", artifactID)
 	}
-	ad, ok := e.Registry.Get(agent)
-	if !ok {
-		return nil, fmt.Errorf("unknown agent %q", agent)
-	}
-	if !ad.Supports(art.Kind) {
-		return nil, fmt.Errorf("%s does not support %s artifacts", agent, art.Kind)
-	}
-	det, err := ad.Detect(ctx)
+	ad, det, err := e.installedAgent(ctx, agent, art.Kind)
 	if err != nil {
-		return nil, fmt.Errorf("detect %s: %w", agent, err)
-	}
-	if !det.Installed {
-		return nil, fmt.Errorf("%s: %s", agent, det.WhyNotInstalled())
+		return nil, err
 	}
 	content, err := e.Store.Content(art)
 	if err != nil {
@@ -67,8 +82,8 @@ func (e *Engine) PlanAdopt(ctx context.Context, artifactID string, agent domain.
 	}
 
 	notReversible := func(format string, a ...any) error {
-		return fmt.Errorf("%w: %s on %s: %s — copy the edits into the store by hand ('loadout diff %s --agent %s' shows them)",
-			ErrNotReversible, art.ID, agent, fmt.Sprintf(format, a...), art.ID, agent)
+		return fmt.Errorf("%w: %s on %s: %s — copy the edits into the store by hand. To see them:\n  loadout diff %s --agent %s",
+			ErrNotReversible, art.ID, agent, fmt.Sprintf(format, a...), safetext.Word(art.ID), safetext.Word(string(agent)))
 	}
 
 	ap := &AdoptPlan{Artifact: art, Agent: agent, Store: content, Adopted: domain.Content{Files: map[string][]byte{}}}
@@ -191,17 +206,22 @@ func (e *Engine) recordInstalled(ctx context.Context, artifactID string, agent d
 		return err
 	}
 	if len(p.Broken) > 0 {
-		return errors.New(p.Broken[0].Reason)
+		return p.Broken[0].Err()
 	}
 	for _, it := range p.Items {
 		if it.Op != OpNoop {
-			return fmt.Errorf("%s on %s changed during adopt (%s) — re-run adopt", artifactID, agent, it.RelPath)
+			return fmt.Errorf("%s on %s %w (%s) — re-run adopt", artifactID, agent, errNotInstalled, it.RelPath)
 		}
 	}
-	return e.updateState(func(st *state) {
-		for key, files := range groupFragments(p.Items) {
-			st.setGroup(key.artifact, key.agent, files)
+	return e.alone(func() error {
+		if err := e.rememberReplaced(p); err != nil {
+			return err
 		}
+		return e.changeState(func(st *state) {
+			for key, files := range groupFragments(p.Items) {
+				st.setGroup(key.artifact, key.agent, files)
+			}
+		})
 	})
 }
 

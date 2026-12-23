@@ -43,7 +43,7 @@ func checkOutside(p *parsed, r ref, sev Severity) {
 
 func checkSecrets(p *parsed, _ Config, sev Severity) {
 	for _, f := range p.files {
-		if why := secretLooking(path.Base(f)); why != "" {
+		if why := SecretFile(path.Base(f)); why != "" {
 			p.addFile("secret-looking-file", sev, f, "looks like a secret (%s): keep secrets out of the store", why)
 		}
 	}
@@ -55,8 +55,8 @@ var envPlaceholders = map[string]bool{
 	".env.example": true, ".env.sample": true, ".env.template": true, ".env.dist": true,
 }
 
-// secretLooking names why a file name looks like it holds a secret, or "".
-func secretLooking(base string) string {
+// SecretFile names why a file name looks like it holds a secret, or "".
+func SecretFile(base string) string {
 	b := strings.ToLower(base)
 	switch {
 	case envPlaceholders[b]:

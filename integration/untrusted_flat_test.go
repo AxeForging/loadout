@@ -18,6 +18,7 @@ func TestUntrustedPaths_NothingIsWrittenBeforeTheQuestion(t *testing.T) {
 }
 
 func TestUntrustedPaths_FlatFileNamesStayInsideTheArtifact(t *testing.T) {
+	t.Parallel()
 	for _, entrance := range []string{"flat yaml", "web paste"} {
 		for name, key := range map[string]string{
 			"empty": "", "dot": ".", "parent": "..", "escape": "../../../../../.claude/settings.json", "dips out": "a/../../b",
@@ -36,6 +37,7 @@ func TestUntrustedPaths_FlatFileNamesStayInsideTheArtifact(t *testing.T) {
 }
 
 func TestUntrustedPaths_FlatProfileNamesStayInsideProfiles(t *testing.T) {
+	t.Parallel()
 	for _, entrance := range []string{"flat yaml", "web paste"} {
 		for name, profile := range map[string]string{
 			"empty": "", "parent": "..", "escape": "../../../planted", "nested": "a/b", "absolute": "/planted",

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/AxeForging/loadout/internal/adapter"
@@ -29,24 +30,20 @@ func (p *Plan) Review() []review.Notice {
 }
 
 func (p *Plan) reviewItems(wanted func(Item) bool) []review.Notice {
-	type place struct {
-		artifact string
-		agent    domain.AgentID
-	}
 	facts := map[place]review.Facts{}
 	var order []place
-	hooks := map[place]bool{}
+	hooks := map[place][]Item{}
 	for _, it := range p.Items {
 		if it.Op == OpNoop || !wanted(it) {
 			continue
 		}
-		at := place{it.Artifact.ID, it.Agent}
+		at := it.place()
 		if _, seen := facts[at]; !seen {
 			order = append(order, at)
 			facts[at] = nil
 		}
 		if it.Artifact.Kind == domain.KindHook {
-			hooks[at] = true
+			hooks[at] = append(hooks[at], it)
 			continue
 		}
 		then := it.Fragment
@@ -61,32 +58,17 @@ func (p *Plan) reviewItems(wanted func(Item) bool) []review.Notice {
 	// A hook is a script and the setting that calls it: when either changes,
 	// the setting says what runs and when.
 	for _, it := range p.Items {
-		at := place{it.Artifact.ID, it.Agent}
-		if hooks[at] && it.Merge == adapter.MergeJSON {
-			facts[at] = append(facts[at], review.JSON(it.Fragment)...)
+		at := it.place()
+		if len(hooks[at]) > 0 && it.Merge == adapter.MergeJSON {
+			name, raw := hookScript(p.contents[at.artifact].Files, hooks[at])
+			facts[at] = append(facts[at], review.JSON(it.Fragment).WithScript(name, raw)...)
 		}
 	}
 
 	var out []review.Notice
 	for _, at := range order {
-		kind, readAt := "", ""
-		for _, it := range p.Items {
-			if it.Artifact.ID == at.artifact {
-				kind, readAt = string(it.Artifact.Kind), it.readAt
-				break
-			}
-		}
-	next:
-		for _, n := range review.Readable(facts[at].Notices(at.artifact, kind), readAt) {
-			for i := range out { // the same on several agents is one line
-				if out[i].Artifact == n.Artifact && out[i].Does == n.Does && out[i].What == n.What {
-					out[i].Agents = append(out[i].Agents, string(at.agent))
-					continue next
-				}
-			}
-			n.Agents = []string{string(at.agent)}
-			out = append(out, n)
-		}
+		i := slices.IndexFunc(p.Items, func(it Item) bool { return it.Artifact.ID == at.artifact })
+		out = addNotices(out, p.notices(facts[at], p.Items[i].Artifact), at.agent)
 	}
 	return out
 }
@@ -97,7 +79,8 @@ func (rp *RemovalPlan) Review(install *Plan) []review.Notice {
 	var stays review.Facts
 	if install != nil {
 		for _, it := range install.Items {
-			if it.Merge == adapter.MergeJSON {
+			// What waits for a yes may never come, so it protects nothing.
+			if it.Merge == adapter.MergeJSON && !install.Waits(it) {
 				stays = append(stays, review.JSON(it.Fragment)...)
 			}
 		}

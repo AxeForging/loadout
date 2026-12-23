@@ -50,7 +50,7 @@ func listSnapshots(backupDir string) error {
 	}
 	say("%d snapshot(s), newest first:\n", len(snaps))
 	for _, s := range snaps {
-		say("  %s  %-9s  %-7s  %d file(s)\n", s.ID, relativeTime(s.CreatedAt), s.Trigger, len(s.Entries))
+		say("  %s  %-9s  %-7s  %d file(s)\n", s.ID, ago(time.Since(s.CreatedAt)), s.Trigger, len(s.Entries))
 	}
 	say("\nRestore one with: loadout restore <snapshot-id>\n")
 	return nil
@@ -61,7 +61,7 @@ func restoreSnapshot(ctx context.Context, cmd *cli.Command, eng *engine.Engine, 
 	if err != nil {
 		return fmt.Errorf("no snapshot %q (run 'loadout restore' to list): %w", id, err)
 	}
-	say("Snapshot %s (%s, %s) would restore %d file(s):\n", snap.ID, snap.Trigger, relativeTime(snap.CreatedAt), len(snap.Entries))
+	say("Snapshot %s (%s, %s) would restore %d file(s):\n", snap.ID, snap.Trigger, ago(time.Since(snap.CreatedAt)), len(snap.Entries))
 	for _, e := range snap.Entries {
 		say("  restore %s: %s\n", e.Agent, e.RelPath)
 	}
@@ -105,20 +105,5 @@ func confirmRestore(cmd *cli.Command) func(*engine.Snapshot) bool {
 			return true
 		}
 		return ask("\nRestore %d file(s)?", len(s.Entries))
-	}
-}
-
-// relativeTime renders an approximate "N units ago" for snapshot listings.
-func relativeTime(t time.Time) string {
-	d := time.Since(t)
-	switch {
-	case d < time.Minute:
-		return "just now"
-	case d < time.Hour:
-		return fmt.Sprintf("%dm ago", int(d.Minutes()))
-	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh ago", int(d.Hours()))
-	default:
-		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
 	}
 }

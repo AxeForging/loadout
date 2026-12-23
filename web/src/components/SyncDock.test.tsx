@@ -49,6 +49,7 @@ const planWithConflict: SyncPlan = {
   conflicts: [{ op: "conflict", agent: "claude-code", artifact: "plan", relPath: "commands/plan.md" }],
   broken: [],
   review: [],
+  asks: [],
 };
 
 const overviewWithPending: Overview = {
@@ -66,6 +67,7 @@ const planWithBroken: SyncPlan = {
   conflicts: [],
   broken: [{ artifact: "gone", kind: "skill", reason: "no such folder", active: [{ agent: "claude-code", path: "/home/you/.claude/skills/gone" }] }],
   review: [],
+  asks: [],
 };
 
 const planWithUpdate: SyncPlan = {
@@ -74,6 +76,7 @@ const planWithUpdate: SyncPlan = {
   conflicts: [],
   broken: [],
   review: [],
+  asks: [],
 };
 
 // The same skill going to three agents, plus one MCP entry on a single agent.
@@ -89,6 +92,7 @@ const planAcrossAgents: SyncPlan = {
   conflicts: [],
   broken: [],
   review: [],
+  asks: [],
 };
 
 describe("SyncDock", () => {
@@ -262,7 +266,7 @@ describe("SyncDock", () => {
     expect(apply).toBeEnabled();
     await userEvent.click(apply);
 
-    expect(api.syncApply).toHaveBeenCalledWith("tok-abcdef12", true);
+    expect(api.syncApply).toHaveBeenCalledWith("tok-abcdef12", true, []);
   });
 
   it("labels a local edit as kept, and as replaced once overwrite is checked", async () => {
@@ -273,6 +277,7 @@ describe("SyncDock", () => {
       conflicts: [{ op: "overwrite-local", agent: "claude-code", artifact: "conventions", relPath: "CLAUDE.md" }],
       broken: [],
       review: [],
+      asks: [],
     });
     await openReview();
     expect(await screen.findByText("= your edit")).toBeInTheDocument();
@@ -300,6 +305,7 @@ describe("SyncDock", () => {
       conflicts: [{ op: "overwrite-local", agent: "claude-code", artifact: "conventions", relPath: "CLAUDE.md" }],
       broken: [],
       review: [],
+      asks: [],
     });
     vi.mocked(api.syncApply).mockResolvedValue({ applied: 1 });
     renderWithClient();
@@ -313,7 +319,7 @@ describe("SyncDock", () => {
     expect(done).not.toHaveTextContent(/replaced\./);
     expect(done).toHaveTextContent(/loadout restore/);
     expect(done).not.toHaveTextContent(/up to date/i);
-    expect(api.syncApply).toHaveBeenCalledWith("tok-abcdef12", false);
+    expect(api.syncApply).toHaveBeenCalledWith("tok-abcdef12", false, []);
   });
 
   // Regression: a failed plan (server stopped, broken store) left the button
@@ -351,6 +357,7 @@ describe("SyncDock", () => {
       conflicts: [],
       broken: [],
       review: [],
+      asks: [],
     });
     await openReview();
 
@@ -373,6 +380,7 @@ describe("SyncDock", () => {
       ],
       broken: [],
       review: [],
+      asks: [],
     });
     vi.mocked(api.diff).mockResolvedValue([
       { agent: "claude-code", artifact: "team", relPath: "settings.json", diff: "+written-line", held: false, shared: true },
@@ -451,5 +459,70 @@ describe("SyncDock", () => {
 
     expect(await screen.findByRole("status")).toHaveTextContent("Wrote 1 file.");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("what runs something needs a yes of its own", () => {
+  const runs = (artifact: string, what: string) => ({ artifact, kind: "hook", agents: ["claude-code"], does: "runs" as const, what });
+  const plan: SyncPlan = {
+    token: "p-asks",
+    changes: [
+      { op: "create", agent: "claude-code", artifact: "notes", relPath: "CLAUDE.md" },
+      { op: "create", agent: "claude-code", artifact: "guard", relPath: "hooks/guard.sh" },
+      { op: "create", agent: "claude-code", artifact: "lint", relPath: "hooks/lint.sh" },
+    ],
+    conflicts: [],
+    broken: [],
+    review: [runs("guard", "guard.sh on Stop"), runs("lint", "lint.sh on Stop")],
+    asks: [
+      { artifact: "guard", kind: "hook", agents: ["claude-code"], again: false, review: [runs("guard", "guard.sh on Stop")] },
+      { artifact: "lint", kind: "hook", agents: ["claude-code"], again: true, review: [runs("lint", "lint.sh on Stop")] },
+    ],
+  };
+
+  beforeEach(() => {
+    vi.mocked(api.overview).mockResolvedValue(overviewWithPending);
+    vi.mocked(api.status).mockResolvedValue({ rows: [], skips: [], broken: [] } as never);
+    vi.mocked(api.syncPlan).mockResolvedValue(plan);
+  });
+
+  it("ticks none for you, and writes only the ones you tick", async () => {
+    vi.mocked(api.syncApply).mockResolvedValue({ applied: 2, waiting: [plan.asks[1]] });
+    await openReview();
+    const guard = await screen.findByRole("checkbox", { name: "Install hook guard" });
+    const lint = screen.getByRole("checkbox", { name: "Install hook lint — changed since your last yes" });
+    expect(guard).not.toBeChecked();
+    expect(lint).not.toBeChecked();
+    expect(screen.getAllByText("guard.sh on Stop")).toHaveLength(1);
+
+    expect(screen.getByRole("button", { name: "Write 1 file" })).toBeEnabled();
+    await userEvent.click(guard);
+    await userEvent.click(screen.getByRole("button", { name: "Write 2 files" }));
+    expect(api.syncApply).toHaveBeenCalledWith("p-asks", false, ["guard"]);
+    expect(await screen.findByRole("status")).toHaveTextContent("Left out, because you didn't tick it: lint.");
+  });
+
+  it("forgets the ticks when the review is made again", async () => {
+    await openReview();
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Install hook guard" }));
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(await screen.findByRole("button", { name: "Review changes" }));
+    expect(await screen.findByRole("checkbox", { name: "Install hook guard" })).not.toBeChecked();
+  });
+
+  it("asks for what only replacing brings when that is chosen", async () => {
+    vi.mocked(api.syncPlan).mockResolvedValue({
+      ...plan,
+      changes: [],
+      conflicts: [{ op: "conflict", agent: "claude-code", artifact: "guard", relPath: "hooks/guard.sh" }],
+      asks: [{ ...plan.asks[0], onlyIfReplaced: true }],
+    });
+    await openReview();
+    const replace = await screen.findByRole("checkbox", { name: /Replace my file/ });
+    expect(screen.queryByRole("checkbox", { name: "Install hook guard" })).not.toBeInTheDocument();
+    await userEvent.click(replace);
+    expect(screen.getByRole("button", { name: "Tick what to install" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Install hook guard" }));
+    expect(screen.getByRole("button", { name: "Write 1 file — replacing 1 of mine" })).toBeEnabled();
   });
 });

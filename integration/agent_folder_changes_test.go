@@ -19,11 +19,11 @@ func newMovedEnv(t *testing.T) (e *env, folder string, homeUnchanged func()) {
 	folder = e.mkdir("moved here")
 	e.mustRun("init")
 	e.addToStore(command("plan", "one"), instruction("style", "store text"), hook("guard"), mcp("github"))
-	e.mustRun("sync", "--yes")
+	e.mustAllow("sync", "--yes")
 	before := snapshotDir(t, e.claude())
 	mcpBefore := mustRead(t, filepath.Join(e.home, ".claude.json"))
-	t.Setenv("CLAUDE_CONFIG_DIR", folder)
-	e.mustRun("sync", "--yes")
+	e.setenv("CLAUDE_CONFIG_DIR", folder)
+	e.mustAllow("sync", "--yes")
 	return e, folder, func() {
 		t.Helper()
 		after := snapshotDir(t, e.claude())
@@ -112,7 +112,7 @@ func TestMovedFolder_AdoptReadsAndRecordsThatFolder(t *testing.T) {
 	}
 	homeUnchanged()
 
-	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(e.home, "typo"))
+	e.setenv("CLAUDE_CONFIG_DIR", filepath.Join(e.home, "typo"))
 	out, err := e.run("", "adopt", "plan", "--agent", "claude-code", "--yes")
 	if err == nil {
 		t.Error("adopt must fail when the folder that is set does not exist")

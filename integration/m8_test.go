@@ -18,7 +18,7 @@ func TestFullMatrix_WizardKitAcrossAllAgents(t *testing.T) {
 	e.mustRun("init")
 	e.mustRun("wizard", "--preset", "go-cli", "--yes")
 	e.mustRun("new", "hook", "guard")
-	e.mustRun("sync", "--yes")
+	e.mustAllow("sync", "--yes")
 
 	// Skills reach every agent's native skills dir.
 	skillHomes := map[string]string{

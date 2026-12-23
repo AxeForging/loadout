@@ -327,5 +327,5 @@ func TestJSONRemove_EmptyExistingIsNoop(t *testing.T) {
 // removeFragment takes out what installing the fragment put there.
 func removeFragment(existing, fragment []byte, force bool) ([]byte, bool, []string, error) {
 	keys, _ := recordedKeys(store.HashBytes(fragment), fragment)
-	return jsonRemove(existing, keys, removalMode(force))
+	return jsonRemove(existing, keys, removalMode("", force), nil)
 }

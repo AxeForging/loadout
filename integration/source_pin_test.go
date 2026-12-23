@@ -125,10 +125,7 @@ func TestSourcePin_GoBackHoldSkipUnpinAndMoveForward(t *testing.T) {
 }
 
 func TestSourcePin_PreviousUndoesAnUpdate(t *testing.T) {
-	e := newEnv(t)
-	up := makeUpstream2(t)
-	e.mustRun("init")
-	e.mustRun("source", "add", up, "--name", "team")
+	e, up := following(t)
 
 	if out, err := e.run("", "source", "pin", "team", "--previous", "--yes"); err == nil || !strings.Contains(out, "no previous pin") {
 		t.Fatalf("--previous with no previous pin should fail clearly: %v\n%s", err, out)

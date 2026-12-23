@@ -51,7 +51,7 @@ func TestRm_TwoHooksLeaveNoSettingsEntryForADeletedScript(t *testing.T) {
 	e.mustRun("init")
 	e.addToStore(hook("h1"), hook("h2"), hook("h3"))
 	mustWrite(t, e.claude("settings.json"), `{"model": "opus", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine.sh"}]}]}}`)
-	e.mustRun("sync", "--yes")
+	e.mustAllow("sync", "--yes")
 	e.mustRun("rm", "--yes", "h1", "h2")
 
 	got := mustRead(t, e.claude("settings.json"))
@@ -93,7 +93,7 @@ func TestSwitch_NewBlockIsInstalledAndOldOnesAreGone(t *testing.T) {
 			if force {
 				args = append(args, "--force")
 			}
-			out := e.mustRun(args...)
+			out := e.mustAllow(args...)
 			md := mustRead(t, e.claude("CLAUDE.md"))
 			for _, w := range append(c.has, "MY OWN NOTES") {
 				if !strings.Contains(md, w) {
@@ -128,7 +128,7 @@ func TestRm_WhatOthersWriteWhileTheQuestionIsOpenSurvives(t *testing.T) {
 	e.addToStore(instruction("a", "TEXT-a"), mcp("m"))
 	mustWrite(t, e.claude("CLAUDE.md"), "MY OWN NOTES\n")
 	mustWrite(t, e.home+"/.claude.json", `{"numStartups": 1}`)
-	e.mustRun("sync", "--yes")
+	e.mustAllow("sync", "--yes")
 
 	out, err := e.answerAt("y", func() {
 		appendTo(t, e.claude("CLAUDE.md"), "WRITTEN MEANWHILE\n")
@@ -150,6 +150,7 @@ func TestRm_WhatOthersWriteWhileTheQuestionIsOpenSurvives(t *testing.T) {
 // What the question didn't show is not removed: the artifact's own part
 // changed after the plan was printed.
 func TestRm_ArtifactEditedWhileTheQuestionIsOpenIsKept(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		art  storeArtifact
 		file func(e *env) string
@@ -169,7 +170,7 @@ func TestRm_ArtifactEditedWhileTheQuestionIsOpenIsKept(t *testing.T) {
 				e.mustRun("init")
 				e.addToStore(c.art)
 				mustWrite(t, e.home+"/.claude.json", "{}")
-				e.mustRun("sync", "--yes")
+				e.mustAllow("sync", "--yes")
 				args := []string{"rm", "a"}
 				if force {
 					args = append(args, "--force")
@@ -199,6 +200,7 @@ func TestRm_ArtifactEditedWhileTheQuestionIsOpenIsKept(t *testing.T) {
 // Whatever the shared file looks like by the time of the answer, rm either
 // removes just its own part or leaves the file byte for byte as it is.
 func TestRm_SharedFileInAnotherStateByTheAnswer(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		art       storeArtifact
 		file      string // under home
@@ -227,7 +229,7 @@ func TestRm_SharedFileInAnotherStateByTheAnswer(t *testing.T) {
 			e := newEnv(t)
 			e.mustRun("init")
 			e.addToStore(c.art)
-			e.mustRun("sync", "--yes")
+			e.mustAllow("sync", "--yes")
 			file := e.home + "/" + c.file
 			mustRead(t, file) // the sync must have written it
 

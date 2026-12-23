@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -99,6 +100,36 @@ func checkSecretValue(key, value string) bool {
 		return false
 	}
 	return !placeholderRe.MatchString(value) || !onlyWords(placeholderRe.ReplaceAllString(value, ""))
+}
+
+var (
+	neededRe = regexp.MustCompile(`\$\{(?:env:)?([A-Za-z_]\w*)\}`)
+	bareVar  = regexp.MustCompile(`\$([A-Za-z_]\w*)`)
+)
+
+// Needs lists the environment variables the server is filled from, sorted. One
+// with a default (${NAME:-x}) isn't needed. A bare $NAME counts in env and
+// headers; in a command line it may be a variable of its own shell.
+func (m MCPSpec) Needs() []string {
+	var out []string
+	add := func(re *regexp.Regexp, text string) {
+		for _, found := range re.FindAllStringSubmatch(text, -1) {
+			if !slices.Contains(out, found[1]) {
+				out = append(out, found[1])
+			}
+		}
+	}
+	for _, text := range append([]string{m.Command, m.URL}, m.Args...) {
+		add(neededRe, text)
+	}
+	for _, pairs := range []map[string]string{m.Env, m.Headers} {
+		for _, text := range pairs {
+			add(neededRe, text)
+			add(bareVar, text)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func isPlainWordRune(r rune) bool {

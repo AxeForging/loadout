@@ -135,7 +135,7 @@ func TestImportSkill_AliasesPreviouslySkippedSkill(t *testing.T) {
 		t.Fatalf("setup: skipped = %v, err %v", res, err)
 	}
 
-	art, err := m.ImportSkill(context.Background(), "src", "review", "team-review")
+	art, err := m.Import(context.Background(), "src", "review", "team-review")
 	if err != nil {
 		t.Fatalf("ImportSkill() error = %v", err)
 	}
@@ -144,13 +144,13 @@ func TestImportSkill_AliasesPreviouslySkippedSkill(t *testing.T) {
 	}
 
 	// Errors: taken local name, unknown upstream skill, unknown source.
-	if _, err := m.ImportSkill(context.Background(), "src", "review", "team-review"); err == nil {
+	if _, err := m.Import(context.Background(), "src", "review", "team-review"); err == nil {
 		t.Error("duplicate local name must error")
 	}
-	if _, err := m.ImportSkill(context.Background(), "src", "ghost", "x"); err == nil {
+	if _, err := m.Import(context.Background(), "src", "ghost", "x"); err == nil {
 		t.Error("unknown upstream skill must error")
 	}
-	if _, err := m.ImportSkill(context.Background(), "nope", "review", "y"); err == nil {
+	if _, err := m.Import(context.Background(), "nope", "review", "y"); err == nil {
 		t.Error("unknown source must error")
 	}
 }

@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"github.com/AxeForging/loadout/internal/domain"
 
 	"github.com/AxeForging/loadout/internal/adapter"
 )
@@ -55,7 +55,7 @@ func jsonMerge(existing, fragment []byte) ([]byte, error) {
 		return nil, fmt.Errorf("existing file is not valid JSON: %w", err)
 	}
 
-	result, changed, err := applyFragment(existing, "", frag)
+	result, changed, err := applyFragment(existing, nil, frag)
 	if err != nil {
 		return nil, err
 	}
@@ -65,22 +65,21 @@ func jsonMerge(existing, fragment []byte) ([]byte, error) {
 	return result, nil
 }
 
-// applyFragment walks the fragment and issues surgical sjson writes for the
+// applyFragment walks the fragment and edits the
 // leaf-most mutations. Map keys recurse (so nested untouched keys keep their
 // bytes); arrays and scalars set their whole subtree at once. Returns the new
 // bytes plus whether anything actually differs from the input.
-func applyFragment(existing []byte, path string, frag any) ([]byte, bool, error) {
+func applyFragment(existing []byte, path []string, frag any) ([]byte, bool, error) {
 	switch v := frag.(type) {
 	case map[string]any:
 		result := existing
 		anyChange := false
 		for _, k := range sortedKeys(v) {
-			sub := joinPath(path, k)
-			existingAtSub := gjson.GetBytes(result, sub)
+			sub := append(path[:len(path):len(path)], k)
 			// Only recurse when both sides are maps — that's what preserves
 			// unrelated sibling keys' bytes. Otherwise (missing, scalar, or
 			// array on either side) set the whole subtree.
-			if _, isMap := v[k].(map[string]any); isMap && existingAtSub.Exists() && existingAtSub.IsObject() {
+			if _, isMap := v[k].(map[string]any); isMap && strings.HasPrefix(rawAt(result, sub), "{") {
 				next, changed, err := applyFragment(result, sub, v[k])
 				if err != nil {
 					return nil, false, err
@@ -104,37 +103,32 @@ func applyFragment(existing []byte, path string, frag any) ([]byte, bool, error)
 
 // setLeaf writes a subtree (map/array/scalar) at path, with array-union
 // semantics for arrays and a semantic no-op check to keep the input bytes.
-func setLeaf(existing []byte, path string, value any) ([]byte, bool, error) {
-	existingAt := gjson.GetBytes(existing, path)
-
-	if arr, ok := value.([]any); ok && !strings.HasPrefix(path, serversKey+".") && existingAt.Exists() && existingAt.IsArray() {
-		var current []any
-		if err := json.Unmarshal([]byte(existingAt.Raw), &current); err != nil {
-			return nil, false, err
-		}
-		merged := current
-		for _, item := range arr {
-			if !containsDeep(merged, item) {
-				merged = append(merged, item)
-			}
-		}
-		if reflect.DeepEqual(current, merged) {
-			return existing, false, nil
-		}
-		value = merged
-	}
-
-	if existingAt.Exists() && jsonEqual(existingAt.Raw, value) {
+func setLeaf(existing []byte, path []string, value any) ([]byte, bool, error) {
+	raw := rawAt(existing, path)
+	if raw != "" && jsonEqual(raw, value) {
 		return existing, false, nil
 	}
-
-	valueJSON, err := json.Marshal(value)
-	if err != nil {
-		return nil, false, err
+	if items, ok := value.([]any); ok && path[0] != serversKey && strings.HasPrefix(raw, "[") {
+		var current []any
+		if err := json.Unmarshal([]byte(raw), &current); err != nil {
+			return nil, false, err
+		}
+		out, changed := existing, false
+		for _, item := range items {
+			if containsDeep(current, item) {
+				continue
+			}
+			next, err := addItem(out, path, item)
+			if err != nil {
+				return nil, false, err
+			}
+			out, changed, current = next, true, append(current, item)
+		}
+		return out, changed, nil
 	}
-	out, err := sjson.SetRawBytes(existing, path, valueJSON)
+	out, err := setKey(existing, path, value)
 	if err != nil {
-		return nil, false, fmt.Errorf("merge %q: %w", path, err)
+		return nil, false, fmt.Errorf("merge: %w", err)
 	}
 	return out, true, nil
 }
@@ -152,13 +146,15 @@ const (
 // document: bytes outside the removed keys are preserved and the root object
 // always survives. Returns the drifted paths: places where the value on disk
 // is not the one installed, which are left in place unless how is removeForced.
-func jsonRemove(existing []byte, keys map[string]any, how removeMode) (out []byte, changed bool, drifted []string, err error) {
+//
+// Where back knows what the person had before, that comes back.
+func jsonRemove(existing []byte, keys map[string]any, how removeMode, back befores) (out []byte, changed bool, drifted []string, err error) {
 	// Reject a corrupt existing file loudly — same discipline as jsonMerge.
 	doc, err := parseObject(existing)
 	if err != nil || doc == nil {
 		return existing, false, nil, err
 	}
-	result, changed, drifted, err := removeKeys(existing, "", doc, keys, how)
+	result, changed, drifted, err := removeKeys(existing, nil, doc, keys, how, back)
 	if err != nil {
 		return nil, false, nil, err
 	}
@@ -174,8 +170,8 @@ func jsonRemove(existing []byte, keys map[string]any, how removeMode) (out []byt
 // the drift reported — a partially-edited unit (e.g. one MCP server entry) is
 // removed whole when forced or left whole, never gutted. (removeValues is for
 // single values the store dropped: there the unit stays anyway.)
-func removeKeys(existing []byte, path string, doc, keys map[string]any, how removeMode) ([]byte, bool, []string, error) {
-	inServers := path == serversKey || strings.HasPrefix(path, serversKey+".")
+func removeKeys(existing []byte, at []string, doc, keys map[string]any, how removeMode, back befores) ([]byte, bool, []string, error) {
+	inServers := len(at) > 0 && at[0] == serversKey
 	result := existing
 	anyChange := false
 	var drifts []string
@@ -186,23 +182,29 @@ func removeKeys(existing []byte, path string, doc, keys map[string]any, how remo
 		if !there {
 			continue // already absent — nothing of ours here
 		}
-		sub := joinPath(path, k)
+		here := append(at[:len(at):len(at)], k)
 		whole := inServers || k == serversKey
 		remove := reflect.DeepEqual(hashes(v, whole), keys[k])
+		if remove && back.under(here) {
+			// Taken apart, so every key inside gets what it had.
+			_, isMap := keys[k].(map[string]any)
+			_, isList := keys[k].([]any)
+			remove = !isMap && !isList
+		}
 		if !remove {
 			subKeys, isMap := keys[k].(map[string]any)
 			subDoc, docIsMap := v.(map[string]any)
 			if isMap && docIsMap {
-				next, changed, subDrifts, err := removeKeys(result, sub, subDoc, subKeys, how)
+				next, changed, subDrifts, err := removeKeys(result, here, subDoc, subKeys, how, back)
 				if err != nil {
 					return nil, false, nil, err
 				}
 				// Prune the object when our removals emptied it — an empty
 				// "mcpServers": {} left behind is noise, not user content.
 				if changed {
-					if at := gjson.GetBytes(next, sub); at.IsObject() && len(at.Map()) == 0 {
-						if next, err = sjson.DeleteBytes(next, sub); err != nil {
-							return nil, false, nil, fmt.Errorf("prune %q: %w", sub, err)
+					if jsonEqual(rawAt(next, here), map[string]any{}) {
+						if next, err = back.putBack(next, here); err != nil {
+							return nil, false, nil, fmt.Errorf("prune %q: %w", domain.KeyName(here), err)
 						}
 					}
 				}
@@ -214,7 +216,7 @@ func removeKeys(existing []byte, path string, doc, keys map[string]any, how remo
 			items, isList := keys[k].([]any)
 			list, docIsList := v.([]any)
 			if isList && docIsList {
-				next, changed, missing, err := removeItems(result, sub, list, items)
+				next, changed, missing, err := removeItems(result, here, list, items, back)
 				if err != nil {
 					return nil, false, nil, err
 				}
@@ -223,24 +225,27 @@ func removeKeys(existing []byte, path string, doc, keys map[string]any, how remo
 				if missing {
 					// An installed entry was edited or taken out by hand; it
 					// can't be identified anymore, so it stays, also forced.
-					drifts = append(drifts, sub)
+					drifts = append(drifts, domain.KeyName(here))
 					directDrift = true
 				}
 				continue
 			}
 			// The value differs and the shapes don't allow recursion: an edit.
 			if how != removeForced {
-				drifts = append(drifts, sub)
+				drifts = append(drifts, domain.KeyName(here))
 				directDrift = true
 				continue
 			}
 		}
-		next, err := sjson.DeleteBytes(result, sub)
-		if err != nil {
-			return nil, false, nil, fmt.Errorf("remove %q: %w", sub, err)
+		if b := back.at(here); b != nil && b.Same != "" && b.Same == hashValue(v) {
+			continue // it was theirs all along
 		}
+		next, err := back.putBack(result, here)
+		if err != nil {
+			return nil, false, nil, fmt.Errorf("remove %q: %w", domain.KeyName(here), err)
+		}
+		anyChange = anyChange || !bytes.Equal(next, result)
 		result = next
-		anyChange = true
 	}
 
 	if directDrift && how == removeUnits {
@@ -253,34 +258,37 @@ func removeKeys(existing []byte, path string, doc, keys map[string]any, how remo
 // setLeaf's union. The person's entries survive; an emptied list is deleted
 // outright. missing reports hashes with no entry left (edited or already
 // removed by hand — unidentifiable).
-func removeItems(existing []byte, path string, list, items []any) (out []byte, changed, missing bool, err error) {
+func removeItems(existing []byte, at []string, list, items []any, back befores) (out []byte, changed, missing bool, err error) {
+	var had []string // the person's before loadout came
+	if b := back.at(at); b != nil {
+		had = b.Items
+	}
 	present := map[any]bool{}
-	kept := make([]any, 0, len(list))
-	for _, v := range list {
+	var goes []int
+	for i, v := range list {
 		h := hashValue(v)
 		present[h] = true
-		if !containsDeep(items, h) {
-			kept = append(kept, v)
+		if containsDeep(items, h) && !slices.Contains(had, h) {
+			goes = append(goes, i)
 		}
 	}
 	for _, h := range items {
 		missing = missing || !present[h]
 	}
-	switch len(kept) {
-	case len(list):
-		return existing, false, missing, nil
-	case 0:
-		out, err = sjson.DeleteBytes(existing, path)
-	default:
-		var raw []byte
-		if raw, err = json.Marshal(kept); err == nil {
-			out, err = sjson.SetRawBytes(existing, path, raw)
+	out = existing
+	if len(goes) == len(list) && len(list) > 0 {
+		out, err = back.putBack(existing, at)
+		goes = nil
+	}
+	for _, i := range slices.Backward(goes) {
+		if out, err = deleteItem(out, at, i); err != nil {
+			break
 		}
 	}
 	if err != nil {
-		return nil, false, false, fmt.Errorf("remove from %q: %w", path, err)
+		return nil, false, false, fmt.Errorf("remove from %q: %w", domain.KeyName(at), err)
 	}
-	return out, true, missing, nil
+	return out, !bytes.Equal(out, existing), missing, nil
 }
 
 // jsonEqual reports whether raw and want represent the same JSON value —
@@ -293,31 +301,11 @@ func jsonEqual(raw string, want any) bool {
 	return reflect.DeepEqual(got, want)
 }
 
-// joinPath composes an sjson path, escaping what has a meaning there, so any
-// key name is just a name.
-func joinPath(prefix, key string) string {
-	escaped := gjson.Escape(key)
-	if strings.HasPrefix(key, ":") {
-		escaped = `\` + escaped
-	}
-	if prefix == "" {
-		return escaped
-	}
-	return prefix + "." + escaped
-}
-
 // sortedKeys returns m's keys sorted, so repeated merges of the same fragment
 // produce a stable byte sequence — otherwise map iteration order would leak
 // into diffs.
-func sortedKeys(m map[string]any) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	// Ordering matters only for determinism; stable insertion order isn't
-	// preservable through Go's map, so alphabetic keeps diffs quiet.
-	sort.Strings(out)
-	return out
+func sortedKeys[V any](m map[string]V) []string {
+	return slices.Sorted(maps.Keys(m))
 }
 
 func containsDeep(list []any, item any) bool {
@@ -327,4 +315,19 @@ func containsDeep(list []any, item any) bool {
 		}
 	}
 	return false
+}
+
+// under reports whether something is known about a key or one inside it.
+func (b befores) under(path []string) bool {
+	return slices.ContainsFunc(b, func(x before) bool {
+		return len(x.Key) >= len(path) && slices.Equal(x.Key[:len(path)], path)
+	})
+}
+
+// putBack gives a key the value it had before loadout, or takes it out.
+func (b befores) putBack(doc []byte, at []string) ([]byte, error) {
+	if x := b.at(at); x != nil && x.Raw != "" {
+		return setRaw(doc, at, x.Raw)
+	}
+	return deleteKey(doc, at)
 }

@@ -50,11 +50,12 @@ func statusCmd() *cli.Command {
 				return err
 			}
 			printBroken(plan)
+			printClashes(plan)
 			printSkips(plan)
 			if err := printFolders(ctx, eng, f); err != nil {
 				return err
 			}
-			maybeUpdateHint(ctx, cmd)
+			printNews(ctx, cmd)
 			return brokenError(plan)
 		},
 	}

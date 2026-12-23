@@ -45,6 +45,9 @@ beforeEach(() => {
   vi.mocked(api.libraryGroups).mockResolvedValue(sampleGroups);
 });
 
+// The git repo part has the same items to tick; its own tests are in ShareRepo.test.tsx.
+vi.mock("../components/ShareRepo", () => ({ ShareRepo: () => null }));
+
 describe("ExportPage", () => {
   it("renders artifacts grouped by kind, profiles, and library entries", async () => {
     renderPage();

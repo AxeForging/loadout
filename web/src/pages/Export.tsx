@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, type Artifact } from "../api";
 import { BundleImport } from "../components/BundleImport";
+import { ShareRepo } from "../components/ShareRepo";
 import { PageHeader } from "../components/Layout";
 
 // Selective export: pick exactly which artifacts, profiles and custom
@@ -93,7 +94,7 @@ export function ExportPage() {
       <PageHeader
         crate="armory / share"
         title="Share"
-        sub="Send part of your store to a teammate as one file, or take in a file they sent you. For a team whose skills keep changing, follow a git repo under Sources instead — that tells you about updates; a bundle is a one-time copy."
+        sub="Put items into a git repo your team follows, so everyone hears about updates. Or send a bundle: one file, a one-time copy."
       />
 
       <p className="-mt-4 mb-8 text-sm">
@@ -102,7 +103,9 @@ export function ExportPage() {
         </a>
       </p>
 
-      <h2 className="mb-6 font-display text-lg font-semibold text-ink">Send: pick what goes in the bundle</h2>
+      <ShareRepo />
+
+      <h2 className="mb-6 mt-14 font-display text-lg font-semibold text-ink">Send a file: pick what goes in the bundle</h2>
 
       <section>
         <div className="flex items-center justify-between">

@@ -8,7 +8,48 @@
       "held": true,
       "heldAt": "v1.0.0",
       "newerTag": "v1.2.0",
-      "error": ""
+      "error": "",
+      "items": [
+        {
+          "kind": "skill",
+          "name": "review",
+          "id": "team-review",
+          "state": "kept-back",
+          "edited": true,
+          "commit": "1111111111111111111111111111111111111111",
+          "previous": "2222222222222222222222222222222222222222",
+          "refused": "3333333333333333333333333333333333333333",
+          "message": "feat: review v3",
+          "problem": "",
+          "settings": [],
+          "needs": []
+        }
+      ],
+      "leftOut": [
+        {
+          "kind": "command",
+          "name": "deploy",
+          "reason": "not-taken",
+          "paths": [],
+          "problem": "",
+          "settings": [],
+          "review": [],
+          "needs": []
+        },
+        {
+          "kind": "skill",
+          "name": "lint",
+          "reason": "same-name",
+          "paths": [
+            "a/lint",
+            "b/lint"
+          ],
+          "problem": "",
+          "settings": [],
+          "review": [],
+          "needs": []
+        }
+      ]
     },
     {
       "name": "tools",
@@ -18,7 +59,9 @@
       "held": false,
       "heldAt": "",
       "newerTag": "",
-      "error": ""
+      "error": "",
+      "items": [],
+      "leftOut": []
     },
     {
       "name": "broken",
@@ -28,7 +71,9 @@
       "held": false,
       "heldAt": "",
       "newerTag": "",
-      "error": "source \"broken\": refused URL"
+      "error": "source \"broken\": refused URL",
+      "items": [],
+      "leftOut": []
     }
   ]
 }

@@ -35,6 +35,9 @@ var kindDirs = map[domain.ArtifactKind]string{
 	domain.KindMCP:         "mcps",
 }
 
+// KindDir is the folder a store keeps artifacts of this kind in.
+func KindDir(kind domain.ArtifactKind) string { return kindDirs[kind] }
+
 // Store is an opened canonical store.
 type Store struct {
 	Root     string

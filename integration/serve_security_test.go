@@ -53,13 +53,8 @@ func serveEnv(t *testing.T, e *env, args ...string) *served {
 	if !slices.Contains(args, "--addr") { // the usual port can be taken
 		args = append(args, "--addr", "127.0.0.1:0")
 	}
-	cmd := exec.Command(binary(t), append([]string{"serve"}, args...)...)
-	cmd.Env = append(os.Environ(),
-		"HOME="+e.home,
-		"XDG_CONFIG_HOME="+filepath.Join(e.home, ".config"),
-		"XDG_DATA_HOME="+filepath.Join(e.home, ".local", "share"),
-		"TMPDIR="+tmp, // so tree() also sees upload leftovers
-	)
+	cmd := e.command("", "", append([]string{"serve"}, args...)...)
+	cmd.Env = append(cmd.Env, "TMPDIR="+tmp) // so tree() also sees upload leftovers
 	s := start(t, cmd)
 	s.env = e
 	return s

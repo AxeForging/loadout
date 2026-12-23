@@ -34,7 +34,7 @@ func TestMCP_UserScope_SyncWritesEveryAgentNativeConfig(t *testing.T) {
 	e.writeStoreMCP(t, "github",
 		"command: npx\nargs: [\"-y\", \"@modelcontextprotocol/server-github\"]\nenv:\n  GITHUB_TOKEN: ${GITHUB_TOKEN}\nscope: user\n")
 
-	e.mustRun("sync", "--yes")
+	e.mustAllow("sync", "--yes")
 
 	// claude-code: ~/.claude.json — a SIBLING of ~/.claude, the first file
 	// loadout manages outside an agent home.
@@ -101,7 +101,7 @@ func TestMCP_ProjectScope_RequiresProjectRootAndWritesDotMCPJSON(t *testing.T) {
 	}
 
 	project := t.TempDir()
-	e.mustRun("sync", "--project", project, "--yes")
+	e.mustAllow("sync", "--project", project, "--yes")
 	raw, err := os.ReadFile(filepath.Join(project, ".mcp.json"))
 	if err != nil {
 		t.Fatalf(".mcp.json not written: %v", err)
@@ -140,7 +140,7 @@ func TestMCP_Drift_HandEditIsDriftedLocalAndForeignEntriesSurvive(t *testing.T) 
 	}
 
 	e.mustRun("new", "mcp", "github")
-	e.mustRun("sync", "--yes")
+	e.mustAllow("sync", "--yes")
 
 	path := filepath.Join(e.home, ".claude.json")
 	raw, _ := os.ReadFile(path)

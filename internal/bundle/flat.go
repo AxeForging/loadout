@@ -311,16 +311,6 @@ func ImportFlat(s *store.Store, raw []byte) (*ImportPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	plan, err := PlanImport(s, root)
-	if err != nil {
-		if cleanup != nil {
-			cleanup()
-		}
-		return nil, err
-	}
-	// PlanImport's directory branch leaves cleanup nil (it doesn't own
-	// directories it didn't create) — here we did create one, so wire our
-	// own cleanup into the plan the caller already knows how to Close().
-	plan.cleanup = cleanup
-	return plan, nil
+	defer cleanup() // the plan has a copy of its own
+	return PlanImport(s, root)
 }

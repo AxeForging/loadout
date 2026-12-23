@@ -72,6 +72,7 @@ var hostileIDs = map[string]string{
 }
 
 func TestUntrustedPaths_BundleWithHostilePathChangesNothing(t *testing.T) {
+	t.Parallel()
 	eachEntrance(t, func(t *testing.T, enter func(*testing.T, victim, fakeBundle) (string, error)) {
 		for name, path := range hostilePaths {
 			t.Run(name, func(t *testing.T) {
@@ -85,6 +86,7 @@ func TestUntrustedPaths_BundleWithHostilePathChangesNothing(t *testing.T) {
 }
 
 func TestUntrustedPaths_BundleWithHostileIDChangesNothing(t *testing.T) {
+	t.Parallel()
 	eachEntrance(t, func(t *testing.T, enter func(*testing.T, victim, fakeBundle) (string, error)) {
 		for name, id := range hostileIDs {
 			t.Run(name, func(t *testing.T) {
@@ -100,6 +102,7 @@ func TestUntrustedPaths_BundleWithHostileIDChangesNothing(t *testing.T) {
 // TestUntrustedPaths_BundleIsCheckedWhole: one bad entry at the end stops the
 // good ones before it too — nothing is half-imported.
 func TestUntrustedPaths_BundleIsCheckedWhole(t *testing.T) {
+	t.Parallel()
 	eachEntrance(t, func(t *testing.T, enter func(*testing.T, victim, fakeBundle) (string, error)) {
 		good := skillAt("good", "skills/good").artifacts[0]
 		for name, bad := range map[string]fakeArtifact{
@@ -121,6 +124,7 @@ func TestUntrustedPaths_BundleIsCheckedWhole(t *testing.T) {
 // TestUntrustedPaths_BundleCannotTakeAnotherArtifactsPlace: a new ID aimed at
 // an existing skill's folder used to replace that skill without a word.
 func TestUntrustedPaths_BundleCannotTakeAnotherArtifactsPlace(t *testing.T) {
+	t.Parallel()
 	eachEntrance(t, func(t *testing.T, enter func(*testing.T, victim, fakeBundle) (string, error)) {
 		for name, path := range map[string]string{
 			"same place": "skills/mine", "trailing slash": "skills/mine/", "inside it": "skills/mine/sub", "other case": "skills/MINE",
@@ -150,6 +154,7 @@ func (v victim) shareStore(t *testing.T, arts ...fakeArtifact) {
 }
 
 func TestUntrustedPaths_SharedStoreWithHostileEntryChangesNothing(t *testing.T) {
+	t.Parallel()
 	mine := fakeArtifact{ID: "mine", Kind: "skill", Path: "skills/mine"}
 	check := func(t *testing.T, bad fakeArtifact, want string) {
 		v := newVictim(t)
@@ -229,6 +234,7 @@ var honest = map[string]fakeArtifact{
 }
 
 func TestUntrustedPaths_EveryKindIsCheckedAtEveryEntrance(t *testing.T) {
+	t.Parallel()
 	for _, kind := range allKinds(t) {
 		good, ok := honest[kind]
 		if !ok {
@@ -241,7 +247,7 @@ func TestUntrustedPaths_EveryKindIsCheckedAtEveryEntrance(t *testing.T) {
 				if out, err := enter(t, v, fakeBundle{artifacts: []fakeArtifact{good}}); err != nil {
 					t.Fatalf("import: %v\n%s", err, out)
 				}
-				v.mustRun("sync", "--yes")
+				v.mustAllow("sync", "--yes")
 				v.mustRun("rm", "--yes", "a1")
 				if out := v.mustRun("status"); strings.Contains(out, "a1") {
 					t.Errorf("a1 is still there after rm:\n%s", out)
@@ -267,6 +273,7 @@ func TestUntrustedPaths_EveryKindIsCheckedAtEveryEntrance(t *testing.T) {
 // --- honest stores keep working ---
 
 func TestUntrustedPaths_HonestLayoutsStillOpenSyncAndRemove(t *testing.T) {
+	t.Parallel()
 	const store = ".local/share/loadout/store/"
 	for name, tc := range map[string]struct {
 		arts      []fakeArtifact

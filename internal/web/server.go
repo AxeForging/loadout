@@ -57,6 +57,8 @@ type shared struct {
 	plans       map[string]pendingPlan
 	bundlePlans map[string]pendingBundlePlan
 	sourcePlans map[string]pendingSourcePlans
+	checkMu     sync.Mutex
+	sharePlans  map[string]pendingShare
 
 	bundlePlanTTL time.Duration // how long an import may wait for its answer
 }
@@ -65,6 +67,8 @@ type pendingSourcePlans struct {
 	plans   []*source.UpdatePlan
 	created time.Time
 }
+
+func (p pendingSourcePlans) made() time.Time { return p.created }
 
 type pendingPlan struct {
 	plan    *engine.Plan
@@ -91,6 +95,7 @@ func New(opts Options) *Server {
 		plans:         map[string]pendingPlan{},
 		bundlePlans:   map[string]pendingBundlePlan{},
 		sourcePlans:   map[string]pendingSourcePlans{},
+		sharePlans:    map[string]pendingShare{},
 		bundlePlanTTL: 10 * time.Minute,
 	}}
 	s.routes()
@@ -150,8 +155,19 @@ func (s *Server) routes() {
 	s.api("GET /api/sources", (*Server).handleSources)
 	s.api("POST /api/sources/add", (*Server).handleSourcesAdd)
 	s.api("POST /api/sources/check", (*Server).handleSourcesCheck)
+	s.api("GET /api/sources/news", (*Server).handleSourcesNews)
+	s.api("POST /api/sources/news", (*Server).handleSourcesNewsSwitch)
 	s.api("POST /api/sources/update/plan", (*Server).handleSourcesUpdatePlan)
 	s.api("POST /api/sources/update/apply", (*Server).handleSourcesUpdateApply)
+	s.api("POST /api/sources/undo/plan", (*Server).handleSourcesUndoPlan)
+	s.api("POST /api/sources/keep-back", (*Server).handleSourcesKeepBack)
+	s.api("POST /api/sources/import", (*Server).handleSourcesImport)
+	s.api("GET /api/share", (*Server).handleShares)
+	s.api("POST /api/share/plan", (*Server).handleSharePlan)
+	s.api("POST /api/share/commit", (*Server).handleShareCommit)
+	s.api("POST /api/share/push", (*Server).handleSharePush)
+	s.api("GET /api/settings/own", (*Server).handleOwnSettings)
+	s.api("POST /api/settings/own", (*Server).handleOwnSettingsAdopt)
 	s.api("GET /api/wizard/schema", (*Server).handleWizardSchema)
 	s.api("GET /api/wizard/presets", (*Server).handleWizardPresets)
 	s.api("GET /api/profiles", (*Server).handleProfiles)
@@ -254,7 +270,7 @@ func brokenJSON(p *engine.Plan) []map[string]any {
 	out := make([]map[string]any, 0, len(p.Broken))
 	for _, b := range p.Broken {
 		out = append(out, map[string]any{
-			"artifact": b.Artifact.ID, "kind": b.Artifact.Kind, "reason": b.Reason,
+			"artifact": b.Artifact.ID, "kind": b.Artifact.Kind, "reason": b.Reason, "agent": b.Agent, "file": b.Place,
 			"active": append([]engine.ActiveCopy{}, b.Active...),
 		})
 	}
@@ -280,6 +296,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"agents":    s.agents(r.Context()),
 		"pending":   len(plan.Changes()),
 		"conflicts": len(plan.Conflicts()),
+		"undecided": len(plan.Undecided()),
 		"states":    states,
 		"broken":    brokenJSON(plan),
 	})
@@ -333,7 +350,7 @@ func (s *Server) handleArtifact(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
-	f := engine.Filter{}
+	f := engine.Filter{Use: r.URL.Query()["use"]}
 	if a := r.URL.Query().Get("artifact"); a != "" {
 		f.Artifacts = []string{a}
 	}
@@ -346,7 +363,7 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(plan.Broken) > 0 { // the UI asks per item, so the others still work
-		writeErr(w, http.StatusInternalServerError, errors.New(plan.Broken[0].Reason))
+		writeErr(w, http.StatusInternalServerError, plan.Broken[0].Err())
 		return
 	}
 	type diffJSON struct {
@@ -392,16 +409,59 @@ type sourcePlanJSON struct {
 	Removed        []string `json:"removed"`
 
 	Ambiguous []source.AmbiguousSkill `json:"ambiguous"`
-	source.Refused
-	Review []review.Notice `json:"review"`
+	Review    []review.Notice         `json:"review"`
+
+	// Only names the items the plan is about when it isn't the whole source.
+	Only     []string         `json:"only"`
+	KeptBack []string         `json:"keptBack"`
+	LeftOut  []source.LeftOut `json:"leftOut"`
+	// Items are yours whose version in the source can't be used.
+	Items []source.ItemStatus `json:"items"`
+	Undo  bool                `json:"undo"`
+	// Diffs is what the plan changes, file by file.
+	Diffs []source.FileDiff `json:"diffs"`
 }
 
-func skillNames(sks []source.SkillDir) []string {
-	out := make([]string, 0, len(sks))
-	for _, sk := range sks {
-		out = append(out, sk.Label())
+func newSourcePlanJSON(plan *source.UpdatePlan) sourcePlanJSON {
+	return sourcePlanJSON{
+		Source: plan.Ref.Name, From: plan.Ref.Commit, To: plan.NewCommit,
+		UpToDate: plan.UpToDate, Log: emptyIfNil(plan.Log),
+		Changed:        titles(plan.Changed),
+		Added:          titles(plan.Added),
+		LocallyEdited:  titles(plan.LocallyEdited),
+		Conflicts:      titles(plan.Conflicts),
+		OwnedElsewhere: emptyIfNil(plan.OwnedElsewhere),
+		LegacyBaseline: emptyIfNil(plan.LegacyBaseline),
+		Removed:        emptyIfNil(plan.RemovedIDs),
+		Ambiguous:      append([]source.AmbiguousSkill{}, plan.Ambiguous...),
+		Review:         reviewJSON(plan.Review),
+		Only:           emptyIfNil(plan.Only),
+		KeptBack:       titles(plan.KeptBack),
+		LeftOut:        append([]source.LeftOut{}, plan.LeftOut...), Items: plan.Unusable(),
+		Undo:  plan.Undo,
+		Diffs: append([]source.FileDiff{}, plan.Diffs...),
+	}
+}
+
+func titles(items []source.Found) []string {
+	out := make([]string, 0, len(items))
+	for _, f := range items {
+		out = append(out, f.Title())
 	}
 	return out
+}
+
+type sourceErrorJSON struct {
+	Source string `json:"source"`
+	Error  string `json:"error"`
+}
+
+// planUpdate gives each repo its own time: one that hangs takes none from the
+// next.
+func (s *Server) planUpdate(ctx context.Context, name string, items []string) (*source.UpdatePlan, error) {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	return s.opts.Sources.PlanUpdate(ctx, name, items...)
 }
 
 func (s *Server) handleSourcesUpdatePlan(w http.ResponseWriter, r *http.Request) {
@@ -411,8 +471,16 @@ func (s *Server) handleSourcesUpdatePlan(w http.ResponseWriter, r *http.Request)
 	}
 	var req struct {
 		Sources []string `json:"sources"` // empty = all registered
+		Items   []string `json:"items"`   // only these, of the one source named
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
+		return
+	}
+	if len(req.Items) > 0 && len(req.Sources) != 1 {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("items need exactly one source"))
+		return
+	}
 	names := req.Sources
 	if len(names) == 0 {
 		refs, err := s.opts.Sources.Lock()
@@ -425,48 +493,98 @@ func (s *Server) handleSourcesUpdatePlan(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	if len(names) == 0 {
-		writeJSON(w, http.StatusOK, map[string]any{"plans": []sourcePlanJSON{}, "token": ""})
+		writeJSON(w, http.StatusOK, map[string]any{"plans": []sourcePlanJSON{}, "errors": []sourceErrorJSON{}, "token": ""})
 		return
 	}
 
-	// Fetching remotes must not hang the request forever.
-	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
-	defer cancel()
 	var plans []*source.UpdatePlan
 	out := make([]sourcePlanJSON, 0, len(names))
+	failed := []sourceErrorJSON{}
 	for _, name := range names {
-		plan, err := s.opts.Sources.PlanUpdate(ctx, name)
-		if err != nil {
+		plan, err := s.planUpdate(r.Context(), name, req.Items)
+		if err != nil && len(names) == 1 {
 			writeErr(w, http.StatusBadRequest, fmt.Errorf("plan %s: %w", name, err))
 			return
 		}
+		if err != nil { // the others can still be updated
+			failed = append(failed, sourceErrorJSON{name, err.Error()})
+			continue
+		}
 		plans = append(plans, plan)
-		out = append(out, sourcePlanJSON{
-			Source: name, From: plan.Ref.Commit, To: plan.NewCommit,
-			UpToDate: plan.UpToDate, Log: emptyIfNil(plan.Log),
-			Changed:        skillNames(plan.Changed),
-			Added:          skillNames(plan.Added),
-			LocallyEdited:  skillNames(plan.LocallyEdited),
-			Conflicts:      skillNames(plan.Conflicts),
-			OwnedElsewhere: emptyIfNil(plan.OwnedElsewhere),
-			LegacyBaseline: emptyIfNil(plan.LegacyBaseline),
-			Removed:        emptyIfNil(plan.RemovedIDs),
-			Ambiguous:      append([]source.AmbiguousSkill{}, plan.Ambiguous...),
-			Refused:        plan.Refused(),
-			Review:         reviewJSON(plan.Review),
-		})
+		out = append(out, newSourcePlanJSON(plan))
 	}
 
+	writeJSON(w, http.StatusOK, map[string]any{"plans": out, "errors": failed, "token": s.keepSourcePlans(plans)})
+}
+
+// keepSourcePlans holds plans until their one-shot token applies them.
+func (s *Server) keepSourcePlans(plans []*source.UpdatePlan) string {
+	return keepPlan(s, s.sourcePlans, pendingSourcePlans{plans: plans, created: time.Now()})
+}
+
+// keepPlan holds a plan under a new token, for takePlan, and forgets those
+// nobody answered for too long.
+func keepPlan[T interface{ made() time.Time }](s *Server, pending map[string]T, plan T) string {
 	token := newToken()
 	s.mu.Lock()
-	for t, p := range s.sourcePlans { // drop stale plans
-		if time.Since(p.created) > 10*time.Minute {
-			delete(s.sourcePlans, t)
-		}
+	defer s.mu.Unlock()
+	maps.DeleteFunc(pending, func(_ string, p T) bool { return stale(p.made()) })
+	pending[token] = plan
+	return token
+}
+
+// sourceRequest reads a request about items of one source, or answers why not.
+func (s *Server) sourceRequest(w http.ResponseWriter, r *http.Request, req any, complete func() bool) bool {
+	if s.opts.Sources == nil {
+		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("no store configured"))
+		return false
 	}
-	s.sourcePlans[token] = pendingSourcePlans{plans: plans, created: time.Now()}
-	s.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"plans": out, "token": token})
+	if err := json.NewDecoder(r.Body).Decode(req); err != nil || !complete() {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("name the source and the item"))
+		return false
+	}
+	return true
+}
+
+// handleSourcesUndoPlan plans going back one version for one item. It is
+// applied like an update, with the token.
+func (s *Server) handleSourcesUndoPlan(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Source string `json:"source"`
+		Item   string `json:"item"`
+	}
+	if !s.sourceRequest(w, r, &req, func() bool { return req.Source != "" && req.Item != "" }) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	plan, err := s.opts.Sources.PlanUndo(ctx, req.Source, req.Item)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	token := s.keepSourcePlans([]*source.UpdatePlan{plan})
+	writeJSON(w, http.StatusOK, map[string]any{"plans": []sourcePlanJSON{newSourcePlanJSON(plan)}, "errors": []sourceErrorJSON{}, "token": token})
+}
+
+// handleSourcesKeepBack notes a no to the version the source has now of these
+// items. No content changes, so the request itself is the yes.
+func (s *Server) handleSourcesKeepBack(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Source string   `json:"source"`
+		Items  []string `json:"items"`
+	}
+	if !s.sourceRequest(w, r, &req, func() bool { return req.Source != "" && len(req.Items) > 0 }) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	commit, err := s.opts.Sources.KeepBack(ctx, req.Source, req.Items)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"commit": commit})
 }
 
 func (s *Server) handleSourcesUpdateApply(w http.ResponseWriter, r *http.Request) {
@@ -532,15 +650,24 @@ type changeJSON struct {
 	Reason   string `json:"reason,omitempty"`
 	// ChangedKeys names the settings a merge would change (see engine.Item).
 	ChangedKeys []string `json:"changedKeys,omitempty"`
+	// Settings are those keys with their old and new value, for a settings item.
+	Settings []engine.SettingChange `json:"settings,omitempty"`
+	Notes    []string               `json:"notes,omitempty"`
+}
+
+func newChangeJSON(op string, it engine.Item) changeJSON {
+	return changeJSON{Op: op, Agent: string(it.Agent), Artifact: it.Artifact.ID, RelPath: it.RelPath, ChangedKeys: it.ChangedKeys, Settings: it.Settings(), Notes: it.Notes}
 }
 
 func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Agents    []string `json:"agents"`
 		Artifacts []string `json:"artifacts"`
+		// Use is whose value counts, "<setting>=<item>" (see engine.Filter).
+		Use []string `json:"use"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
-	f := engine.Filter{Artifacts: req.Artifacts}
+	f := engine.Filter{Artifacts: req.Artifacts, Use: req.Use}
 	for _, a := range req.Agents {
 		f.Agents = append(f.Agents, domain.AgentID(a))
 	}
@@ -556,17 +683,13 @@ func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	token := newToken()
 	s.mu.Lock()
-	for t, p := range s.plans { // drop stale plans
-		if time.Since(p.created) > 10*time.Minute {
-			delete(s.plans, t)
-		}
-	}
+	maps.DeleteFunc(s.plans, func(_ string, p pendingPlan) bool { return stale(p.created) })
 	s.plans[token] = pendingPlan{plan: plan, created: time.Now()}
 	s.mu.Unlock()
 
 	changes := make([]changeJSON, 0)
 	for _, it := range plan.Changes() {
-		changes = append(changes, changeJSON{Op: string(it.Op), Agent: string(it.Agent), Artifact: it.Artifact.ID, RelPath: it.RelPath, ChangedKeys: it.ChangedKeys})
+		changes = append(changes, newChangeJSON(string(it.Op), it))
 	}
 	conflicts := make([]changeJSON, 0)
 	for _, it := range plan.Conflicts() {
@@ -574,15 +697,52 @@ func (s *Server) handleSyncPlan(w http.ResponseWriter, r *http.Request) {
 		if it.LocalEdit {
 			op = "overwrite-local"
 		}
-		conflicts = append(conflicts, changeJSON{Op: op, Agent: string(it.Agent), Artifact: it.Artifact.ID, RelPath: it.RelPath, ChangedKeys: it.ChangedKeys})
+		conflicts = append(conflicts, newChangeJSON(op, it))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"token": token, "changes": changes, "conflicts": conflicts, "broken": brokenJSON(plan), "review": reviewJSON(plan.Review())})
+	writeJSON(w, http.StatusOK, map[string]any{"token": token, "changes": changes, "conflicts": conflicts, "broken": brokenJSON(plan), "review": reviewJSON(plan.Review()), "asks": planAsks(plan), "settings": list(plan.Clashes)})
+}
+
+// askJSON is an item that needs a yes of its own.
+type askJSON struct {
+	Artifact string           `json:"artifact"`
+	Kind     string           `json:"kind"`
+	Agents   []domain.AgentID `json:"agents"`
+	// Again: it had a yes, and changed since.
+	Again  bool            `json:"again"`
+	Review []review.Notice `json:"review"`
+	// OnlyIfReplaced: it is only written when files of the person are replaced.
+	OnlyIfReplaced bool `json:"onlyIfReplaced,omitempty"`
+}
+
+func asksJSON(asks []engine.Ask) []askJSON {
+	out := make([]askJSON, 0, len(asks))
+	for _, a := range asks {
+		out = append(out, askJSON{Artifact: a.Artifact.ID, Kind: string(a.Artifact.Kind), Agents: a.Agents, Again: a.Again, Review: reviewJSON(a.Review)})
+	}
+	return out
+}
+
+// planAsks lists the plan's asks, also those that only come up when the
+// person's own files are replaced.
+func planAsks(p *engine.Plan) []askJSON {
+	out := asksJSON(p.Asks())
+	forced := *p
+	forced.OverwriteConflicts = true
+	for _, a := range asksJSON(forced.Asks()) {
+		if !slices.ContainsFunc(out, func(o askJSON) bool { return o.Artifact == a.Artifact }) {
+			a.OnlyIfReplaced = true
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func (s *Server) handleSyncApply(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Token              string `json:"token"`
 		OverwriteConflicts bool   `json:"overwriteConflicts"`
+		// Allow names the items the person ticked, one by one.
+		Allow []string `json:"allow"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	pending, ok := takePlan(s, w, req.Token, "/api/sync/plan", "re-plan and review again", s.plans)
@@ -594,6 +754,9 @@ func (s *Server) handleSyncApply(w http.ResponseWriter, r *http.Request) {
 	// installed is a separate, explicit opt-in the client sets after seeing
 	// the conflicts.
 	pending.plan.OverwriteConflicts = req.OverwriteConflicts
+	for _, id := range req.Allow {
+		pending.plan.Allow(id)
+	}
 	n, err := s.opts.Engine.Apply(r.Context(), pending.plan, func(*engine.Plan) bool { return true })
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -604,7 +767,17 @@ func (s *Server) handleSyncApply(w http.ResponseWriter, r *http.Request) {
 	for _, h := range pending.plan.Held {
 		held = append(held, changeJSON{Op: "held", Agent: string(h.Item.Agent), Artifact: h.Item.Artifact.ID, RelPath: h.Item.RelPath, Reason: h.Reason})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"applied": n, "held": held})
+	writeJSON(w, http.StatusOK, map[string]any{"applied": n, "held": held, "waiting": asksJSON(pending.plan.Waiting)})
+}
+
+func stale(created time.Time) bool { return time.Since(created) > 10*time.Minute }
+
+// list is never null in JSON.
+func list[T any](items []T) []T {
+	if items == nil {
+		return []T{}
+	}
+	return items
 }
 
 func newToken() string {
@@ -645,9 +818,7 @@ func (s *Server) handleSources(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if refs == nil {
-		refs = []domain.SourceRef{}
-	}
+	refs = list(refs)
 	writeJSON(w, http.StatusOK, refs)
 }
 
@@ -663,6 +834,9 @@ func (s *Server) handleSourcesAdd(w http.ResponseWriter, r *http.Request) {
 		Subdir string `json:"subdir"`
 		// Aliases maps upstream skill names to local artifact names.
 		Aliases map[string]string `json:"aliases"`
+		// Only takes just these skills, none for an empty list; new ones are
+		// then offered, never taken by themselves. Absent takes everything.
+		Only []string `json:"only"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
@@ -686,21 +860,16 @@ func (s *Server) handleSourcesAdd(w http.ResponseWriter, r *http.Request) {
 	// Cloning a dead or slow remote must not hang the request forever.
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
-	result, err := s.opts.Sources.Add(ctx, name, exp.URL, exp.Ref, exp.Subdir, req.Aliases)
+	result, err := s.opts.Sources.AddChosen(ctx, name, exp.URL, exp.Ref, exp.Subdir, req.Aliases, req.Only)
 	if err = source.ExplainLinkRef(err, exp); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if result.Added == nil {
-		result.Added = []string{}
-	}
-	if result.Skipped == nil {
-		result.Skipped = []string{}
-	}
-	if result.Ambiguous == nil {
-		result.Ambiguous = []source.AmbiguousSkill{}
-	}
-	result.LeftOut = append([]source.LeftOut{}, result.LeftOut...)
+	result.Added = list(result.Added)
+	result.Skipped = list(result.Skipped)
+	result.Items = list(result.Items)
+	result.Ambiguous = list(result.Ambiguous)
+	result.LeftOut = list(result.LeftOut)
 	result.Review = reviewJSON(result.Review)
 	writeJSON(w, http.StatusOK, result)
 }
@@ -710,9 +879,13 @@ func (s *Server) handleSourcesCheck(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, []any{})
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	// Two tabs that ask at once take turns with loadout's copies of the repos.
+	s.checkMu.Lock()
+	defer s.checkMu.Unlock()
+	// New commits are downloaded, as for an update plan.
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	results, err := s.opts.Sources.Check(ctx)
+	results, err := s.opts.Sources.CheckItems(ctx)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -722,17 +895,57 @@ func (s *Server) handleSourcesCheck(w http.ResponseWriter, r *http.Request) {
 		Pinned    string `json:"pinned"`
 		Remote    string `json:"remote"`
 		HasUpdate bool   `json:"hasUpdate"`
-		Error     string `json:"error,omitempty"`
+		Held      bool   `json:"held"`
+		// NothingForYou: the repo moved, but nothing you have or could take did.
+		NothingForYou bool   `json:"nothingForYou"`
+		Error         string `json:"error,omitempty"`
+
+		Items   []source.ItemStatus `json:"items"`
+		LeftOut []source.LeftOut    `json:"leftOut"`
 	}
 	out := make([]checkJSON, 0, len(results))
 	for _, res := range results {
-		c := checkJSON{Name: res.Name, Pinned: res.Pinned, Remote: res.Remote, HasUpdate: res.HasUpdate}
-		if res.Err != nil {
-			c.Error = res.Err.Error()
+		c := checkJSON{
+			Name: res.Name, Pinned: res.Pinned, Remote: res.Remote, HasUpdate: res.HasUpdate,
+			Held: res.Held, NothingForYou: res.NothingForYou(),
+			Items: append([]source.ItemStatus{}, res.Items...), LeftOut: append([]source.LeftOut{}, res.LeftOut...),
+		}
+		if err := errors.Join(res.Err, res.ItemsErr); err != nil {
+			c.Error = err.Error()
 		}
 		out = append(out, c)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// handleSourcesNews says what the last checks found, without a new one.
+func (s *Server) handleSourcesNews(w http.ResponseWriter, _ *http.Request) {
+	doc := map[string]any{"updates": 0, "new": 0, "unreachable": 0, "checkedAt": "", "due": false, "byItself": false}
+	if m := s.opts.Sources; m != nil {
+		n := m.News(time.Now())
+		doc["updates"], doc["new"], doc["unreachable"], doc["due"] = n.Updates, n.New, n.Unreachable, n.Due
+		doc["byItself"] = m.ChecksByItself()
+		if !n.CheckedAt.IsZero() {
+			doc["checkedAt"] = n.CheckedAt.Format(time.RFC3339)
+		}
+	}
+	writeJSON(w, http.StatusOK, doc)
+}
+
+// handleSourcesNewsSwitch turns the check the UI makes by itself on or off.
+func (s *Server) handleSourcesNewsSwitch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ByItself *bool `json:"byItself"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ByItself == nil || s.opts.Sources == nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("say whether loadout may check by itself"))
+		return
+	}
+	if err := s.opts.Sources.SetChecksByItself(*req.ByItself); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.handleSourcesNews(w, r)
 }
 
 // ---- wizard ----
@@ -785,9 +998,7 @@ func (s *Server) handleProfiles(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if names == nil {
-		names = []string{}
-	}
+	names = list(names)
 	writeJSON(w, http.StatusOK, names)
 }
 
@@ -907,16 +1118,10 @@ func (s *Server) handleWizardPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	create, skip := wizard.Plan(s.opts.Engine.Store, answers)
-	if create == nil {
-		create = []string{}
-	}
-	if skip == nil {
-		skip = []string{}
-	}
+	create = list(create)
+	skip = list(skip)
 	warnings := wizard.NameWarnings(answers)
-	if warnings == nil {
-		warnings = []string{}
-	}
+	warnings = list(warnings)
 	writeJSON(w, http.StatusOK, map[string]any{"create": create, "skip": skip, "warnings": warnings})
 }
 
@@ -935,9 +1140,7 @@ func (s *Server) handleWizardGenerate(w http.ResponseWriter, r *http.Request) {
 	for _, a := range g.Created {
 		created = append(created, a.ID)
 	}
-	if g.Skipped == nil {
-		g.Skipped = []string{}
-	}
+	g.Skipped = list(g.Skipped)
 	writeJSON(w, http.StatusOK, map[string]any{"created": created, "skipped": g.Skipped})
 }
 
@@ -1094,36 +1297,16 @@ func (s *Server) planBundleImport(w http.ResponseWriter, tempFile string) {
 	s.mu.Unlock()
 	time.AfterFunc(s.bundlePlanTTL, func() { s.dropBundlePlan(token) })
 
-	if plan.New == nil {
-		plan.New = []domain.Artifact{}
-	}
-	if plan.Conflicts == nil {
-		plan.Conflicts = []domain.Artifact{}
-	}
-	if plan.Identical == nil {
-		plan.Identical = []string{}
-	}
-	if plan.Sources == nil {
-		plan.Sources = []domain.SourceRef{}
-	}
-	if plan.NewProfiles == nil {
-		plan.NewProfiles = []string{}
-	}
-	if plan.ConflictProfiles == nil {
-		plan.ConflictProfiles = []string{}
-	}
-	if plan.NewLibraryEntries == nil {
-		plan.NewLibraryEntries = []wizard.LibraryEntry{}
-	}
-	if plan.NewGroups == nil {
-		plan.NewGroups = []string{}
-	}
-	if plan.ConflictGroups == nil {
-		plan.ConflictGroups = []string{}
-	}
-	if plan.Warnings == nil {
-		plan.Warnings = []string{}
-	}
+	plan.New = list(plan.New)
+	plan.Conflicts = list(plan.Conflicts)
+	plan.Identical = list(plan.Identical)
+	plan.Sources = list(plan.Sources)
+	plan.NewProfiles = list(plan.NewProfiles)
+	plan.ConflictProfiles = list(plan.ConflictProfiles)
+	plan.NewLibraryEntries = list(plan.NewLibraryEntries)
+	plan.NewGroups = list(plan.NewGroups)
+	plan.ConflictGroups = list(plan.ConflictGroups)
+	plan.Warnings = list(plan.Warnings)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"token":             token,
 		"meta":              plan.Meta,
@@ -1174,9 +1357,7 @@ func (s *Server) handleBundleImportApply(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if applied == nil {
-		applied = []string{}
-	}
+	applied = list(applied)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"applied":             applied,
 		"sourcesAdded":        sourcesAdded,

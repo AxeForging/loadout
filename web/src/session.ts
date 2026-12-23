@@ -5,26 +5,43 @@
 // opens nothing: the next run has another one.
 
 const slot = "loadout-key";
-let kept = ""; // only by this tab, in a browser that gives the page no storage
+let kept = ""; // by this tab only: until it has opened something, or without storage
 
 /** Takes the key out of the address bar. Tells whether there was one. */
 export function takeKey(): boolean {
   const found = /^#([0-9a-f]{32})$/.exec(location.hash)?.[1];
   if (!found) return false;
   history.replaceState(null, "", location.pathname + location.search);
-  try {
-    localStorage.setItem(slot, found);
-  } catch {
-    kept = found;
-  }
+  // Any website can open an address with a made-up key. It must not take the
+  // place of the one that works, so confirmKey stores it.
+  kept = found;
   return true;
 }
 
+/** The server took this key: other tabs and later visits use it too. */
+export function confirmKey(works: string) {
+  if (works !== kept) return;
+  try {
+    localStorage.setItem(slot, works);
+    kept = "";
+  } catch {
+    // This tab goes on with it.
+  }
+}
+
+/** The server refused this key. Tells whether there is another one to try. */
+export function refuseKey(wrong: string): boolean {
+  if (wrong === kept) kept = "";
+  const other = key();
+  return other !== "" && other !== wrong;
+}
+
 export function key(): string {
+  if (kept) return kept;
   try {
     // Another tab can have opened a newer address.
-    return localStorage.getItem(slot) ?? kept;
+    return localStorage.getItem(slot) ?? "";
   } catch {
-    return kept;
+    return "";
   }
 }

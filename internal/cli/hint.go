@@ -2,52 +2,87 @@ package cli
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/AxeForging/loadout/internal/config"
+	"github.com/AxeForging/loadout/internal/source"
 	"github.com/urfave/cli/v3"
 )
 
-// Opt-in, non-intrusive source-update hint. Off by default; enabled with
-// updates.checkOnRun in config.yaml. Failures are always silent, the network
-// budget is 2 seconds, results are cached for updates.intervalHours (24 by
-// default), and nothing is ever applied — at most one trailing hint line is
-// printed. The cache itself lives in internal/config so the TUI dashboard
-// can read the same signal.
+// newsAge is after how long a count says nothing any more.
+const newsAge = 7 * 24 * time.Hour
 
-func saveUpdateCache(updates int) { config.SaveUpdateCache(updates) }
+// checkOnRunTimeout is how long a check that nobody asked for just now may
+// hold up the prompt.
+const checkOnRunTimeout = 5 * time.Second
 
-// maybeUpdateHint is called at the end of read-heavy commands (status, sync).
-func maybeUpdateHint(ctx context.Context, cmd *cli.Command) {
-	cfg, err := config.Load()
-	if err != nil || !cfg.Updates.CheckOnRun {
+// printNews ends 'status' and 'sync' with one line about the sources, from
+// what the last check found. It is for a person at a terminal: a pipe gets the
+// same output as ever. It asks the network only for someone who set
+// updates.checkOnRun: at most once a day, for a few seconds, and quietly.
+func printNews(ctx context.Context, cmd *cli.Command) {
+	if !atTerminal() {
 		return
 	}
-	interval := time.Duration(cfg.Updates.IntervalHours) * time.Hour
-	if interval <= 0 {
-		interval = 24 * time.Hour
-	}
-
-	if cache, ok := config.LoadUpdateCache(); ok && time.Since(cache.CheckedAt) < interval {
-		if cache.Updates > 0 {
-			say("\nhint: %d source(s) have updates — run 'loadout update' (or 'loadout check' for details)\n", cache.Updates)
-		}
-		return
-	}
-
 	m, err := newSourceManager(cmd)
 	if err != nil {
 		return
 	}
-	checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	results, err := m.Check(checkCtx)
-	if err != nil {
-		return
+	now := time.Now()
+	news := m.News(now)
+	if cfg, err := config.Load(); err == nil && cfg.Updates.CheckOnRun && news.Sources > 0 &&
+		now.Sub(news.TriedAt) >= max(24, time.Duration(cfg.Updates.IntervalHours))*time.Hour {
+		ctx, cancel := context.WithTimeout(ctx, checkOnRunTimeout)
+		_, _ = m.CheckItems(ctx) // what failed is remembered, too
+		cancel()
+		now = time.Now()
+		news = m.News(now)
 	}
-	updates := countUpdates(results)
-	saveUpdateCache(updates)
-	if updates > 0 {
-		say("\nhint: %d source(s) have updates — run 'loadout update' (or 'loadout check' for details)\n", updates)
+	if line := newsLine(news, now); line != "" {
+		say("\n%s\n", line)
 	}
+}
+
+// newsLine is empty when there is nothing to say.
+func newsLine(n source.News, now time.Time) string {
+	if n.CheckedAt.IsZero() {
+		return ""
+	}
+	age := now.Sub(n.CheckedAt)
+	if age >= newsAge {
+		return fmt.Sprintf("Your sources were last checked %d days ago: loadout check", int(age.Hours()/24))
+	}
+	var parts []string
+	next := "loadout check"
+	if n.Updates > 0 {
+		parts, next = append(parts, counted(n.Updates, "update")), "loadout update"
+	}
+	if n.New > 0 {
+		parts = append(parts, counted(n.New, "new item"))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s from your sources (checked %s): %s", strings.Join(parts, " and "), ago(age), next)
+}
+
+func counted(n int, what string) string {
+	if n != 1 {
+		what += "s"
+	}
+	return fmt.Sprintf("%d %s", n, what)
+}
+
+func ago(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%d min ago", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d h ago", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d days ago", int(d.Hours()/24))
 }

@@ -120,6 +120,7 @@ func (e *env) runHook(command string) {
 }
 
 func TestClaudeFolder_SetInstallsEverythingThereAndNothingElsewhere(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{".claude-personal", "with space", "it's $HOME \"q\""} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
@@ -127,7 +128,7 @@ func TestClaudeFolder_SetInstallsEverythingThereAndNothingElsewhere(t *testing.T
 			mustWrite(t, filepath.Join(folder, ".claude.json"), `{"numStartups": 7, "mcpServers": {"mine": {"command": "deno"}}}`)
 			e.fillStore()
 
-			out := e.in(folder, "sync", "--yes")
+			out := e.in(folder, e.allowing("sync", "--yes")...)
 			wantContains(t, out, folder, "CLAUDE_CONFIG_DIR")
 
 			for _, rel := range []string{"skills/demo/SKILL.md", "commands/plan.md", "hooks/loadout-guard.sh"} {
@@ -187,7 +188,7 @@ func TestClaudeFolder_UnsetAndEmptyStayAsTheyWere(t *testing.T) {
 		mustWrite(t, e.storePath("hooks", "guard", "hook.yaml"), "event: pre-tool\nmatcher: Bash\ntimeoutSeconds: 10\n")
 		dir := t.TempDir()
 		var all string
-		for _, args := range [][]string{{"sync", "--yes"}, {"status"}, {"agents"}, {"doctor"}, {"sync"}, {}} {
+		for _, args := range [][]string{e.allowing("sync", "--yes"), {"status"}, {"agents"}, {"doctor"}, {"sync"}, {}} {
 			out, err := e.runEnv(dir, vars, args...)
 			if err != nil {
 				t.Fatalf("%s: %v failed: %v\n%s", name, args, err, out)
@@ -228,11 +229,12 @@ func TestClaudeFolder_UnsetAndEmptyStayAsTheyWere(t *testing.T) {
 // Claude Code takes these literally, from the folder it is started in, so
 // every project gets another folder. loadout can't know which one is meant.
 func TestClaudeFolder_NotAFullPathIsRefusedAndNothingIsWritten(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"relative", "./relative", "~/.claude-personal", " "} {
 		t.Run(value, func(t *testing.T) {
 			e := newEnv(t)
 			e.fillStore()
-			e.mustRun("sync", "--yes")
+			e.mustAllow("sync", "--yes")
 			before, state := snapshotDir(t, e.home), e.stateYAML()
 			cwd := t.TempDir()
 			if err := os.Mkdir(filepath.Join(cwd, "relative"), 0o755); err != nil {
@@ -272,7 +274,7 @@ func TestClaudeFolder_MissingIsNamedAndNotCreated(t *testing.T) {
 	e := newEnv(t)
 	e.fillStore()
 	folder := filepath.Join(e.home, "typo")
-	wantContains(t, e.in(folder, "sync", "--yes"), "claude-code skipped", folder, "CLAUDE_CONFIG_DIR")
+	wantContains(t, e.in(folder, e.allowing("sync", "--yes")...), "claude-code skipped", folder, "CLAUDE_CONFIG_DIR")
 	if exists(folder) {
 		t.Error("a folder that doesn't exist must not be created: it may be a typo")
 	}
@@ -285,7 +287,7 @@ func TestClaudeFolder_TwoFoldersDoNotMix(t *testing.T) {
 	e := newEnv(t)
 	work, personal := e.mkdir("work"), e.mkdir("personal")
 	e.fillStore()
-	e.in(work, "sync", "--yes")
+	e.in(work, e.allowing("sync", "--yes")...)
 
 	// Nothing is installed in the other two, and both say where it is.
 	for name, status := range map[string]string{"personal": e.in(personal, "status"), "~/.claude": e.mustRun("status")} {
@@ -302,8 +304,8 @@ func TestClaudeFolder_TwoFoldersDoNotMix(t *testing.T) {
 	out := e.in(personal, "rm", "--yes", "--keep-store", "demo")
 	wantContains(t, out, "Nothing to remove.")
 
-	e.in(personal, "sync", "--yes")
-	e.mustRun("sync", "--yes")
+	e.in(personal, e.allowing("sync", "--yes")...)
+	e.mustAllow("sync", "--yes")
 
 	// An edit in one is an edit in one.
 	mustWrite(t, filepath.Join(work, "skills", "demo", "SKILL.md"), "edited\n")
@@ -352,11 +354,11 @@ func TestClaudeFolder_SwitchingLoadoutLeavesOtherFoldersAlone(t *testing.T) {
 	work := e.mkdir("work")
 	e.fillStore()
 	e.mustRun("loadouts", "save", "small", "plan")
-	e.mustRun("sync", "--yes")
+	e.mustAllow("sync", "--yes")
 	before := snapshotDir(t, e.claude())
-	e.in(work, "sync", "--yes")
+	e.in(work, e.allowing("sync", "--yes")...)
 
-	e.in(work, "loadouts", "switch", "small", "--yes")
+	e.in(work, e.allowing("loadouts", "switch", "small", "--yes")...)
 	if exists(filepath.Join(work, "skills", "demo")) || !exists(filepath.Join(work, "commands", "plan.md")) {
 		t.Error("switch did not take effect in the folder that is set")
 	}
@@ -377,14 +379,14 @@ func TestClaudeFolder_OldInstallsInDefaultFolderAreNamed(t *testing.T) {
 	e := newEnv(t)
 	folder := e.mkdir(".claude-personal")
 	e.fillStore()
-	e.mustRun("sync", "--yes")
+	e.mustAllow("sync", "--yes")
 	before := snapshotDir(t, e.claude())
 
 	for _, args := range [][]string{{"status"}, {"sync", "--dry-run"}, {"doctor"}, {"agents"}, {}} {
 		wantContains(t, e.in(folder, args...), folder, e.claude(), "demo")
 	}
 	wantContains(t, e.in(folder, "status"), filepath.Join(e.home, ".claude.json"))
-	e.in(folder, "sync", "--yes")
+	e.in(folder, e.allowing("sync", "--yes")...)
 
 	// Removing it from the store would leave the old copy without a source.
 	out := e.in(folder, "rm", "--yes", "demo")
@@ -418,7 +420,7 @@ func TestClaudeFolder_SetToDefaultFolder(t *testing.T) {
 			}
 		}
 		e.fillStore()
-		e.mustRun("sync", "--yes")
+		e.mustAllow("sync", "--yes")
 
 		status := e.in(folder, "status")
 		for _, a := range []string{"demo", "style", "plan", "guard"} {
@@ -430,7 +432,7 @@ func TestClaudeFolder_SetToDefaultFolder(t *testing.T) {
 			t.Errorf("link=%v: github is %q, want missing: Claude Code reads another .claude.json now", viaLink, got)
 		}
 		wantContains(t, status, filepath.Join(e.home, ".claude.json"))
-		e.in(folder, "sync", "--yes")
+		e.in(folder, e.allowing("sync", "--yes")...)
 		wantContains(t, mustRead(t, e.claude(".claude.json")), `"github"`)
 		if n := strings.Count(mustRead(t, e.claude("settings.json")), "loadout-guard.sh"); n != 1 {
 			t.Errorf("link=%v: hook is wired %d times, it would run that often", viaLink, n)
@@ -456,7 +458,7 @@ func TestClaudeFolder_ProjectFilesAreShared(t *testing.T) {
 	e.mustRun("init")
 	e.mustRun("new", "mcp", "search")
 	e.writeStoreMCP(t, "search", "transport: http\nurl: https://mcp.example.com/v1\nscope: project\n")
-	e.mustRun("sync", "--project", project, "--yes")
+	e.mustAllow("sync", "--project", project, "--yes")
 
 	out := e.in(folder, "status", "--project", project)
 	if got := stateOf(t, out, "search"); got != "in-sync" {

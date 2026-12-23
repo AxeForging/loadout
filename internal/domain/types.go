@@ -5,6 +5,8 @@ package domain
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 )
 
 // AgentID identifies a supported coding agent.
@@ -159,6 +161,25 @@ type SourceRef struct {
 // OriginSource formats the artifact origin for a named source.
 func OriginSource(name string) string { return "source:" + name }
 
+const droppedBy = "dropped-by:"
+
+// OriginDropped is the origin of an item that the named source no longer has:
+// nothing updates it any more, and it is still somebody else's work.
+func OriginDropped(name string) string { return droppedBy + name }
+
+// CameFrom is the source an item was taken from, or "" for one of the
+// person's own. dropped: that source doesn't have it any more.
+func (a Artifact) CameFrom() (source string, dropped bool) {
+	if name, ok := strings.CutPrefix(a.Origin, droppedBy); ok {
+		return name, true
+	}
+	name, _ := strings.CutPrefix(a.Origin, OriginSource(""))
+	if name == a.Origin {
+		return "", false
+	}
+	return name, false
+}
+
 // HookSpec is the canonical hook definition (hooks/<name>/hook.yaml).
 type HookSpec struct {
 	// Event is the agent-agnostic hook event, e.g. "pre-tool", "post-tool",
@@ -169,6 +190,27 @@ type HookSpec struct {
 	TimeoutSeconds int `yaml:"timeoutSeconds,omitempty"`
 	// Script is the entry point within the artifact directory.
 	Script string `yaml:"script,omitempty"`
+}
+
+// HookEvents are the events a hook can name.
+var HookEvents = []string{"pre-tool", "post-tool", "prompt-submit", "stop"}
+
+// HookProblem says why no agent could run a hook with these files, or "".
+func HookProblem(files map[string][]byte) string {
+	raw, ok := files["hook.yaml"]
+	if !ok {
+		return "it has no hook.yaml"
+	}
+	h, err := ParseHookSpec(raw)
+	switch {
+	case err != nil:
+		return err.Error()
+	case !slices.Contains(HookEvents, h.Event):
+		return fmt.Sprintf("hook.yaml: there is no event %q (%s)", h.Event, strings.Join(HookEvents, ", "))
+	case files[h.Script] == nil:
+		return fmt.Sprintf("its script %q is missing", h.Script)
+	}
+	return ""
 }
 
 // ParseHookSpec decodes a hook.yaml document and applies defaults.

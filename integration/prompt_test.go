@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,12 +38,7 @@ func (e *env) signalAt(sig os.Signal, args ...string) (string, error) {
 
 func (e *env) atPrompt(then func(*os.Process, io.Writer), args ...string) (string, error) {
 	e.t.Helper()
-	cmd := exec.Command(binary(e.t), args...)
-	cmd.Env = append(os.Environ(),
-		"HOME="+e.home,
-		"XDG_CONFIG_HOME="+filepath.Join(e.home, ".config"),
-		"XDG_DATA_HOME="+filepath.Join(e.home, ".local", "share"),
-	)
+	cmd := e.command("", "", args...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		e.t.Fatal(err)

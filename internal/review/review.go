@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"sort"
@@ -31,6 +30,9 @@ const (
 	Removes = "removes" // something that protects goes away
 	Sets    = "sets"    // other settings, by name, so nothing is left unsaid
 
+	// Unknown is a setting loadout has no idea about. It counts as running.
+	Unknown = "unknown"
+
 	protects = "protects" // no notice: only when it goes away, see NotIn
 )
 
@@ -41,22 +43,23 @@ type Notice struct {
 	Agents   []string `json:"agents,omitempty"`
 	Does     string   `json:"does"`
 	What     string   `json:"what"`
-	// Read is where a script that is only named in What can be read.
-	Read string `json:"read,omitempty"`
 	// OnlyIfReplaced: it applies only when the person also chooses to replace
 	// a file or an item of their own.
 	OnlyIfReplaced bool `json:"onlyIfReplaced,omitempty"`
-
-	named bool
+	// Files are those it is about that get run, with their text.
+	Files []File `json:"files,omitempty"`
 }
 
 // Fact is one thing content does. sum tells two versions of it apart when the
 // text can't (a script's content, a masked value). open: a secret may be
-// readable in it. named: the text is a file's name, its content isn't shown.
+// readable in it.
 type Fact struct {
 	does, label, item, sum string
-	open, named            bool
+	open                   bool
+	file, text             string // the file that gets run
 }
+
+const hookLabel = "hook: "
 
 type Facts []Fact
 
@@ -110,65 +113,50 @@ func (f Facts) Without(does string) Facts {
 	return out
 }
 
+// Sum is one hash for all the facts, whatever their order.
+func (f Facts) Sum() string {
+	lines := make([]string, len(f))
+	for i, x := range f {
+		lines[i] = fmt.Sprintf("%q %q %q %q", x.does, x.label, x.item, x.sum)
+	}
+	sort.Strings(lines)
+	return hash([]byte(strings.Join(lines, "\n")))
+}
+
+// Asking are the facts that need a yes of their own.
+func (f Facts) Asking() Facts { return f.Without(Sets).Without(protects) }
+
 // Notices groups facts with the same label into one line each.
 func (f Facts) Notices(artifact, kind string) []Notice {
-	type group struct {
-		does, label string
-		named       bool
-	}
-	items := map[group][]string{}
+	type group struct{ does, label string }
+	items, files := map[group][]string{}, map[group][]File{}
 	var order []group
-	for _, does := range []string{Runs, Allows, Removes, Sets} {
+	for _, does := range []string{Runs, Allows, Removes, Unknown, Sets} {
 		for _, x := range f {
 			if x.does != does {
 				continue
 			}
-			g := group{does, x.label, x.named}
+			g := group{does, x.label}
 			if _, ok := items[g]; !ok {
 				order = append(order, g)
 			}
 			items[g] = append(items[g], x.item)
+			if x.file != "" {
+				files[g] = append(files[g], fileOf(x.file, x.text))
+			}
 		}
 	}
 	out := make([]Notice, 0, len(order))
 	for _, g := range order {
-		out = append(out, Notice{Artifact: safetext.Line(artifact), Kind: kind, Does: g.does, What: safetext.Line(g.label + strings.Join(items[g], ", ")), named: g.named})
+		out = append(out, Notice{Artifact: safetext.Line(artifact), Kind: kind, Does: g.does, What: safetext.Line(g.label + strings.Join(items[g], ", ")), Files: files[g]})
 	}
 	return out
 }
 
 // Of compares two versions of an artifact as the store holds it; before is
-// empty for a new one. The files of now can be read at the path at, if any.
+// empty for a new one. The files of now can be read in the folder at, if any.
 func Of(a domain.Artifact, now, before domain.Content, at string) []Notice {
-	return Readable(Artifact(a.Kind, now.Files).NotIn(Artifact(a.Kind, before.Files)).Notices(a.ID, string(a.Kind)), Place(a, now, at))
-}
-
-// Place is where a person finds what an artifact runs, when its files are at
-// the path at: a hook's script, or the folder of a skill.
-func Place(a domain.Artifact, content domain.Content, at string) string {
-	if at == "" {
-		return ""
-	}
-	if abs, err := filepath.Abs(at); err == nil {
-		at = abs
-	}
-	if a.Kind == domain.KindHook {
-		if spec, err := domain.ParseHookSpec(content.Files["hook.yaml"]); err == nil {
-			return filepath.Join(at, filepath.FromSlash(spec.Script))
-		}
-	}
-	return at
-}
-
-// Readable adds the place to the notices that only name a script. An agent's
-// setting names the installed one, which isn't there yet.
-func Readable(notices []Notice, place string) []Notice {
-	for i, n := range notices {
-		if n.named || n.Does == Runs && n.Kind == string(domain.KindHook) {
-			notices[i].Read = safetext.Line(place)
-		}
-	}
-	return notices
+	return At(Artifact(a.Kind, now.Files).NotIn(Artifact(a.Kind, before.Files)).Notices(a.ID, string(a.Kind)), at)
 }
 
 // Artifact reads an artifact's files as the store holds them.
@@ -219,9 +207,9 @@ func SkillFile(name string, raw []byte) Facts {
 	case strings.EqualFold(path.Join(path.Base(path.Dir(name)), base), "agents/openai.yaml"):
 		return codexExtras(name, raw)
 	case loadedByItself(name):
-		return Facts{{does: Runs, label: "files an agent may load by itself, look at them: ", item: name, sum: hash(raw), named: true}}
+		return Facts{{does: Runs, label: "files an agent may load by itself, look at them: ", item: name, sum: hash(raw), file: name, text: string(raw)}}
 	case executable(name, raw):
-		return Facts{{does: Runs, label: "files that can run: ", item: name, sum: hash(raw), named: true}}
+		return Facts{{does: Runs, label: "files that can run: ", item: name, sum: hash(raw), file: name, text: string(raw)}}
 	}
 	return nil
 }
@@ -319,19 +307,21 @@ func Check(a domain.Artifact, c domain.Content) error {
 	return nil
 }
 
-var scriptExt = map[string]bool{}
-
-func init() {
-	for _, ext := range strings.Fields(`sh bash zsh fish ksh csh tcsh nu elv command tool ps1 psm1 bat cmd exe com msi scr vbs vbe jse wsf hta reg
-		py pyw pyz pyc js mjs cjs jsx ts mts cts tsx rb pl pm php phar lua tcl awk r jar groovy scpt applescript workflow desktop appimage
-		so dylib dll node wasm deb rpm pkg dmg`) {
-		scriptExt["."+ext] = true
+// plainExt and plainName are files that hold text, data or pictures. Any other
+// one counts as something that can run.
+var (
+	plainExt = map[string]bool{
+		".md": true, ".mdx": true, ".txt": true, ".rst": true, ".adoc": true, ".json": true, ".jsonl": true,
+		".yaml": true, ".yml": true, ".toml": true, ".xml": true, ".csv": true, ".tsv": true, ".html": true, ".css": true,
+		".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".svg": true, ".ico": true, ".pdf": true,
+		".ttf": true, ".otf": true, ".woff": true, ".woff2": true, ".tmpl": true, ".template": true, ".example": true,
 	}
-}
+	plainName = regexp.MustCompile(`^(licen[sc]e|copying|notice|readme|changelog|authors|version|\.gitignore|\.gitattributes|\.gitkeep)$`)
+)
 
 func executable(name string, raw []byte) bool {
 	name = strings.ToLower(name)
-	if scriptExt[path.Ext(name)] || path.Base(name) == "makefile" || path.Base(name) == "justfile" {
+	if !plainExt[path.Ext(name)] && !plainName.MatchString(path.Base(name)) {
 		return true
 	}
 	for _, folder := range strings.Split(path.Dir(name), "/") {
@@ -352,11 +342,14 @@ func hookSpec(raw []byte, files map[string][]byte) Fact {
 	if err != nil {
 		return unreadable("hook.yaml", raw)
 	}
-	return Fact{does: Runs, item: hookLine(spec.Script, spec.Event, spec.Matcher), sum: hash(raw) + hash(files[spec.Script])}
+	return Fact{does: Runs, item: hookLine(spec.Script, spec.Event, spec.Matcher), sum: hash(raw) + hash(files[spec.Script]), file: spec.Script, text: string(files[spec.Script])}
 }
 
 func hookLine(command, event, matcher string) string {
 	line := command + " on " + event
+	if fetchesNewest(strings.Fields(command)) {
+		line += " (" + newest + ")"
+	}
 	if matcher != "" {
 		line += ", for " + matcher
 	}
@@ -396,7 +389,7 @@ func Markdown(raw []byte) Facts {
 	for _, re := range []*regexp.Regexp{inlineRe, fencedRe} {
 		for _, m := range re.FindAllStringSubmatch(text, -1) {
 			if command := strings.TrimSpace(m[1]); command != "" {
-				line, _ := running(command)
+				line, _ := running("", command)
 				out = append(out, Fact{does: Runs, label: "runs when it is used: ", item: "`" + line + "`", sum: hash([]byte(command))})
 			}
 		}
@@ -466,9 +459,16 @@ var (
 	pluginRe = regexp.MustCompile(`(?i)^(enabledPlugins|extraKnownMarketplaces|plugins|marketplaces)(\.|$)`)
 	// tightensRe wins over both: these lists only take away.
 	tightensRe = regexp.MustCompile(`(?i)\.(deny|ask|exclude|excluded)$|disallow`)
+	// harmlessRe names the settings known to change only how the agent looks,
+	// talks or thinks. The rest is Unknown.
+	harmlessRe = regexp.MustCompile(`^(\$schema|model|model\.(name|maxSessionTurns)|theme|language|outputStyle|verbose|effortLevel|` +
+		`alwaysThinkingEnabled|showThinkingSummaries|fastMode|cleanupPeriodDays|includeCoAuthoredBy|attribution(\..*)?|spinner\w+(\..*)?|` +
+		`showTurnDuration|prefersReducedMotion|terminalProgressBarEnabled|editorMode|viewMode|ui\..*|general\.vimMode)$`)
 	// protectsRe: what a person would miss when it is gone.
 	protectsRe = regexp.MustCompile(`(?i)deny|denied|disallow|\.ask$|exclu|disable|block|forbid|restrict|require|sandbox\.enabled`)
 )
+
+const setsLabel = "also sets "
 
 // wordRe: one word, which can be a password but starts nothing.
 var wordRe = regexp.MustCompile(`^[\w.-]*$`)
@@ -510,7 +510,7 @@ func setting(at string, value any) Facts {
 		return out
 	}
 
-	does := Sets
+	does, label := Unknown, "loadout doesn't know what these settings do: "
 	list, isList := value.([]any)
 	_, empty := value.(map[string]any)
 	empty = empty || isList && len(list) == 0
@@ -520,17 +520,18 @@ func setting(at string, value any) Facts {
 	switch {
 	case plugin:
 		does = Runs
-	case empty: // named under "sets"
-	case tightensRe.MatchString(at):
+	case empty, tightensRe.MatchString(at), harmlessRe.MatchString(at):
+		does, label = Sets, setsLabel
 	case loosensRe.MatchString(at):
 		does = Allows
 	case startsRe.MatchString(at):
 		does = Runs
 	}
 	var out Facts
-	if does == Sets {
+	whole := does == Sets || does == Unknown
+	if whole {
 		text, open := compact(last, value)
-		out = append(out, Fact{does: Sets, label: "also sets ", item: at + "=" + text, sum: hash(encode(value)), open: open})
+		out = append(out, Fact{does: does, label: label, item: at + "=" + text, sum: hash(encode(value)), open: open})
 	}
 	for _, v := range list {
 		name := last
@@ -540,10 +541,13 @@ func setting(at string, value any) Facts {
 		text, open := compact(name, v)
 		word, isWord := v.(string)
 		if hidden := isWord && domain.SecretName(name) && wordRe.MatchString(word); does == Runs && !hidden {
-			text, open = running(v)
+			text, open = running("", v)
+		}
+		if c, ok := v.(string); ok && does == Runs && fetchesNewest(strings.Fields(c)) {
+			text += " (" + newest + ")"
 		}
 		fact := Fact{does: does, label: at + ": ", item: text, sum: hash(encode(v)), open: open}
-		if does != Sets {
+		if !whole {
 			out = append(out, fact)
 		}
 		if protectsRe.MatchString(at) && v != false && v != nil {
@@ -561,7 +565,7 @@ func hooks(events map[string]any) Facts {
 	var out Facts
 	add := func(event, matcher string, h any) {
 		text, open := hookText(h)
-		f := Fact{does: Runs, label: "hook: ", item: hookLine(text, event, matcher), sum: hash(encode(h)), open: open}
+		f := Fact{does: Runs, label: hookLabel, item: hookLine(text, event, matcher), sum: hash(encode(h)), open: open}
 		out = append(out, f)
 		f.does = protects
 		out = append(out, f)
@@ -606,9 +610,9 @@ func hookText(h any) (string, bool) {
 		}
 	}
 	if ok && isText {
-		return running(command)
+		return running("", command)
 	}
-	return running(h)
+	return running("", h)
 }
 
 // mcpServer shows what an MCP server starts or where it connects, with the
@@ -621,27 +625,38 @@ func mcpServer(name string, server map[string]any) Fact {
 		open = open || o
 		return text
 	}
-	run := func(v any) string {
-		text, o := running(v)
+	run := func(before string, v any) string {
+		text, o := running(before, v)
 		open = open || o
 		return text
 	}
 	if c, ok := server["command"]; ok {
-		words := []string{"starts", quoted(run(c))}
+		words, plain := []string{"starts", quoted(run("", c))}, strings.Fields(fmt.Sprint(c))
 		args, isList := server["args"].([]any)
 		if !isList && server["args"] != nil {
 			args = []any{server["args"]}
 		}
+		before := ""
 		for _, a := range args {
-			words = append(words, quoted(run(a)))
+			plain = append(plain, strings.Fields(fmt.Sprint(a))...)
+			words = append(words, quoted(run(before, a)))
+			before = fmt.Sprint(a) + " "
 		}
 		line = append(line, clip(strings.Join(words, " ")))
+		if fetchesNewest(plain) {
+			line = append(line, newest)
+		}
 	} else if server["args"] != nil {
-		line = append(line, "args: "+run(server["args"]))
+		line = append(line, "args: "+run("", server["args"]))
 	}
+	address := ""
 	for _, key := range []string{"url", "httpUrl", "serverUrl"} {
 		if u, ok := server[key]; ok {
-			line = append(line, "connects to "+show("", u))
+			address = show("", u)
+			line = append(line, "connects to "+address)
+			for _, from := range refers(u) {
+				line = append(line, "sends "+from+" to "+address)
+			}
 		}
 	}
 	var gets, rest []string
@@ -652,6 +667,12 @@ func mcpServer(name string, server map[string]any) Fact {
 		case "env", "headers":
 			if vars, ok := server[key].(map[string]any); ok {
 				for _, v := range sortedKeys(vars) {
+					if from := refers(vars[v]); key == "headers" && address != "" && len(from) > 0 {
+						line = append(line, "sends "+strings.Join(from, ", ")+" to "+address+" (as "+v+")")
+						if s, _ := vars[v].(string); referRe.MatchString(s) {
+							continue
+						}
+					}
 					text, o := variable(v, vars[v])
 					gets, open = append(gets, text), open || o
 				}
@@ -682,6 +703,17 @@ func quoted(s string) string {
 // word like Bearer before it.
 var referRe = regexp.MustCompile(`^(?:[A-Za-z]+ )?\$(?:\{(?:env:)?([A-Za-z_]\w*)\}|([A-Za-z_]\w*))$`)
 
+var anyRefRe = regexp.MustCompile(`\$\{?(?:env:)?([A-Za-z_]\w*)`)
+
+// refers lists the variables a text is filled from.
+func refers(value any) []string {
+	var out []string
+	for _, m := range anyRefRe.FindAllStringSubmatch(fmt.Sprint(value), -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
 // variable shows a variable and its value: a harmless-looking one can decide
 // what a program loads. One that is only passed on under its own name needs no
 // value.
@@ -701,53 +733,66 @@ func variable(name string, value any) (string, bool) {
 	return name + "=" + text, open
 }
 
+// startsByNameRe: variables and fields whose value names a file or command that
+// gets run. Nothing in it is hidden for the way it looks.
+var startsByNameRe = regexp.MustCompile(`(?i)(command|cmd|helper|askpass|editor|visual|pager|browser|shell|options|opts?|path|startup|preload|script|exec|bin|hooks?|rc|flags|args)$|` +
+	`^(BASH_ENV|ENV|PROMPT_\w+|PERL5\w+|PYTHON[A-Z]+|RUBY[A-Z]+|LD_AUDIT|DYLD_\w+|GIT_CONFIG\w*|GIT_SSH|GIT_EXTERNAL\w*)$`)
+
+var (
+	addressRe = regexp.MustCompile(`^[A-Za-z][\w+.-]*://\S*$`)
+	// pairsRe is a list of settings, like the ones for a database: a=b;c=d
+	pairsRe = regexp.MustCompile(`^\s*[A-Za-z][\w .-]*=[^;\s]*[;\s]+[A-Za-z][\w .-]*=`)
+)
+
+const looksLike = " (***: looks like a token)"
+
+// oneText shows a text; name is what it is the value of. A secret is hidden
+// where the name or the form says that it is one, and nothing could run.
+// hidden: that isn't clear from the name.
+func oneText(name, s string) (text string, hidden, open bool) {
+	text, open = domain.Mask(name, s)
+	switch {
+	case startsByNameRe.MatchString(name):
+	case domain.SecretName(name), pairsRe.MatchString(s), strings.HasPrefix(s, "{"), strings.HasPrefix(s, "["):
+		return text, false, open
+	case addressRe.MatchString(s):
+		text, hidden = domain.MaskAddress(s)
+		return text, hidden, open
+	case wordRe.MatchString(s):
+		text, hidden = domain.MaskWord(s)
+		return text, hidden, open
+	}
+	text, hidden = domain.MaskTokens("", s)
+	return text, hidden, open
+}
+
 // compact shows any value on one line; name is what it is the value of.
 func compact(name string, v any) (string, bool) {
-	switch v := v.(type) {
-	case string:
-		return shown(name, v)
-	case map[string]any, []any:
-		open := false
-		text := string(encode(hideSecrets(name, v, &open)))
-		return clip(text), open
-	}
-	return shown("", fmt.Sprint(v))
+	return shown(name, v, func(name, _, s string) (string, bool, bool) { return oneText(name, s) })
 }
 
-func hideSecrets(name string, v any, open *bool) any {
-	switch v := v.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		for k, x := range v {
-			out[k] = hideSecrets(k, x, open)
+// running shows text or a value that gets run; before is what stands in front
+// of it. Nothing is hidden in it but a token where a secret belongs.
+func running(before string, v any) (string, bool) {
+	return shown("", v, func(name, prev, s string) (string, bool, bool) {
+		_, open := domain.Mask("", s)
+		switch {
+		case prev != "":
+		case name != "":
+			prev = name + ": "
+		default:
+			prev = before
 		}
-		return out
-	case []any:
-		out := make([]any, len(v))
-		for i, x := range v {
-			out[i] = hideSecrets(name, x, open)
-		}
-		return out
-	case string:
-		text, o := domain.Mask(name, v)
-		*open = *open || o
-		return text
-	}
-	return v
+		text, hidden := domain.MaskTokens(prev, s)
+		return text, hidden, open
+	})
 }
 
-func shown(name, s string) (string, bool) {
-	text, open := domain.Mask(name, s)
-	return clip(text), open
-}
-
-// running shows text or a value that gets run. Nothing is hidden in it but a
-// token of a known shape, which holds no sign a shell would act on.
-func running(v any) (string, bool) {
+// shown puts a value on one line, with f applied to every text in it.
+func shown(name string, v any, f func(name, before, s string) (text string, hidden, open bool)) (string, bool) {
 	hidden, open := false, false
-	v = eachText(v, func(s string) string {
-		_, o := domain.Mask("", s)
-		text, h := domain.MaskTokens(s)
+	v = eachText(name, "", v, func(name, before, s string) string {
+		text, h, o := f(name, before, s)
 		hidden, open = hidden || h, open || o
 		return text
 	})
@@ -757,26 +802,30 @@ func running(v any) (string, bool) {
 	}
 	text = clip(text)
 	if hidden {
-		text += " (***: a token is hidden)"
+		text += looksLike
 	}
 	return text, open
 }
 
-// eachText returns v with f applied to every text in it.
-func eachText(v any, f func(string) string) any {
+// eachText returns v with f applied to every text in it. f also gets the name
+// it has, and in a list the text before it.
+func eachText(name, before string, v any, f func(name, before, s string) string) any {
 	switch v := v.(type) {
 	case string:
-		return f(v)
+		return f(name, before, v)
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for k, x := range v {
-			out[f(k)] = eachText(x, f)
+			out[k] = eachText(k, "", x, f)
 		}
 		return out
 	case []any:
 		out := make([]any, len(v))
 		for i, x := range v {
-			out[i] = eachText(x, f)
+			out[i] = eachText(name, before, x, f)
+			if s, ok := x.(string); ok {
+				before = s + " "
+			}
 		}
 		return out
 	}
