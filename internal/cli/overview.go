@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/AxeForging/loadout/internal/domain"
+	"github.com/AxeForging/loadout/internal/engine"
 	"github.com/urfave/cli/v3"
 )
 
@@ -14,13 +15,13 @@ import (
 func Overview(ctx context.Context, cmd *cli.Command) error {
 	s, err := openStore(cmd)
 	if err != nil {
-		fmt.Println("loadout — your agentic gear kit.")
-		fmt.Println()
-		fmt.Println("No store yet on this machine. Get started:")
-		fmt.Println("  loadout init                      create your canonical store")
-		fmt.Println("  loadout wizard                    guided setup (conventions, testing, SDD, handoff)")
-		fmt.Println("  loadout bundle import <path>      or start from a teammate's bundle")
-		fmt.Println("  loadout --help                    everything else")
+		say("loadout — your agentic gear kit.\n")
+		say("\n")
+		say("No store yet on this machine. Get started:\n")
+		say("  loadout init                      create your canonical store\n")
+		say("  loadout wizard                    guided setup (conventions, testing, SDD, handoff)\n")
+		say("  loadout bundle import <path>      or start from a teammate's bundle\n")
+		say("  loadout --help                    everything else\n")
 		return nil
 	}
 
@@ -46,17 +47,22 @@ func Overview(ctx context.Context, cmd *cli.Command) error {
 		worst[r.State]++
 	}
 
-	fmt.Printf("loadout — store %q: %d artifact(s) · %d/%d agent(s) installed\n", s.Manifest.Name, len(s.Manifest.Artifacts), installed, total)
+	say("loadout — store %q: %d artifact(s) · %d/%d agent(s) installed\n", s.Manifest.Name, len(s.Manifest.Artifacts), installed, total)
+
+	if err := printFolders(ctx, eng, engine.Filter{}); err != nil {
+		return err
+	}
 
 	if len(s.Manifest.Artifacts) == 0 {
-		fmt.Println("\nThe store is empty. Fill it:")
-		fmt.Println("  loadout wizard                guided setup from your conventions")
-		fmt.Println("  loadout new skill <name>      scaffold by hand (--ai \"desc\" to draft with your agent)")
-		fmt.Println("  loadout add <path>            adopt something you already have (e.g. ~/.claude/skills/...)")
-		fmt.Println("  loadout source add <url>      import a skills repo")
+		say("\nThe store is empty. Fill it:\n")
+		say("  loadout wizard                guided setup from your conventions\n")
+		say("  loadout new skill <name>      scaffold by hand (--ai \"desc\" to draft with your agent)\n")
+		say("  loadout add <path>            adopt something you already have (e.g. ~/.claude/skills/...)\n")
+		say("  loadout source add <url>      import a skills repo\n")
 		return nil
 	}
 
+	printBroken(plan)
 	var stateBits []string
 	for _, st := range []domain.SyncState{domain.StateInSync, domain.StateMissing, domain.StateDriftedLocal, domain.StateDriftedStore, domain.StateConflict} {
 		if worst[st] > 0 {
@@ -64,15 +70,15 @@ func Overview(ctx context.Context, cmd *cli.Command) error {
 		}
 	}
 	if len(stateBits) > 0 {
-		fmt.Printf("Sync state: %s\n", strings.Join(stateBits, " · "))
+		say("Sync state: %s\n", strings.Join(stateBits, " · "))
 	}
 
 	changes := len(plan.Changes())
-	fmt.Println()
+	say("\n")
 	if changes > 0 {
-		fmt.Printf("Next: %d pending change(s) — 'loadout diff' to inspect, 'loadout sync' to apply (asks first).\n", changes)
-	} else {
-		fmt.Println("Everything in sync. 'loadout status' for the full matrix, 'loadout tui' for the dashboard.")
+		say("Next: %d pending change(s) — 'loadout diff' to inspect, 'loadout sync' to apply (asks first).\n", changes)
+	} else if len(plan.Broken) == 0 {
+		say("Everything in sync. 'loadout status' for the full matrix, 'loadout tui' for the dashboard.\n")
 	}
 	maybeUpdateHint(ctx, cmd)
 	return nil

@@ -37,7 +37,18 @@ func newTestServer(t *testing.T) (*Server, string) {
 	reg := adapter.NewRegistry()
 	reg.Register(claudecode.NewWithHome(home))
 	eng := &engine.Engine{Store: s, Registry: reg, StatePath: filepath.Join(dir, "state.yaml")}
-	return New(Options{Engine: eng}), home
+	srv := New(Options{Engine: eng})
+	t.Cleanup(srv.Close)
+	return srv, home
+}
+
+// signedIn is the server as a browser sees it that opened the printed address.
+func (s *Server) signedIn() http.Handler {
+	h := s.Handler()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Authorization", "Bearer "+s.key)
+		h.ServeHTTP(w, r)
+	})
 }
 
 func newTestServerWithSources(t *testing.T) *Server {
@@ -49,7 +60,9 @@ func newTestServerWithSources(t *testing.T) *Server {
 	}
 	eng := &engine.Engine{Store: s, Registry: adapter.NewRegistry(), StatePath: filepath.Join(dir, "state.yaml")}
 	mgr := &source.Manager{Store: s, CacheDir: filepath.Join(dir, "sources-cache")}
-	return New(Options{Engine: eng, Sources: mgr})
+	srv := New(Options{Engine: eng, Sources: mgr})
+	t.Cleanup(srv.Close)
+	return srv
 }
 
 // gitIn runs git in dir for building a fake upstream skills repo.
@@ -87,18 +100,31 @@ func makeUpstream(t *testing.T) string {
 func TestAPI_SourcesAdd(t *testing.T) {
 	// No Sources configured — the endpoint fails loudly instead of a silent no-op.
 	srv, _ := newTestServer(t)
-	rec, _ := doJSON(t, srv.Handler(), "POST", "/api/sources/add", map[string]string{"url": "https://example.com/x.git"})
+	rec, _ := doJSON(t, srv.signedIn(), "POST", "/api/sources/add", map[string]string{"url": "https://example.com/x.git"})
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("no sources configured = %d, want 503", rec.Code)
 	}
 
 	withSources := newTestServerWithSources(t)
-	h := withSources.Handler()
+	h := withSources.signedIn()
 
 	// Missing url is rejected before any clone is attempted.
 	rec, _ = doJSON(t, h, "POST", "/api/sources/add", map[string]string{})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("missing url = %d, want 400", rec.Code)
+	}
+
+	// Option-like and command-transport URLs are refused before git runs,
+	// with a one-line reason naming the source.
+	for _, url := range []string{"--upload-pack=id", "ext::sh -c id", "fd::3", "git://example.com/x.git"} {
+		rec, out := doJSON(t, h, "POST", "/api/sources/add", map[string]string{"name": "evil", "url": url})
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("sources/add %q = %d, want 400", url, rec.Code)
+		}
+		msg, _ := out["error"].(string)
+		if !strings.Contains(msg, `source "evil"`) || !strings.Contains(msg, "refused") {
+			t.Errorf("sources/add %q error = %q, want it to name the source and say refused", url, msg)
+		}
 	}
 
 	// Happy path: a real local repo is cloned, its skill imported, and pinned.
@@ -122,7 +148,7 @@ func TestAPI_SourcesAdd(t *testing.T) {
 		t.Errorf("skipped = %#v, want empty array (not null)", out["skipped"])
 	}
 
-	req := httptest.NewRequest("GET", "/api/sources", nil)
+	req := uiRequest("GET", "/api/sources", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	var list []map[string]any
@@ -142,7 +168,7 @@ func doJSON(t *testing.T, h http.Handler, method, path string, body any) (*httpt
 			t.Fatal(err)
 		}
 	}
-	req := httptest.NewRequest(method, path, &buf)
+	req := uiRequest(method, path, &buf)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	out := map[string]any{}
@@ -152,7 +178,7 @@ func doJSON(t *testing.T, h http.Handler, method, path string, body any) (*httpt
 
 func TestAPI_OverviewReportsPendingChanges(t *testing.T) {
 	srv, _ := newTestServer(t)
-	rec, out := doJSON(t, srv.Handler(), "GET", "/api/overview", nil)
+	rec, out := doJSON(t, srv.signedIn(), "GET", "/api/overview", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
 	}
@@ -167,7 +193,7 @@ func TestAPI_OverviewReportsPendingChanges(t *testing.T) {
 
 func TestAPI_TwoPhaseSyncGate(t *testing.T) {
 	srv, home := newTestServer(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	// Apply without a token is rejected.
 	rec, _ := doJSON(t, h, "POST", "/api/sync/apply", map[string]string{})
@@ -208,7 +234,7 @@ func TestAPI_TwoPhaseSyncGate(t *testing.T) {
 
 func TestSyncApply_WritesConflictsOnlyWhenOverwriteRequested(t *testing.T) {
 	srv, home := newTestServer(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	// The user already has their own skills/demo/SKILL.md that loadout never installed.
 	preexisting := filepath.Join(home, "skills", "demo", "SKILL.md")
@@ -251,9 +277,66 @@ func TestSyncApply_WritesConflictsOnlyWhenOverwriteRequested(t *testing.T) {
 	}
 }
 
+func TestSyncPlan_NamesTheSettingsItChanges(t *testing.T) {
+	srv, home := newTestServer(t)
+	st := srv.opts.Engine.Store
+	if err := os.MkdirAll(filepath.Join(st.Root, "settings", "team"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddArtifact(domain.Artifact{ID: "team", Kind: domain.KindSettings, Path: "settings/team"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(st.Root, "settings", "team", "claude-code.yaml"), []byte("p: {allow: [OURS]}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"p": {"allow": ["MINE"]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, out := doJSON(t, srv.signedIn(), "POST", "/api/sync/plan", map[string]any{"artifact": "team"})
+	for _, c := range out["changes"].([]any) {
+		if c := c.(map[string]any); c["artifact"] == "team" {
+			if names, _ := c["changedKeys"].([]any); len(names) != 1 || names[0] != "p.allow" {
+				t.Errorf("changedKeys = %v, want [p.allow]", c["changedKeys"])
+			}
+			return
+		}
+	}
+	t.Fatalf("no change for team: %v", out)
+}
+
+// The reviewed plan can be minutes old when it is applied.
+func TestSyncApply_KeepsAndReportsWhatChangedSinceThePlan(t *testing.T) {
+	for _, overwrite := range []bool{false, true} {
+		srv, home := newTestServer(t)
+		h := srv.signedIn()
+		_, out := doJSON(t, h, "POST", "/api/sync/plan", map[string]any{})
+		mine := filepath.Join(home, "skills", "demo", "SKILL.md")
+		if err := os.MkdirAll(filepath.Dir(mine), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(mine, []byte("written after the review\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rec, out := doJSON(t, h, "POST", "/api/sync/apply", map[string]any{"token": out["token"], "overwriteConflicts": overwrite})
+		if rec.Code != http.StatusOK || out["applied"] != float64(0) {
+			t.Fatalf("overwrite=%v: apply = %d %v, want applied 0", overwrite, rec.Code, out)
+		}
+		held, _ := out["held"].([]any)
+		if len(held) != 1 {
+			t.Fatalf("overwrite=%v: held = %v, want the one skill", overwrite, out["held"])
+		}
+		if h := held[0].(map[string]any); h["artifact"] != "demo" || h["relPath"] != "skills/demo/SKILL.md" || h["reason"] == "" {
+			t.Errorf("overwrite=%v: held = %v", overwrite, h)
+		}
+		if raw, _ := os.ReadFile(mine); string(raw) != "written after the review\n" {
+			t.Errorf("overwrite=%v: the file was overwritten: %q", overwrite, raw)
+		}
+	}
+}
+
 func TestAPI_WizardSchemaShipsNamePreviewData(t *testing.T) {
 	srv, _ := newTestServer(t)
-	rec, out := doJSON(t, srv.Handler(), "GET", "/api/wizard/schema", nil)
+	rec, out := doJSON(t, srv.signedIn(), "GET", "/api/wizard/schema", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("schema = %d: %s", rec.Code, rec.Body)
 	}
@@ -284,7 +367,7 @@ func TestWizardPlan_ReturnsReservedNameWarnings(t *testing.T) {
 	srv, _ := newTestServer(t)
 	// With the safe "ld" prefix cleared, sdd.enable produces a bare /plan
 	// command, which shadows Claude Code's built-in.
-	_, out := doJSON(t, srv.Handler(), "POST", "/api/wizard/plan",
+	_, out := doJSON(t, srv.signedIn(), "POST", "/api/wizard/plan",
 		map[string]any{"answers": map[string]any{"sdd.enable": true, "naming.prefix": ""}})
 	warnings, ok := out["warnings"].([]any)
 	if !ok || len(warnings) == 0 {
@@ -294,7 +377,7 @@ func TestWizardPlan_ReturnsReservedNameWarnings(t *testing.T) {
 
 func TestAPI_ArtifactDetailReturnsFiles(t *testing.T) {
 	srv, _ := newTestServer(t)
-	rec, out := doJSON(t, srv.Handler(), "GET", "/api/artifacts/demo", nil)
+	rec, out := doJSON(t, srv.signedIn(), "GET", "/api/artifacts/demo", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
 	}
@@ -303,7 +386,7 @@ func TestAPI_ArtifactDetailReturnsFiles(t *testing.T) {
 		t.Errorf("files = %v", files)
 	}
 
-	rec, _ = doJSON(t, srv.Handler(), "GET", "/api/artifacts/nope", nil)
+	rec, _ = doJSON(t, srv.signedIn(), "GET", "/api/artifacts/nope", nil)
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("unknown artifact = %d, want 404", rec.Code)
 	}
@@ -311,7 +394,7 @@ func TestAPI_ArtifactDetailReturnsFiles(t *testing.T) {
 
 func TestAPI_WizardPlanAndGenerate(t *testing.T) {
 	srv, _ := newTestServer(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	rec, out := doJSON(t, h, "POST", "/api/wizard/plan", map[string]any{"preset": "go-cli"})
 	if rec.Code != http.StatusOK {
@@ -357,10 +440,10 @@ func TestAPI_WizardPlanAndGenerate(t *testing.T) {
 
 func TestAPI_ProfilesSaveListGetDelete(t *testing.T) {
 	srv, _ := newTestServer(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	var names []string
-	req := httptest.NewRequest("GET", "/api/profiles", nil)
+	req := uiRequest("GET", "/api/profiles", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if err := json.Unmarshal(rec.Body.Bytes(), &names); err != nil || len(names) != 0 {
@@ -375,7 +458,7 @@ func TestAPI_ProfilesSaveListGetDelete(t *testing.T) {
 		t.Fatalf("save profile = %d: %s", rec.Code, rec.Body)
 	}
 
-	req = httptest.NewRequest("GET", "/api/profiles", nil)
+	req = uiRequest("GET", "/api/profiles", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	_ = json.Unmarshal(rec.Body.Bytes(), &names)
@@ -393,7 +476,7 @@ func TestAPI_ProfilesSaveListGetDelete(t *testing.T) {
 		t.Fatalf("unknown profile = %d, want 404", rec.Code)
 	}
 
-	req = httptest.NewRequest("DELETE", "/api/profiles/acme-cli", nil)
+	req = uiRequest("DELETE", "/api/profiles/acme-cli", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -407,9 +490,9 @@ func TestAPI_ProfilesSaveListGetDelete(t *testing.T) {
 
 func TestAPI_LibraryAddListDelete(t *testing.T) {
 	srv, _ := newTestServer(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
-	req := httptest.NewRequest("GET", "/api/library/instructions", nil)
+	req := uiRequest("GET", "/api/library/instructions", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	var list []map[string]any
@@ -437,7 +520,7 @@ func TestAPI_LibraryAddListDelete(t *testing.T) {
 		t.Fatalf("add empty text = %d, want 400", rec.Code)
 	}
 
-	req = httptest.NewRequest("GET", "/api/library/instructions", nil)
+	req = uiRequest("GET", "/api/library/instructions", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	_ = json.Unmarshal(rec.Body.Bytes(), &list)
@@ -445,14 +528,14 @@ func TestAPI_LibraryAddListDelete(t *testing.T) {
 		t.Fatalf("library list after adds = %v, want exactly one entry", list)
 	}
 
-	req = httptest.NewRequest("DELETE", "/api/library/instructions/"+id, nil)
+	req = uiRequest("DELETE", "/api/library/instructions/"+id, nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete library entry = %d: %s", rec.Code, rec.Body)
 	}
 
-	req = httptest.NewRequest("DELETE", "/api/library/instructions/"+id, nil)
+	req = uiRequest("DELETE", "/api/library/instructions/"+id, nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
@@ -462,7 +545,7 @@ func TestAPI_LibraryAddListDelete(t *testing.T) {
 
 func TestAPI_LibraryGroupsSaveListDelete(t *testing.T) {
 	srv, _ := newTestServer(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	rec, out := doJSON(t, h, "POST", "/api/library/instructions", map[string]string{"text": "always write tests first"})
 	if rec.Code != http.StatusOK {
@@ -470,7 +553,7 @@ func TestAPI_LibraryGroupsSaveListDelete(t *testing.T) {
 	}
 	entryID, _ := out["id"].(string)
 
-	req := httptest.NewRequest("GET", "/api/library/groups", nil)
+	req := uiRequest("GET", "/api/library/groups", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	var list []map[string]any
@@ -496,7 +579,7 @@ func TestAPI_LibraryGroupsSaveListDelete(t *testing.T) {
 		t.Fatalf("save group with unknown entry = %d, want 400", rec.Code)
 	}
 
-	req = httptest.NewRequest("GET", "/api/library/groups", nil)
+	req = uiRequest("GET", "/api/library/groups", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	_ = json.Unmarshal(rec.Body.Bytes(), &list)
@@ -504,14 +587,14 @@ func TestAPI_LibraryGroupsSaveListDelete(t *testing.T) {
 		t.Fatalf("groups list after save = %v", list)
 	}
 
-	req = httptest.NewRequest("DELETE", "/api/library/groups/testing-rules", nil)
+	req = uiRequest("DELETE", "/api/library/groups/testing-rules", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete group = %d: %s", rec.Code, rec.Body)
 	}
 
-	req = httptest.NewRequest("DELETE", "/api/library/groups/testing-rules", nil)
+	req = uiRequest("DELETE", "/api/library/groups/testing-rules", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
@@ -519,7 +602,7 @@ func TestAPI_LibraryGroupsSaveListDelete(t *testing.T) {
 	}
 
 	// Deleting the group must not have touched the underlying entry.
-	req = httptest.NewRequest("GET", "/api/library/instructions", nil)
+	req = uiRequest("GET", "/api/library/instructions", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	var entries []map[string]any
@@ -535,10 +618,10 @@ func TestAPI_BundleExportSelected(t *testing.T) {
 	if _, err := srv.opts.Engine.Store.New(domain.KindSkill, "extra"); err != nil {
 		t.Fatal(err)
 	}
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	body, _ := json.Marshal(map[string]any{"artifactIds": []string{"demo"}})
-	req := httptest.NewRequest("POST", "/api/bundle/export", bytes.NewReader(body))
+	req := uiRequest("POST", "/api/bundle/export", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -569,10 +652,10 @@ func TestAPI_BundleExportSelected(t *testing.T) {
 
 func TestAPI_BundleExportSelected_UnknownArtifactRejected(t *testing.T) {
 	srv, _ := newTestServer(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	body, _ := json.Marshal(map[string]any{"artifactIds": []string{"does-not-exist"}})
-	req := httptest.NewRequest("POST", "/api/bundle/export", bytes.NewReader(body))
+	req := uiRequest("POST", "/api/bundle/export", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -582,10 +665,10 @@ func TestAPI_BundleExportSelected_UnknownArtifactRejected(t *testing.T) {
 
 func TestAPI_BundleExportFlat(t *testing.T) {
 	srv, _ := newTestServer(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	body, _ := json.Marshal(map[string]any{"artifactIds": []string{"demo"}})
-	req := httptest.NewRequest("POST", "/api/bundle/export/flat", bytes.NewReader(body))
+	req := uiRequest("POST", "/api/bundle/export/flat", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -614,10 +697,10 @@ func TestAPI_BundleImportPlan_AcceptsPasteYAML(t *testing.T) {
 	// already has "demo" seeded, which would make this a no-op "identical"
 	// import instead of exercising the "new" path.
 	srv := newTestServerWithSources(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	body, _ := json.Marshal(map[string]string{"yaml": string(raw)})
-	req := httptest.NewRequest("POST", "/api/bundle/import/plan", bytes.NewReader(body))
+	req := uiRequest("POST", "/api/bundle/import/plan", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -638,7 +721,7 @@ func TestAPI_BundleImportPlan_AcceptsPasteYAML(t *testing.T) {
 	}
 
 	applyBody, _ := json.Marshal(map[string]any{"token": token})
-	applyReq := httptest.NewRequest("POST", "/api/bundle/import/apply", bytes.NewReader(applyBody))
+	applyReq := uiRequest("POST", "/api/bundle/import/apply", bytes.NewReader(applyBody))
 	applyRec := httptest.NewRecorder()
 	h.ServeHTTP(applyRec, applyReq)
 	if applyRec.Code != http.StatusOK {
@@ -648,10 +731,10 @@ func TestAPI_BundleImportPlan_AcceptsPasteYAML(t *testing.T) {
 
 func TestAPI_BundleImportPlan_RejectsEmptyPasteYAML(t *testing.T) {
 	srv, _ := newTestServer(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	body, _ := json.Marshal(map[string]string{"yaml": "   "})
-	req := httptest.NewRequest("POST", "/api/bundle/import/plan", bytes.NewReader(body))
+	req := uiRequest("POST", "/api/bundle/import/plan", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -663,9 +746,9 @@ func TestAPI_BundleImportPlan_RejectsEmptyPasteYAML(t *testing.T) {
 func TestSPA_FallbackServesIndexForClientRoutes(t *testing.T) {
 	srv, _ := newTestServer(t)
 	for _, path := range []string{"/", "/agents", "/store/some-artifact"} {
-		req := httptest.NewRequest("GET", path, nil)
+		req := uiRequest("GET", path, nil)
 		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
+		srv.signedIn().ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<html") {
 			t.Errorf("%s: code %d, body %q", path, rec.Code, rec.Body.String()[:min(80, rec.Body.Len())])
 		}
@@ -677,4 +760,42 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// The web add takes the same conveniences as 'source add': a page link
+// becomes the repository URL + ref + subdir (git reaches the local upstream
+// through a url.insteadOf rewrite, so no network), and the stored URL is
+// the expanded one. Hostile links are refused before git runs.
+func TestAPI_SourcesAdd_ExpandsPageLinksAndRefusesHostileOnes(t *testing.T) {
+	h := newTestServerWithSources(t).signedIn()
+	upstream := makeUpstream(t)
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	rewrite := "[url \"" + upstream + "\"]\n\tinsteadOf = https://github.com/acme/team-skills\n"
+	if err := os.WriteFile(cfg, []byte(rewrite), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+
+	for _, link := range []string{
+		"https://github.com/acme/team-skills/tree/main/%2e%2e",
+		"https://github.com/acme/team-skills/tree/-upload-pack=id/x",
+		"https://tok@github.com/acme/team-skills/tree/main/x",
+	} {
+		rec, out := doJSON(t, h, "POST", "/api/sources/add", map[string]string{"name": "evil", "url": link})
+		msg, _ := out["error"].(string)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(msg, "refused link") {
+			t.Errorf("sources/add %q = %d %q, want 400 refused link", link, rec.Code, msg)
+		}
+	}
+
+	rec, out := doJSON(t, h, "POST", "/api/sources/add", map[string]string{
+		"name": "team", "url": "https://github.com/acme/team-skills/blob/main/code-review/SKILL.md",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sources/add link = %d: %s", rec.Code, rec.Body)
+	}
+	ref := out["ref"].(map[string]any)
+	if ref["url"] != "https://github.com/acme/team-skills" || ref["ref"] != "main" || ref["subdir"] != "code-review" {
+		t.Errorf("ref = %v, want the expanded URL, ref main, subdir code-review", ref)
+	}
 }

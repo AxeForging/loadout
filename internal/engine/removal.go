@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -42,6 +43,8 @@ type RemovalOptions struct {
 	// store deletion stays with store.RemoveArtifact — the engine never writes
 	// into the store.
 	RemoveStore bool
+	// Agents limits the uninstall to these agents (empty = all).
+	Agents []domain.AgentID
 }
 
 // StoreFile is a store-side path a removal will delete or rewrite (the
@@ -76,6 +79,9 @@ type RemovalPlan struct {
 	RetainState map[StateKey]map[string]string
 	Warnings    []RemovalWarning
 	Skips       []Skip
+	// Held is filled by ApplySwitch/ApplyRemoval: targets left alone, with
+	// their install records, because they changed after the plan was made.
+	Held []Held
 }
 
 // PlanRemoval computes what removing a set of previously-installed artifact
@@ -86,7 +92,7 @@ type RemovalPlan struct {
 // Warning (leave the file, clear the state record) rather than guessing.
 // Performs no writes.
 func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts RemovalOptions) (*RemovalPlan, error) {
-	st, err := loadState(e.StatePath)
+	st, err := e.loadState()
 	if err != nil {
 		return nil, fmt.Errorf("load state: %w", err)
 	}
@@ -95,12 +101,25 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 	skippedAgents := map[domain.AgentID]bool{}
 	dirQueued := map[string]bool{}
 	storeTouched := false
+	if opts.RemoveStore {
+		// Before anything is uninstalled: may these store files be deleted?
+		for _, id := range artifactIDs {
+			if art, found := e.Store.Artifact(id); found {
+				if err := e.Store.CheckReplaceable(art); err != nil {
+					return nil, fmt.Errorf("%w — delete those files yourself, or use --keep-store to only uninstall", err)
+				}
+			}
+		}
+	}
 
+	done := map[string]bool{}
 	for _, artID := range artifactIDs {
 		agents := st.Artifacts[artID]
 		agentIDs := make([]string, 0, len(agents))
 		for a := range agents {
-			agentIDs = append(agentIDs, a)
+			if (Filter{Agents: opts.Agents}).wantsAgent(domain.AgentID(a)) {
+				agentIDs = append(agentIDs, a)
+			}
 		}
 		sort.Strings(agentIDs)
 
@@ -131,7 +150,7 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 			det, err := ad.Detect(ctx)
 			if err != nil || !det.Installed {
 				if !skippedAgents[agentID] {
-					reason := "not installed (home directory missing)"
+					reason := det.WhyNotInstalled()
 					if err != nil {
 						reason = fmt.Sprintf("detect failed: %v", err)
 					}
@@ -163,6 +182,9 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 
 			for _, relPath := range relPathList {
 				tf, ok := rendered[relPath]
+				if !ok && found {
+					tf, ok = e.recordedTarget(art, relPath, relPaths[relPath])
+				}
 				if !ok {
 					rp.Warnings = append(rp.Warnings, RemovalWarning{
 						Artifact: artID, Agent: agentID, RelPath: relPath,
@@ -170,21 +192,29 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 					})
 					continue
 				}
+				abs := ""
 				base, err := e.resolveBase(tf.Root, det.Home)
 				if err != nil {
-					rp.Warnings = append(rp.Warnings, RemovalWarning{
-						Artifact: artID, Agent: agentID, RelPath: relPath,
-						Reason: fmt.Sprintf("cannot resolve target root: %v — left on disk untouched, state record cleared", err),
-					})
-					continue
+					err = fmt.Errorf("cannot resolve target root: %w", err)
+				} else {
+					abs, err = joinUnder(base, tf.RelPath)
 				}
-				abs, err := joinUnder(base, tf.RelPath)
 				if err != nil {
 					rp.Warnings = append(rp.Warnings, RemovalWarning{
 						Artifact: artID, Agent: agentID, RelPath: relPath,
 						Reason: fmt.Sprintf("%v — left on disk untouched, state record cleared", err),
 					})
 					continue
+				}
+
+				// readCurrent reads a shared file; when it is gone there is
+				// nothing of ours left in it.
+				readCurrent := func(abs string) ([]byte, bool) {
+					current, err := readFile(abs, projectOf(tf.Root, abs, tf.RelPath))
+					if err != nil && !os.IsNotExist(err) {
+						rp.Warnings = append(rp.Warnings, RemovalWarning{Artifact: artID, Agent: agentID, RelPath: relPath, Reason: fmt.Sprintf("could not read file: %v", err)})
+					}
+					return current, err == nil
 				}
 
 				switch tf.Merge {
@@ -199,7 +229,12 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 						continue
 					}
 					if art.Kind == domain.KindSkill {
-						dirAbs := filepath.Join(det.Home, "skills", art.ID)
+						skillsDir := filepath.Join(det.Home, "skills")
+						dirAbs := filepath.Join(skillsDir, art.ID)
+						if err := store.CheckInside(skillsDir, dirAbs); err != nil {
+							rp.Warnings = append(rp.Warnings, RemovalWarning{Artifact: artID, Agent: agentID, RelPath: relPath, Reason: err.Error()})
+							continue
+						}
 						key := string(agentID) + "|" + dirAbs
 						if dirQueued[key] {
 							continue
@@ -220,14 +255,29 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 								continue
 							}
 						}
+						seen, err := readTarget(dirAbs, true, "")
+						if err != nil {
+							return nil, fmt.Errorf("read %s: %w", dirAbs, err)
+						}
+						records := map[string]string{}
+						for rel, hash := range relPaths {
+							if strings.HasPrefix(rel, "skills/"+art.ID+"/") {
+								records[rel] = hash
+							}
+						}
 						rp.Items = append(rp.Items, Item{
 							Agent: agentID, Artifact: art, RelPath: filepath.ToSlash(filepath.Join("skills", art.ID)),
-							AbsPath: dirAbs, Op: OpDelete, IsDir: true, Merge: adapter.MergeReplace,
+							AbsPath: dirAbs, Op: OpDelete, IsDir: true, DeleteRoot: skillsDir, Merge: adapter.MergeReplace,
+							seen: seen, removes: true, records: records,
 						})
 						continue
 					}
+					seen, err := readTarget(abs, false, projectOf(tf.Root, abs, tf.RelPath))
+					if err != nil {
+						return nil, fmt.Errorf("read %s: %w", abs, err)
+					}
 					if !opts.Force {
-						if current, err := os.ReadFile(abs); err == nil && store.HashBytes(current) != relPaths[relPath] {
+						if seen.exists && store.HashBytes(seen.data) != relPaths[relPath] {
 							rp.Warnings = append(rp.Warnings, RemovalWarning{
 								Artifact: artID, Agent: agentID, RelPath: relPath,
 								Reason: "content changed since loadout installed it — left on disk (re-run with --force to remove; a snapshot is taken first)",
@@ -239,15 +289,12 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 					rp.Items = append(rp.Items, Item{
 						Agent: agentID, Artifact: art, RelPath: relPath, AbsPath: abs,
 						Op: OpDelete, IsDir: false, Merge: adapter.MergeReplace,
+						seen: seen, removes: true, records: map[string]string{relPath: relPaths[relPath]},
 					})
 
 				case adapter.MergeBlock:
-					current, err := os.ReadFile(abs)
-					if err != nil {
-						if os.IsNotExist(err) {
-							continue // already absent, nothing to do
-						}
-						rp.Warnings = append(rp.Warnings, RemovalWarning{Artifact: artID, Agent: agentID, RelPath: relPath, Reason: fmt.Sprintf("could not read file: %v", err)})
+					current, ok := readCurrent(abs)
+					if !ok {
 						continue
 					}
 					newContent, blockFound, err := adapter.RemoveBlock(current, art.ID)
@@ -280,18 +327,25 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 						Agent: agentID, Artifact: art, RelPath: relPath, AbsPath: abs,
 						Mode: mode, Merge: adapter.MergeBlock, Current: current, Exists: true,
 						Desired: newContent, Op: OpUpdate,
+						seen: onDisk{current, true}, removes: true, records: map[string]string{relPath: relPaths[relPath]},
 					})
 
 				case adapter.MergeJSON:
-					current, err := os.ReadFile(abs)
-					if err != nil {
-						if os.IsNotExist(err) {
-							continue // file gone — nothing of ours left
-						}
-						rp.Warnings = append(rp.Warnings, RemovalWarning{Artifact: artID, Agent: agentID, RelPath: relPath, Reason: fmt.Sprintf("could not read file: %v", err)})
+					current, ok := readCurrent(abs)
+					if !ok {
 						continue
 					}
-					newContent, changed, drifted, err := jsonRemove(current, tf.Content, opts.Force)
+					keys, _ := recordedKeys(relPaths[relPath], tf.Content)
+					if keys == nil {
+						// An old record of another fragment: what still has
+						// the store's value goes, anything else is an edit.
+						keys, _ = recordedKeys(store.HashBytes(tf.Content), tf.Content)
+					}
+					// What an artifact that stays also set is still its own.
+					keys = withoutShared(keys, e.otherKeys(st, ad, relPath, func(id string) bool {
+						return id == artID || slices.Contains(artifactIDs, id) && !done[id]
+					}))
+					newContent, changed, drifted, err := jsonRemove(current, keys, removalMode(opts.Force))
 					if err != nil {
 						rp.Warnings = append(rp.Warnings, RemovalWarning{
 							Artifact: artID, Agent: agentID, RelPath: relPath,
@@ -320,16 +374,21 @@ func (e *Engine) PlanRemoval(ctx context.Context, artifactIDs []string, opts Rem
 						Agent: agentID, Artifact: art, RelPath: tf.RelPath, AbsPath: abs,
 						Mode: mode, Merge: adapter.MergeJSON, Current: current, Exists: true,
 						Desired: newContent, Op: OpUpdate, Root: tf.Root, StateKey: relPath,
+						gone: keys, force: opts.Force,
+						seen: onDisk{current, true}, removes: true, records: map[string]string{relPath: relPaths[relPath]},
 					})
 				}
 			}
 		}
 
+		done[artID] = true
+
 		if opts.RemoveStore {
 			if art, found := e.Store.Artifact(artID); found {
 				storeTouched = true
 				abs := filepath.Join(e.Store.Root, art.Path)
-				if info, err := os.Stat(abs); err == nil {
+				_, shared := e.Store.UsedByOther(art.Path, artifactIDs...)
+				if info, err := os.Stat(abs); err == nil && !shared {
 					rp.StoreFiles = append(rp.StoreFiles, StoreFile{
 						RelPath: filepath.ToSlash(art.Path), AbsPath: abs,
 						IsDir: info.IsDir(), Op: OpDelete,
@@ -391,6 +450,13 @@ func skillDirDrifted(dirAbs, home string, recorded map[string]string) (bool, str
 	return reason != "", reason
 }
 
+func removalMode(force bool) removeMode {
+	if force {
+		return removeForced
+	}
+	return removeUnits
+}
+
 func ownsPath(owned []string, relPath string) bool {
 	relPath = filepath.ToSlash(relPath)
 	for _, prefix := range owned {
@@ -419,57 +485,95 @@ func (e *Engine) ApplySwitch(ctx context.Context, install *Plan, removal *Remova
 		return 0, 0, ErrNotConfirmed
 	}
 
-	// Snapshot everything about to be overwritten or deleted before any write.
-	if e.BackupDir != "" {
-		both := append(append([]Item{}, instChanges...), remChanges...)
-		if _, err := takeSnapshot(e.BackupDir, "switch", both, e.now()); err != nil {
-			return 0, 0, fmt.Errorf("snapshot before switch: %w", err)
+	err = e.alone(func() error {
+		instChanges, remChanges = install.holdBack(), removal.holdBack()
+		var inPlace []Item // installs with nothing to write, as things stand
+		for _, it := range install.Items {
+			if it.Op == OpNoop && heldReason(it) == "" {
+				inPlace = append(inPlace, it)
+			}
 		}
-		if err := pruneSnapshots(e.BackupDir, e.KeepBackups); err != nil {
-			return 0, 0, err
-		}
-	}
 
-	for _, it := range instChanges {
-		if err := writeItem(it); err != nil {
-			return 0, 0, err
+		// Removals first: an artifact on its way out can share a key or a list
+		// entry with one that stays, and what stays has the last word. For the
+		// same reason an install that was already in place is merged again when a
+		// removal rewrote its file.
+		rewritten := map[string]bool{}
+		for _, it := range remChanges {
+			rewritten[it.AbsPath] = rewritten[it.AbsPath] || it.Merge != adapter.MergeReplace
 		}
-	}
-	for _, it := range remChanges {
-		if err := removeItem(it); err != nil {
-			return 0, 0, err
-		}
-	}
-
-	st, err := loadState(e.StatePath)
+		again := slices.DeleteFunc(inPlace, func(it Item) bool { return !rewritten[it.AbsPath] })
+		targets := append(itemSnapTargets(instChanges), itemSnapTargets(remChanges)...)
+		return e.carryOut("switch", targets, func() error {
+			if err := each(remChanges, removeItem); err != nil {
+				return err
+			}
+			return each(slices.Concat(instChanges, again), writeChange)
+		}, func(st *state) {
+			install.record(st)
+			clearState(*st, removal)
+		})
+	})
 	if err != nil {
 		return 0, 0, err
-	}
-	for key, files := range groupFragments(install.stateItems()) {
-		st.setGroup(key.artifact, key.agent, files)
-	}
-	clearState(st, removal)
-	if err := st.save(e.StatePath); err != nil {
-		return 0, 0, fmt.Errorf("save state: %w", err)
 	}
 	return len(instChanges), len(remChanges), nil
 }
 
+// holdBack returns the plan's items that may be removed and moves the ones
+// that changed since the plan was made to Held, keeping their install records.
+func (rp *RemovalPlan) holdBack() []Item {
+	ready, held := splitHeld(rp.Items)
+	rp.Held = held
+	for _, h := range held {
+		key := StateKey{Artifact: h.Item.Artifact.ID, Agent: h.Item.Agent}
+		if rp.RetainState[key] == nil {
+			rp.RetainState[key] = map[string]string{}
+		}
+		for rel, hash := range h.Item.records {
+			rp.RetainState[key][rel] = hash
+		}
+	}
+	return ready
+}
+
 // removeItem executes one removal item: OpDelete unlinks (idempotently — an
-// already-absent path is a safe no-op), anything else is a strip rewrite.
+// already-absent path is a safe no-op), anything else takes the artifact's
+// part out of the file as it is on disk right now: other artifacts removed in
+// the same run, and other programs, have written to it since the plan.
 func removeItem(it Item) error {
-	switch it.Op {
-	case OpDelete:
+	if it.Op == OpDelete {
 		if it.IsDir {
-			return os.RemoveAll(it.AbsPath)
+			if it.DeleteRoot == "" {
+				return fmt.Errorf("refusing to delete folder %s: no folder it must stay inside", it.AbsPath)
+			}
+			return store.RemoveInside(it.DeleteRoot, it.AbsPath)
 		}
 		if err := os.Remove(it.AbsPath); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		return nil
-	default: // OpUpdate: block-strip or JSON-removal rewrite
-		return writeItem(it)
 	}
+	current, err := readFile(it.AbsPath, it.project())
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read %s: %w", it.AbsPath, err)
+	}
+	var changed bool
+	if it.Merge == adapter.MergeBlock {
+		it.Desired, changed, err = adapter.RemoveBlock(current, it.Artifact.ID)
+	} else {
+		it.Desired, changed, _, err = jsonRemove(current, it.gone, removalMode(it.force))
+	}
+	if err != nil {
+		return fmt.Errorf("%s (%s): %w", it.RelPath, it.Artifact.ID, err)
+	}
+	if !changed {
+		return nil
+	}
+	return writeItem(it)
 }
 
 // ApplyRemoval performs a RemovalPlan as one confirmed write pass: snapshot
@@ -486,41 +590,27 @@ func (e *Engine) ApplyRemoval(ctx context.Context, rp *RemovalPlan, confirm func
 	if confirm == nil || !confirm(rp) {
 		return 0, ErrNotConfirmed
 	}
+	var items []Item
+	err := e.alone(func() error {
+		items = rp.holdBack()
 
-	if e.BackupDir != "" {
 		// Store files ride under the same 'store' pseudo-agent that source
 		// updates and bundle imports use (spec 008), so restore round-trips
 		// through one consistent snapshot layout.
-		targets := itemSnapTargets(rp.Items)
+		targets := itemSnapTargets(items)
 		for _, sf := range rp.StoreFiles {
 			targets = append(targets, snapTarget{
 				agent: SnapshotAgent, relPath: sf.RelPath, absPath: sf.AbsPath,
 				op: sf.Op, mode: 0o644, isDir: sf.IsDir, root: adapter.RootAgentHome,
 			})
 		}
-		if _, err := captureSnapshot(e.BackupDir, "rm", targets, e.now()); err != nil {
-			return 0, fmt.Errorf("snapshot before removal: %w", err)
-		}
-		if err := pruneSnapshots(e.BackupDir, e.KeepBackups); err != nil {
-			return 0, err
-		}
-	}
-
-	for _, it := range rp.Items {
-		if err := removeItem(it); err != nil {
-			return 0, err
-		}
-	}
-
-	st, err := loadState(e.StatePath)
+		remove := func() error { return each(items, removeItem) }
+		return e.carryOut("rm", targets, remove, func(st *state) { clearState(*st, rp) })
+	})
 	if err != nil {
 		return 0, err
 	}
-	clearState(st, rp)
-	if err := st.save(e.StatePath); err != nil {
-		return 0, fmt.Errorf("save state: %w", err)
-	}
-	return len(rp.Items), nil
+	return len(items), nil
 }
 
 // clearState drops the plan's artifact×agent install records, except for
@@ -537,15 +627,58 @@ func clearState(st state, rp *RemovalPlan) {
 	}
 }
 
-// writeItem is the MkdirAll+WriteFile+Chmod sequence Apply and ApplySwitch
-// both use for non-delete items.
+// writeChange writes one install item. Shared-file strategies (managed
+// blocks, JSON) re-merge the item's fragment into the file as it is on disk
+// right now, not the plan-time Desired: when an earlier item in the same
+// run was held back (spec 010), or forced through, the plan-time chain does
+// not match what is actually on disk, and re-merging keeps every other
+// block/key exactly as it is. For MergeReplace this is identical to Desired.
+func writeChange(it Item) error {
+	if it.Merge == adapter.MergeReplace {
+		return writeItem(it)
+	}
+	current, err := readFile(it.AbsPath, it.project())
+	exists := err == nil
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("read %s: %w", it.AbsPath, err)
+	}
+	desired, err := it.merge(current)
+	if err != nil {
+		return fmt.Errorf("%s (%s): %w", it.RelPath, it.Artifact.ID, err)
+	}
+	if exists && bytes.Equal(current, desired) {
+		return nil
+	}
+	it.Desired = desired
+	return writeItem(it)
+}
+
+// writeItem writes one item's full content. The permissions of a file that
+// exists are the person's choice and stay: ~/.claude.json is 0600 because it
+// holds credentials. A script only gains the execute bits it needs, for those
+// who can read it. A new file gets the adapter's mode, and a new settings or
+// MCP file is private, since tokens end up in those.
 func writeItem(it Item) error {
+	if err := store.CheckFile(it.project(), it.AbsPath); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(it.AbsPath), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(it.AbsPath, it.Desired, it.Mode); err != nil {
+	mode := it.Mode
+	if it.Merge == adapter.MergeJSON {
+		mode = 0o600
+	}
+	info, statErr := os.Stat(it.AbsPath)
+	if err := os.WriteFile(it.AbsPath, it.Desired, mode); err != nil {
 		return fmt.Errorf("write %s: %w", it.AbsPath, err)
 	}
-	// WriteFile only applies the mode on creation; enforce it on updates.
-	return os.Chmod(it.AbsPath, it.Mode)
+	if statErr != nil || it.Merge != adapter.MergeReplace {
+		return nil
+	}
+	old := info.Mode().Perm()
+	if want := old | it.Mode&0o111&(old>>2); want != old {
+		return os.Chmod(it.AbsPath, want)
+	}
+	return nil
 }

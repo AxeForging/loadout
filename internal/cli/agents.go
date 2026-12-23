@@ -2,10 +2,9 @@ package cli
 
 import (
 	"context"
-	"fmt"
-	"os"
-	"text/tabwriter"
 
+	"github.com/AxeForging/loadout/internal/config"
+	"github.com/AxeForging/loadout/internal/engine"
 	"github.com/AxeForging/loadout/internal/runner"
 	"github.com/urfave/cli/v3"
 )
@@ -15,8 +14,8 @@ func agentsCmd() *cli.Command {
 		Name:  "agents",
 		Usage: "List supported agents: installed homes and headless (--ai) availability",
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "AGENT\tNAME\tINSTALLED\tHEADLESS\tHOME")
+			w := table()
+			sayTo(w, "AGENT\tNAME\tINSTALLED\tHEADLESS\tHOME\n")
 			headless := map[string]bool{}
 			for _, r := range runner.Registry() {
 				headless[r.ID()] = r.Available()
@@ -33,7 +32,7 @@ func agentsCmd() *cli.Command {
 			for _, ad := range newRegistry().All() {
 				det, err := ad.Detect(ctx)
 				if err != nil {
-					fmt.Fprintf(w, "%s\t%s\terror: %v\t\t\n", ad.ID(), ad.DisplayName(), err)
+					sayTo(w, "%s\t%s\terror: %v\t\t\n", ad.ID(), ad.DisplayName(), err)
 					continue
 				}
 				installed := "no"
@@ -50,12 +49,20 @@ func agentsCmd() *cli.Command {
 						}
 					}
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", ad.ID(), ad.DisplayName(), installed, hl, det.Home)
+				sayTo(w, "%s\t%s\t%s\t%s\t%s\n", ad.ID(), ad.DisplayName(), installed, hl, det.Home)
 			}
 			if err := w.Flush(); err != nil {
 				return err
 			}
-			fmt.Println("\nHEADLESS = usable by 'loadout new skill --ai' and 'loadout wizard --ai' via your logged-in session (no API key).")
+			statePath, err := config.StatePath()
+			if err != nil {
+				return err
+			}
+			eng := &engine.Engine{Registry: newRegistry(), StatePath: statePath}
+			if err := printFolders(ctx, eng, engine.Filter{}); err != nil {
+				return err
+			}
+			say("\nHEADLESS = usable by 'loadout new skill --ai' and 'loadout wizard --ai' via your logged-in session (no API key).\n")
 			return nil
 		},
 	}

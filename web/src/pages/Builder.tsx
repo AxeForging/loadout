@@ -81,7 +81,7 @@ export function BuilderPage() {
       />
 
       <div className="rise mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-ink-faint">
+        <span className="font-mono text-xs uppercase tracking-[0.14em] text-ink-faint">
           start from
         </span>
         {(presets.data ?? []).map((p) => (
@@ -102,7 +102,7 @@ export function BuilderPage() {
 
       {(profiles.data ?? []).length > 0 ? (
         <div className="rise mb-10 flex flex-wrap items-center gap-x-3 gap-y-2" style={{ "--i": 1 } as CSSProperties}>
-          <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-ink-faint">
+          <span className="font-mono text-xs uppercase tracking-[0.14em] text-ink-faint">
             or a saved profile
           </span>
           {(profiles.data ?? []).map((p) => (
@@ -153,7 +153,7 @@ export function BuilderPage() {
                     <span className={`block truncate ${on ? "font-medium" : ""}`}>
                       {s.title.split("—")[0].trim()}
                     </span>
-                    <span className="block font-mono text-[10px] text-ink-faint tnum">
+                    <span className="block font-mono text-xs text-ink-faint tnum">
                       {done}/{s.questions.length} answered
                     </span>
                   </span>

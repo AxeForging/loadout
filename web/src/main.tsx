@@ -8,7 +8,9 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import "./index.css";
+import { takeKey } from "./session";
 import { Layout } from "./components/Layout";
+import { SignedIn } from "./components/SignedIn";
 import { Dashboard } from "./pages/Dashboard";
 import { StorePage } from "./pages/Store";
 import { StoreDetail } from "./pages/StoreDetail";
@@ -19,13 +21,27 @@ import { BuilderPage } from "./pages/Builder";
 import { LibraryPage } from "./pages/Library";
 import { ExportPage } from "./pages/Export";
 
+// Before anything else reads the address. An address opened in a tab that
+// already shows this page changes only the part after "#", which loads nothing.
+takeKey();
+addEventListener("hashchange", () => {
+  if (takeKey()) location.reload();
+});
+
 const rootRoute = createRootRoute({ component: Layout });
 
 const routes = [
   createRoute({ getParentRoute: () => rootRoute, path: "/", component: Dashboard }),
   createRoute({ getParentRoute: () => rootRoute, path: "/store", component: StorePage }),
   createRoute({ getParentRoute: () => rootRoute, path: "/store/$artifactId", component: StoreDetail }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/agents", component: AgentsPage }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/agents",
+    component: AgentsPage,
+    // ?state=drifted-local opens the matrix already filtered (overview links here).
+    validateSearch: (s: Record<string, unknown>): { state?: string } =>
+      typeof s.state === "string" ? { state: s.state } : {},
+  }),
   createRoute({ getParentRoute: () => rootRoute, path: "/sources", component: SourcesPage }),
   createRoute({ getParentRoute: () => rootRoute, path: "/mcp", component: MCPPage }),
   createRoute({ getParentRoute: () => rootRoute, path: "/builder", component: BuilderPage }),
@@ -48,7 +64,9 @@ const queryClient = new QueryClient({
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <SignedIn>
+        <RouterProvider router={router} />
+      </SignedIn>
     </QueryClientProvider>
   </StrictMode>,
 );

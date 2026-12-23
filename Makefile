@@ -22,7 +22,7 @@ LDFLAGS := -s -w \
 
 GOOS_ARCH := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
-.PHONY: all build build-all build-web run test test-integration lint fmt format tidy clean ci version tag
+.PHONY: all build build-all build-web run test test-integration lint vuln secrets shellcheck gauntlet fmt format tidy clean ci version tag
 
 all: build
 
@@ -59,6 +59,26 @@ test-integration:
 
 lint:
 	golangci-lint run --timeout=5m
+
+# Known vulnerabilities: fails only on a dependency loadout calls (fix: bump it); Go standard
+# library findings are listed with the Go that fixes them (raise it in flake.nix and go.mod).
+vuln:
+	scripts/vuln.sh
+
+# Secrets in the whole history of this branch. HEAD, not gitleaks' default (every ref in the
+# clone, so other branches too) nor a range (which skips what is already in main).
+secrets:
+	gitleaks git --redact --no-banner --log-level warn --log-opts=HEAD
+
+shellcheck:
+	shellcheck scripts/*.sh install.sh
+
+# The PR's quality-gate verdict (gofumpt, vet, golangci-lint, tests, build, structlint,
+# dupehound), scoped to changes since SINCE, as CI's gauntlet job runs it. Needs the
+# Nix dev shell (or gauntlet and those tools on PATH). CI adds GAUNTLET_FLAGS=--format github.
+SINCE ?= origin/main
+gauntlet:
+	gauntlet check --since $(SINCE) $(GAUNTLET_FLAGS)
 
 fmt:
 	go fmt ./...

@@ -16,7 +16,7 @@ type Orphan struct {
 
 // OrphanedState lists state records for artifacts that left the store.
 func (e *Engine) OrphanedState() ([]Orphan, error) {
-	st, err := loadState(e.StatePath)
+	st, err := e.loadState()
 	if err != nil {
 		return nil, err
 	}

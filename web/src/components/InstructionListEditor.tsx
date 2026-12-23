@@ -132,7 +132,7 @@ export function InstructionListEditor({
 
       {(library.data ?? []).length > 0 ? (
         <div className="mt-4">
-          <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-ink-faint">
+          <p className="font-mono text-xs uppercase tracking-[0.14em] text-ink-faint">
             from your library
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -171,7 +171,7 @@ export function InstructionListEditor({
 
       {(groups.data ?? []).length > 0 ? (
         <div className="mt-3">
-          <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-ink-faint">groups</p>
+          <p className="font-mono text-xs uppercase tracking-[0.14em] text-ink-faint">groups</p>
           <div className="mt-2 flex flex-wrap gap-2">
             {(groups.data ?? []).map((group) => {
               const entryTexts = group.entryIds

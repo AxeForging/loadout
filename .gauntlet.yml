@@ -6,6 +6,6 @@ custom_gates:
     line_scoped: false
   # Duplication findings carry locations and are scoped to changed lines.
   dupehound:
-    command: ["dupehound", "scan", "--format", "github", "--quiet"]
+    command: ["dupehound", "scan", "--format", "github", "--quiet", "--baseline", ".dupehound-baseline.json"]
     parser: github-annotations
     line_scoped: true

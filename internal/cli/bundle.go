@@ -38,6 +38,12 @@ func allLibraryEntryIDs(s *store.Store) []string {
 	return ids
 }
 
+// exportName is the store's name as one file name in the current folder: a
+// shared store picks its own name, which must not pick the folder too.
+func exportName(s *store.Store) string {
+	return strings.NewReplacer("/", "-", `\`, "-").Replace(s.Manifest.Name)
+}
+
 func bundleCmd() *cli.Command {
 	return &cli.Command{
 		Name:  "bundle",
@@ -73,7 +79,7 @@ func bundleCmd() *cli.Command {
 
 					if cmd.Bool("flat") {
 						if out == "" {
-							out = s.Manifest.Name + ".loadout.yaml"
+							out = exportName(s) + ".loadout.yaml"
 						}
 						// ExportFlat always takes an explicit Selection (no
 						// built-in "everything" mode like Export/
@@ -94,13 +100,13 @@ func bundleCmd() *cli.Command {
 						if err := os.WriteFile(out, raw, 0o644); err != nil {
 							return err
 						}
-						fmt.Printf("Exported to %s\n", out)
+						say("Exported to %s\n", out)
 						return nil
 					}
 
 					if cmd.Bool("archive") {
 						if out == "" {
-							out = s.Manifest.Name + ".loadout.tar.gz"
+							out = exportName(s) + ".loadout.tar.gz"
 						}
 						var meta bundle.Meta
 						if selective {
@@ -111,12 +117,12 @@ func bundleCmd() *cli.Command {
 						if err != nil {
 							return err
 						}
-						fmt.Printf("Exported %q (%d artifact(s)) to %s\n", meta.Name, meta.Artifacts, out)
+						say("Exported %q (%d artifact(s)) to %s\n", meta.Name, meta.Artifacts, out)
 						return nil
 					}
 
 					if out == "" {
-						out = s.Manifest.Name + "-loadout"
+						out = exportName(s) + "-loadout"
 					}
 					var meta bundle.Meta
 					if selective {
@@ -127,8 +133,8 @@ func bundleCmd() *cli.Command {
 					if err != nil {
 						return err
 					}
-					fmt.Printf("Exported %q (%d artifact(s)) to %s/\n", meta.Name, meta.Artifacts, out)
-					fmt.Println("Share the directory (or commit it to a repo); teammates run 'loadout bundle import <path>'.")
+					say("Exported %q (%d artifact(s)) to %s/\n", meta.Name, meta.Artifacts, out)
+					say("Share the directory (or commit it to a repo); teammates run 'loadout bundle import <path>'.\n")
 					return nil
 				},
 			},
@@ -168,65 +174,67 @@ func bundleCmd() *cli.Command {
 						return err
 					}
 					defer plan.Close()
+					defer onEnd(plan.Close)()
 
-					fmt.Printf("Bundle %q by %s (%s)\n", plan.Meta.Name, plan.Meta.CreatedBy, plan.Meta.CreatedAt.Format("2006-01-02"))
+					say("Bundle %q by %s (%s)\n", plan.Meta.Name, plan.Meta.CreatedBy, plan.Meta.CreatedAt.Format("2006-01-02"))
 					for _, a := range plan.New {
-						fmt.Printf("  + %s %s\n", a.Kind, a.ID)
+						say("  + %s %s\n", a.Kind, a.ID)
 					}
 					for _, a := range plan.Conflicts {
 						action := "skip (exists locally with different content)"
 						if overwrite {
 							action = "OVERWRITE local version"
 						}
-						fmt.Printf("  ! %s %s — %s\n", a.Kind, a.ID, action)
+						say("  ! %s %s — %s\n", a.Kind, a.ID, action)
 					}
 					for _, src := range plan.Sources {
-						fmt.Printf("  + source %s (%s)\n", src.Name, src.URL)
+						say("  + source %s (%s)\n", src.Name, src.URL)
 					}
 					for _, name := range plan.NewProfiles {
-						fmt.Printf("  + profile %s\n", name)
+						say("  + profile %s\n", name)
 					}
 					for _, name := range plan.ConflictProfiles {
 						action := "skip (exists locally with different content)"
 						if overwrite {
 							action = "OVERWRITE local version"
 						}
-						fmt.Printf("  ! profile %s — %s\n", name, action)
+						say("  ! profile %s — %s\n", name, action)
 					}
 					if n := len(plan.NewLibraryEntries); n > 0 {
 						noun := "entry"
 						if n != 1 {
 							noun = "entries"
 						}
-						fmt.Printf("  + %d custom-instruction library %s\n", n, noun)
+						say("  + %d custom-instruction library %s\n", n, noun)
 					}
 					for _, name := range plan.NewGroups {
-						fmt.Printf("  + library group %s\n", name)
+						say("  + library group %s\n", name)
 					}
 					for _, name := range plan.ConflictGroups {
 						action := "skip (exists locally with different members)"
 						if overwrite {
 							action = "OVERWRITE local version"
 						}
-						fmt.Printf("  ! library group %s — %s\n", name, action)
+						say("  ! library group %s — %s\n", name, action)
 					}
 					if len(plan.Identical) > 0 {
-						fmt.Printf("  = %d artifact(s) identical, nothing to do\n", len(plan.Identical))
+						say("  = %d artifact(s) identical, nothing to do\n", len(plan.Identical))
 					}
 					for _, w := range plan.Warnings {
-						fmt.Printf("  ! %s\n", w)
+						say("  ! %s\n", w)
 					}
 					if plan.Changes(overwrite) == 0 {
-						fmt.Println("Nothing to import.")
+						say("Nothing to import.\n")
 						return nil
 					}
 
-					if !cmd.Bool("yes") && !promptYes(fmt.Sprintf("Merge %d item(s) into the store?", plan.Changes(overwrite))) {
-						fmt.Println("Aborted — nothing imported.")
+					printReview(plan.Review, overwrite)
+					if !cmd.Bool("yes") && !ask("Merge %d item(s) into the store?", plan.Changes(overwrite)) {
+						say("Aborted — nothing imported.\n")
 						return nil
 					}
 					var applied []string
-					if err := withStoreLock(func() error {
+					if err := s.Change(func() error {
 						if err := snapshotStorePaths("bundle-import", s.Root, plan.OverwritePaths(s, overwrite)); err != nil {
 							return err
 						}
@@ -236,8 +244,8 @@ func bundleCmd() *cli.Command {
 					}); err != nil {
 						return err
 					}
-					fmt.Printf("Imported: %s\n", strings.Join(applied, ", "))
-					fmt.Println("Run 'loadout sync' to install into your agents.")
+					say("Imported: %s\n", strings.Join(applied, ", "))
+					say("Run 'loadout sync' to install into your agents.\n")
 					return nil
 				},
 			},

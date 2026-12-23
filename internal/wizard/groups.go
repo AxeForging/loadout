@@ -2,13 +2,10 @@ package wizard
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"time"
 
 	"github.com/AxeForging/loadout/internal/store"
-	"github.com/goccy/go-yaml"
 )
 
 // groupsFile is the store-relative path of the shared library-group
@@ -45,96 +42,71 @@ func ListGroups(s *store.Store) ([]LibraryGroup, error) {
 // entry IDs. Every entryID must already exist in the library — SaveGroup
 // never guesses or silently drops an unknown one.
 func SaveGroup(s *store.Store, name string, entryIDs []string) (LibraryGroup, error) {
-	if err := store.ValidateName(name); err != nil {
-		return LibraryGroup{}, err
-	}
-	entries, err := ListLibrary(s)
-	if err != nil {
-		return LibraryGroup{}, err
-	}
-	known := make(map[string]bool, len(entries))
-	for _, e := range entries {
-		known[e.ID] = true
-	}
-	seen := map[string]bool{}
-	ids := make([]string, 0, len(entryIDs))
-	for _, id := range entryIDs {
-		if !known[id] {
-			return LibraryGroup{}, fmt.Errorf("unknown library entry %q", id)
+	return store.Changed(s, func() (LibraryGroup, error) {
+		if err := store.ValidateName(name); err != nil {
+			return LibraryGroup{}, err
 		}
-		if !seen[id] {
-			seen[id] = true
-			ids = append(ids, id)
+		entries, err := ListLibrary(s)
+		if err != nil {
+			return LibraryGroup{}, err
 		}
-	}
-	sort.Strings(ids)
+		known := make(map[string]bool, len(entries))
+		for _, e := range entries {
+			known[e.ID] = true
+		}
+		seen := map[string]bool{}
+		ids := make([]string, 0, len(entryIDs))
+		for _, id := range entryIDs {
+			if !known[id] {
+				return LibraryGroup{}, fmt.Errorf("unknown library entry %q", id)
+			}
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+		sort.Strings(ids)
 
-	doc, err := readGroups(s)
-	if err != nil {
-		return LibraryGroup{}, err
-	}
-	group := LibraryGroup{Name: name, EntryIDs: ids, CreatedAt: time.Now().UTC()}
-	replaced := false
-	for i, g := range doc.Groups {
-		if g.Name == name {
-			doc.Groups[i] = group
-			replaced = true
-			break
+		doc, err := readGroups(s)
+		if err != nil {
+			return LibraryGroup{}, err
 		}
-	}
-	if !replaced {
-		doc.Groups = append(doc.Groups, group)
-	}
-	if err := writeGroups(s, doc); err != nil {
-		return LibraryGroup{}, err
-	}
-	return group, nil
+		group := LibraryGroup{Name: name, EntryIDs: ids, CreatedAt: time.Now().UTC()}
+		replaced := false
+		for i, g := range doc.Groups {
+			if g.Name == name {
+				doc.Groups[i] = group
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			doc.Groups = append(doc.Groups, group)
+		}
+		if err := writeGroups(s, doc); err != nil {
+			return LibraryGroup{}, err
+		}
+		return group, nil
+	})
 }
 
 // RemoveGroup deletes a group's definition only — member library entries
 // are never touched.
 func RemoveGroup(s *store.Store, name string) error {
-	doc, err := readGroups(s)
-	if err != nil {
-		return err
-	}
-	idx := -1
-	for i, g := range doc.Groups {
-		if g.Name == name {
-			idx = i
-			break
+	return s.Change(func() error {
+		doc, err := readGroups(s)
+		if err != nil {
+			return err
 		}
-	}
-	if idx == -1 {
-		return fmt.Errorf("unknown library group %q", name)
-	}
-	doc.Groups = append(doc.Groups[:idx], doc.Groups[idx+1:]...)
-	return writeGroups(s, doc)
+		if doc.Groups, err = without(doc.Groups, func(g LibraryGroup) bool { return g.Name == name }); err != nil {
+			return fmt.Errorf("unknown library group %q", name)
+		}
+		return writeGroups(s, doc)
+	})
 }
 
 func readGroups(s *store.Store) (groupsDoc, error) {
-	raw, err := os.ReadFile(filepath.Join(s.Root, groupsFile))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return groupsDoc{}, nil
-		}
-		return groupsDoc{}, err
-	}
-	var doc groupsDoc
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return groupsDoc{}, fmt.Errorf("parse library groups: %w", err)
-	}
-	return doc, nil
+	return readDoc[groupsDoc](s, groupsFile, "library groups")
 }
 
-func writeGroups(s *store.Store, doc groupsDoc) error {
-	dir := filepath.Join(s.Root, filepath.Dir(groupsFile))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	raw, err := yaml.Marshal(doc)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(s.Root, groupsFile), raw, 0o644)
-}
+func writeGroups(s *store.Store, doc groupsDoc) error { return writeDoc(s, groupsFile, doc) }

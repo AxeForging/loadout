@@ -7,15 +7,14 @@ package bundle
 
 import (
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/AxeForging/loadout/internal/domain"
+	"github.com/AxeForging/loadout/internal/review"
 	"github.com/AxeForging/loadout/internal/store"
 	"github.com/AxeForging/loadout/internal/wizard"
 	"github.com/goccy/go-yaml"
@@ -38,11 +37,12 @@ type Meta struct {
 
 // Export writes the store as a bundle directory at dest (which must not
 // exist yet). The store's .git directory is not included.
-func Export(s *store.Store, dest, createdBy string) (Meta, error) {
+func Export(s *store.Store, dest, createdBy string) (_ Meta, err error) {
 	if _, err := os.Stat(dest); err == nil {
 		return Meta{}, fmt.Errorf("destination %s already exists", dest)
 	}
-	if err := copyStoreTree(s.Root, dest); err != nil {
+	defer cleanFailedExport(dest, &err)
+	if err := store.CopyInside(s.Root, dest); err != nil {
 		return Meta{}, err
 	}
 	meta := Meta{
@@ -104,39 +104,12 @@ func ExportArchiveTemp(s *store.Store, createdBy string) (TempArchive, error) {
 	return TempArchive{Path: path, dir: dir}, nil
 }
 
-// copyStoreTree copies the store excluding its .git directory.
-func copyStoreTree(src, dst string) error {
-	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-		if rel == ".git" || strings.HasPrefix(rel, ".git"+string(os.PathSeparator)) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(target, raw, info.Mode().Perm())
-	})
+// cleanFailedExport removes the half-written destination of a failed export,
+// which didn't exist before, so the next try doesn't stop at "already exists".
+func cleanFailedExport(dest string, err *error) {
+	if *err != nil {
+		_ = os.RemoveAll(dest)
+	}
 }
 
 // ImportPlan is the computed merge of a bundle into the local store.
@@ -169,6 +142,10 @@ type ImportPlan struct {
 	// import is never blocked by them.
 	Warnings []string
 
+	// Review says what the incoming artifacts let run or allow, for new ones
+	// and, marked OnlyIfReplaced, for conflicting ones.
+	Review []review.Notice
+
 	bundleRoot string
 	cleanup    func()
 }
@@ -199,12 +176,12 @@ func PlanImport(s *store.Store, src string) (*ImportPlan, error) {
 	}
 	plan := &ImportPlan{bundleRoot: root, cleanup: cleanup}
 
-	rawMeta, err := os.ReadFile(filepath.Join(root, MetaFile))
+	rawMeta, _, err := store.ReadInside(root, MetaFile)
 	if err != nil {
 		plan.Close()
 		return nil, fmt.Errorf("not a loadout bundle (missing %s): %w", MetaFile, err)
 	}
-	if err := yaml.Unmarshal(rawMeta, &plan.Meta); err != nil {
+	if err := domain.UnmarshalYAML(rawMeta, &plan.Meta); err != nil {
 		plan.Close()
 		return nil, err
 	}
@@ -216,24 +193,25 @@ func PlanImport(s *store.Store, src string) (*ImportPlan, error) {
 	bundleStore, err := store.Open(root)
 	if err != nil {
 		plan.Close()
-		return nil, err
+		return nil, fmt.Errorf("bundle not imported: %w", err)
+	}
+	contents, err := checkIncoming(s, bundleStore)
+	if err != nil {
+		plan.Close()
+		return nil, fmt.Errorf("bundle not imported: %w", err)
 	}
 
 	for _, art := range bundleStore.Manifest.Artifacts {
-		if err := validateIncoming(bundleStore, art); err != nil {
-			plan.Close()
-			return nil, err
-		}
 		local, exists := s.Artifact(art.ID)
 		if !exists {
 			plan.New = append(plan.New, art)
+			plan.Review = append(plan.Review, review.Of(art, contents[art.ID], domain.Content{}, filepath.Join(root, filepath.FromSlash(art.Path)))...)
+			if _, err := os.Lstat(filepath.Join(s.Root, art.Path)); err == nil {
+				plan.Warnings = append(plan.Warnings, fmt.Sprintf("%s already exists in the store without a manifest entry — it will be replaced (snapshotted first)", art.Path))
+			}
 			continue
 		}
-		incoming, err := bundleStore.Content(art)
-		if err != nil {
-			plan.Close()
-			return nil, err
-		}
+		incoming := contents[art.ID]
 		current, err := s.Content(local)
 		if err != nil {
 			plan.Close()
@@ -243,6 +221,10 @@ func PlanImport(s *store.Store, src string) (*ImportPlan, error) {
 			plan.Identical = append(plan.Identical, art.ID)
 		} else {
 			plan.Conflicts = append(plan.Conflicts, art)
+			for _, n := range review.Of(art, incoming, current, filepath.Join(root, filepath.FromSlash(art.Path))) {
+				n.OnlyIfReplaced = true
+				plan.Review = append(plan.Review, n)
+			}
 		}
 	}
 
@@ -261,9 +243,14 @@ func PlanImport(s *store.Store, src string) (*ImportPlan, error) {
 		known[r.Name] = true
 	}
 	for _, r := range bundleSources {
-		if !known[r.Name] {
-			plan.Sources = append(plan.Sources, r)
+		if known[r.Name] {
+			continue
 		}
+		if err := checkBundleSource(r); err != nil {
+			plan.Close()
+			return nil, fmt.Errorf("bundle not imported: %w", err)
+		}
+		plan.Sources = append(plan.Sources, r)
 	}
 
 	bundleProfileNames, err := wizard.ListProfiles(bundleStore)
@@ -272,12 +259,12 @@ func PlanImport(s *store.Store, src string) (*ImportPlan, error) {
 		return nil, err
 	}
 	for _, name := range bundleProfileNames {
-		bundleRaw, err := os.ReadFile(filepath.Join(root, "profiles", name+".yaml"))
+		bundleRaw, _, err := store.ReadInside(root, "profiles/"+name+".yaml")
 		if err != nil {
 			plan.Close()
 			return nil, err
 		}
-		localRaw, err := os.ReadFile(filepath.Join(s.Root, "profiles", name+".yaml"))
+		localRaw, _, err := store.ReadInside(s.Root, "profiles/"+name+".yaml")
 		switch {
 		case os.IsNotExist(err):
 			plan.NewProfiles = append(plan.NewProfiles, name)
@@ -349,16 +336,23 @@ func PlanImport(s *store.Store, src string) (*ImportPlan, error) {
 }
 
 // OverwritePaths returns the store-relative paths Apply would overwrite
-// under the given policy — the set a pre-apply snapshot must capture. Pure
-// additions (new artifacts, profiles, library entries) need no backup; the
-// metadata files are included whenever the apply mutates anything, since
-// they are rewritten alongside.
+// under the given policy — the set a pre-apply snapshot must capture. Paths
+// with nothing on disk are skipped by the snapshot, so a new artifact only
+// counts when it lands on files the manifest doesn't know; the metadata files
+// are included whenever the apply mutates anything, since they are rewritten
+// alongside.
 func (p *ImportPlan) OverwritePaths(s *store.Store, overwrite bool) []string {
 	var out []string
+	for _, art := range p.New {
+		out = append(out, art.Path)
+	}
 	if overwrite {
 		for _, art := range p.Conflicts {
 			if local, ok := s.Artifact(art.ID); ok {
 				out = append(out, local.Path)
+				if !store.SharesPlace(local.Path, art.Path) {
+					out = append(out, art.Path)
+				}
 			}
 		}
 		for _, name := range p.ConflictProfiles {
@@ -374,152 +368,157 @@ func (p *ImportPlan) OverwritePaths(s *store.Store, overwrite bool) []string {
 	return out
 }
 
-// copyArtifactFiles copies one artifact's file(s) (single file or whole
-// directory) from srcRoot to destRoot, replacing whatever's already at the
-// destination. Shared by Apply (import) and ExportSelected (export).
-func copyArtifactFiles(srcRoot, destRoot string, art domain.Artifact) error {
-	src := filepath.Join(srcRoot, filepath.FromSlash(art.Path))
-	dst := filepath.Join(destRoot, filepath.FromSlash(art.Path))
-	info, err := os.Stat(src)
-	if err != nil {
-		return err
-	}
-	if err := os.RemoveAll(dst); err != nil {
-		return err
-	}
-	if info.IsDir() {
-		return store.CopyTree(src, dst)
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	raw, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(dst, raw, info.Mode().Perm())
-}
-
 // Apply merges the planned bundle into the store. Conflicting artifacts are
 // skipped unless overwrite is true. The caller must have confirmed the plan.
 func Apply(s *store.Store, p *ImportPlan, overwrite bool) ([]string, error) {
-	var applied []string
-	copyArtifact := func(art domain.Artifact) error {
-		return copyArtifactFiles(p.bundleRoot, s.Root, art)
-	}
+	return store.Changed(s, func() ([]string, error) {
+		var applied []string
+		// The store may have changed since the plan (the web keeps plans open).
+		for _, art := range p.New {
+			if _, exists := s.Artifact(art.ID); exists {
+				return nil, fmt.Errorf("artifact %q was added since this plan was made — nothing imported, plan the import again", art.ID)
+			}
+		}
+		if err := checkPlaces(s, append(slices.Clone(p.New), p.Conflicts...)); err != nil {
+			return nil, fmt.Errorf("bundle not imported: %w", err)
+		}
 
-	for _, art := range p.New {
-		if err := copyArtifact(art); err != nil {
-			return applied, err
+		copyArtifact := func(art domain.Artifact) error {
+			return store.CopyArtifact(p.bundleRoot, s.Root, art)
 		}
-		if err := s.AddArtifact(art); err != nil {
-			return applied, err
-		}
-		applied = append(applied, art.ID)
-	}
-	if overwrite {
-		for _, art := range p.Conflicts {
+
+		for _, art := range p.New {
 			if err := copyArtifact(art); err != nil {
 				return applied, err
 			}
-			for i, local := range s.Manifest.Artifacts {
-				if local.ID == art.ID {
-					s.Manifest.Artifacts[i] = art
-				}
+			if err := s.AddArtifact(art); err != nil {
+				return applied, err
 			}
 			applied = append(applied, art.ID)
 		}
-		if len(p.Conflicts) > 0 {
-			if err := s.SaveManifest(); err != nil {
-				return applied, err
-			}
-		}
-	}
-
-	if len(p.Sources) > 0 {
-		localSources, err := (&sourceLockReader{root: s.Root}).read()
-		if err != nil {
-			return applied, err
-		}
-		merged := append(localSources, p.Sources...)
-		sort.Slice(merged, func(i, j int) bool { return merged[i].Name < merged[j].Name })
-		raw, err := yaml.Marshal(map[string][]domain.SourceRef{"sources": merged})
-		if err != nil {
-			return applied, err
-		}
-		if err := store.WriteFileAtomic(filepath.Join(s.Root, "sources.lock.yaml"), raw, 0o644); err != nil {
-			return applied, err
-		}
-	}
-
-	if len(p.NewProfiles) > 0 || (overwrite && len(p.ConflictProfiles) > 0) {
-		localDir := filepath.Join(s.Root, "profiles")
-		if err := os.MkdirAll(localDir, 0o755); err != nil {
-			return applied, err
-		}
-		copyProfile := func(name string) error {
-			raw, err := os.ReadFile(filepath.Join(p.bundleRoot, "profiles", name+".yaml"))
-			if err != nil {
-				return err
-			}
-			return os.WriteFile(filepath.Join(localDir, name+".yaml"), raw, 0o644)
-		}
-		for _, name := range p.NewProfiles {
-			if err := copyProfile(name); err != nil {
-				return applied, err
-			}
-		}
 		if overwrite {
-			for _, name := range p.ConflictProfiles {
+			for _, art := range p.Conflicts {
+				if err := copyArtifact(art); err != nil {
+					return applied, err
+				}
+				for i, local := range s.Manifest.Artifacts {
+					if local.ID == art.ID {
+						s.Manifest.Artifacts[i] = art
+					}
+				}
+				applied = append(applied, art.ID)
+			}
+			if len(p.Conflicts) > 0 {
+				if err := s.SaveManifest(); err != nil {
+					return applied, err
+				}
+			}
+		}
+
+		if len(p.Sources) > 0 {
+			localSources, err := (&sourceLockReader{root: s.Root}).read()
+			if err != nil {
+				return applied, err
+			}
+			merged := localSources
+			for _, r := range p.Sources { // unless it was added since the plan
+				if !slices.ContainsFunc(localSources, func(l domain.SourceRef) bool { return l.Name == r.Name }) {
+					merged = append(merged, r)
+				}
+			}
+			sort.Slice(merged, func(i, j int) bool { return merged[i].Name < merged[j].Name })
+			raw, err := yaml.Marshal(map[string][]domain.SourceRef{"sources": merged})
+			if err != nil {
+				return applied, err
+			}
+			if err := store.WriteFileAtomic(filepath.Join(s.Root, "sources.lock.yaml"), raw, 0o644); err != nil {
+				return applied, err
+			}
+		}
+
+		if len(p.NewProfiles) > 0 || (overwrite && len(p.ConflictProfiles) > 0) {
+			localDir := filepath.Join(s.Root, "profiles")
+			if err := os.MkdirAll(localDir, 0o755); err != nil {
+				return applied, err
+			}
+			copyProfile := func(name string) error {
+				raw, _, err := store.ReadInside(p.bundleRoot, "profiles/"+name+".yaml")
+				if err != nil {
+					return err
+				}
+				return store.WriteFileAtomic(filepath.Join(localDir, name+".yaml"), raw, 0o644)
+			}
+			for _, name := range p.NewProfiles {
 				if err := copyProfile(name); err != nil {
 					return applied, err
 				}
 			}
-		}
-	}
-
-	for _, entry := range p.NewLibraryEntries {
-		if _, err := wizard.AddToLibrary(s, entry.Text); err != nil {
-			return applied, err
-		}
-	}
-
-	if len(p.NewGroups) > 0 || (overwrite && len(p.ConflictGroups) > 0) {
-		bundleStore, err := store.Open(p.bundleRoot)
-		if err != nil {
-			return applied, err
-		}
-		bundleGroups, err := wizard.ListGroups(bundleStore)
-		if err != nil {
-			return applied, err
-		}
-		byName := make(map[string]wizard.LibraryGroup, len(bundleGroups))
-		for _, g := range bundleGroups {
-			byName[g.Name] = g
-		}
-		applyGroup := func(name string) error {
-			g, ok := byName[name]
-			if !ok {
-				return fmt.Errorf("group %q not found in bundle", name)
+			if overwrite {
+				for _, name := range p.ConflictProfiles {
+					if err := copyProfile(name); err != nil {
+						return applied, err
+					}
+				}
 			}
-			_, err := wizard.SaveGroup(s, g.Name, g.EntryIDs)
-			return err
 		}
-		for _, name := range p.NewGroups {
-			if err := applyGroup(name); err != nil {
+
+		for _, entry := range p.NewLibraryEntries {
+			if _, err := wizard.AddToLibrary(s, entry.Text); err != nil {
 				return applied, err
 			}
 		}
-		if overwrite {
-			for _, name := range p.ConflictGroups {
+
+		if len(p.NewGroups) > 0 || (overwrite && len(p.ConflictGroups) > 0) {
+			bundleStore, err := store.Open(p.bundleRoot)
+			if err != nil {
+				return applied, err
+			}
+			bundleGroups, err := wizard.ListGroups(bundleStore)
+			if err != nil {
+				return applied, err
+			}
+			byName := make(map[string]wizard.LibraryGroup, len(bundleGroups))
+			for _, g := range bundleGroups {
+				byName[g.Name] = g
+			}
+			applyGroup := func(name string) error {
+				g, ok := byName[name]
+				if !ok {
+					return fmt.Errorf("group %q not found in bundle", name)
+				}
+				_, err := wizard.SaveGroup(s, g.Name, g.EntryIDs)
+				return err
+			}
+			for _, name := range p.NewGroups {
 				if err := applyGroup(name); err != nil {
 					return applied, err
 				}
 			}
+			if overwrite {
+				for _, name := range p.ConflictGroups {
+					if err := applyGroup(name); err != nil {
+						return applied, err
+					}
+				}
+			}
 		}
-	}
 
-	return applied, nil
+		return applied, nil
+	})
+}
+
+// checkBundleSource refuses a bundle source entry before it can be merged
+// into the lock, where 'loadout check'/'update' would hand it to git. A
+// local path is refused too: it names a folder on the exporting machine, and
+// on this one it would read whatever repository sits at that path.
+func checkBundleSource(r domain.SourceRef) error {
+	if err := store.ValidateSourceRef(r); err != nil {
+		return err
+	}
+	if store.IsLocalSourceURL(r.URL) {
+		return fmt.Errorf("source %q: refused URL %q: a bundle can't register a local path (accepted from bundles: remote URLs only)", r.Name, r.URL)
+	}
+	return nil
 }
 
 // sourceLockReader reads sources.lock.yaml without importing the source
@@ -527,7 +526,7 @@ func Apply(s *store.Store, p *ImportPlan, overwrite bool) ([]string, error) {
 type sourceLockReader struct{ root string }
 
 func (r *sourceLockReader) read() ([]domain.SourceRef, error) {
-	raw, err := os.ReadFile(filepath.Join(r.root, "sources.lock.yaml"))
+	raw, _, err := store.ReadInside(r.root, "sources.lock.yaml")
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -537,23 +536,61 @@ func (r *sourceLockReader) read() ([]domain.SourceRef, error) {
 	var lf struct {
 		Sources []domain.SourceRef `yaml:"sources"`
 	}
-	if err := yaml.Unmarshal(raw, &lf); err != nil {
+	if err := domain.UnmarshalYAML(raw, &lf); err != nil {
 		return nil, err
 	}
 	return lf.Sources, nil
 }
 
-// validateIncoming rejects structurally invalid incoming artifacts before
+// checkIncoming checks every artifact of a bundle, of any format, before
+// anything is planned: valid and unique names, a place in this store that no
+// other artifact uses, and readable content, which it returns by artifact ID.
+func checkIncoming(s, bundleStore *store.Store) (map[string]domain.Content, error) {
+	arts := bundleStore.Manifest.Artifacts
+	if err := store.ValidateIncoming(arts); err != nil {
+		return nil, err
+	}
+	if err := checkPlaces(s, arts); err != nil {
+		return nil, err
+	}
+	contents := make(map[string]domain.Content, len(arts))
+	for _, art := range arts {
+		content, err := store.ReadArtifact(bundleStore.Root, art)
+		if err != nil {
+			return nil, err
+		}
+		if err := validateContent(art, content); err != nil {
+			return nil, err
+		}
+		contents[art.ID] = content
+	}
+	return contents, nil
+}
+
+// checkPlaces refuses artifacts whose files would replace those of a different
+// artifact in the store, or land outside it.
+func checkPlaces(s *store.Store, arts []domain.Artifact) error {
+	for _, art := range arts {
+		if other, used := s.UsedByOther(art.Path, art.ID); used {
+			return fmt.Errorf("artifact %q wants %s, which your %s %q uses (%s) — move yours, or ask the sender for another path", art.ID, art.Path, other.Kind, other.ID, other.Path)
+		}
+		if err := s.CheckReplaceable(art); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateContent rejects structurally invalid incoming artifacts before
 // they can enter the plan. Today this only guards MCP specs — including the
 // no-literal-secrets rule, so a tampered bundle can't smuggle credentials
 // into a store that must stay shareable.
-func validateIncoming(bundleStore *store.Store, art domain.Artifact) error {
+func validateContent(art domain.Artifact, content domain.Content) error {
+	if err := review.CheckIncoming(art, content); err != nil {
+		return err
+	}
 	if art.Kind != domain.KindMCP {
 		return nil
-	}
-	content, err := bundleStore.Content(art)
-	if err != nil {
-		return fmt.Errorf("bundle artifact %s: %w", art.ID, err)
 	}
 	raw, ok := content.Files["mcp.yaml"]
 	if !ok {

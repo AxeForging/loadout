@@ -26,7 +26,7 @@ func WrapBlock(id string, body []byte) []byte {
 	return buf.Bytes()
 }
 
-var blockIDRe = regexp.MustCompile(`^<!-- loadout:begin ([a-z0-9-]+) -->`)
+var blockIDRe = regexp.MustCompile(`^<!-- loadout:begin ([A-Za-z0-9._-]+) -->`)
 
 // BlockID extracts the artifact ID from a wrapped block.
 func BlockID(fragment []byte) (string, error) {
@@ -77,8 +77,8 @@ func UpsertBlock(doc, fragment []byte) ([]byte, error) {
 }
 
 var (
-	anyBeginRe = regexp.MustCompile(`<!-- loadout:begin ([a-z0-9-]+) -->`)
-	anyEndRe   = regexp.MustCompile(`<!-- loadout:end ([a-z0-9-]+) -->`)
+	anyBeginRe = regexp.MustCompile(`<!-- loadout:begin ([A-Za-z0-9._-]+) -->`)
+	anyEndRe   = regexp.MustCompile(`<!-- loadout:end ([A-Za-z0-9._-]+) -->`)
 )
 
 // CheckBlocks reports structural problems with the managed blocks in a

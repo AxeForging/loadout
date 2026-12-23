@@ -10,7 +10,7 @@ import (
 
 func TestAPI_MCPCreateAndList(t *testing.T) {
 	srv, _ := newTestServer(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	rec, out := doJSON(t, h, "POST", "/api/mcp", map[string]any{
 		"name":      "context7",
@@ -48,7 +48,7 @@ func TestAPI_MCPCreateAndList(t *testing.T) {
 
 func TestAPI_MCPCreateRejectsLiteralSecrets(t *testing.T) {
 	srv, _ := newTestServer(t)
-	rec, out := doJSON(t, srv.Handler(), "POST", "/api/mcp", map[string]any{
+	rec, out := doJSON(t, srv.signedIn(), "POST", "/api/mcp", map[string]any{
 		"name": "leaky", "transport": "http", "url": "https://mcp.example.com",
 		"headers": map[string]string{"Authorization": "Bearer sk-live-1234"},
 	})
@@ -59,7 +59,7 @@ func TestAPI_MCPCreateRejectsLiteralSecrets(t *testing.T) {
 		t.Errorf("error should teach the ${VAR} rule, got %v", out["error"])
 	}
 	// Nothing landed in the store.
-	rec, _ = doJSON(t, srv.Handler(), "GET", "/api/mcp", nil)
+	rec, _ = doJSON(t, srv.signedIn(), "GET", "/api/mcp", nil)
 	if strings.Contains(rec.Body.String(), "leaky") {
 		t.Error("rejected MCP definition still appeared in the list")
 	}
@@ -73,7 +73,7 @@ func TestAPI_MCPCreateValidatesTransportShape(t *testing.T) {
 		{"name": "no-url", "transport": "http"},
 		{"name": "Bad Name", "transport": "stdio", "command": "npx"},
 	} {
-		rec, _ := doJSON(t, srv.Handler(), "POST", "/api/mcp", body)
+		rec, _ := doJSON(t, srv.signedIn(), "POST", "/api/mcp", body)
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("body %v = %d, want 400", body, rec.Code)
 		}
@@ -82,7 +82,7 @@ func TestAPI_MCPCreateValidatesTransportShape(t *testing.T) {
 
 func TestAPI_MCPDiscoverAndAdoptFromAgentConfig(t *testing.T) {
 	srv, _ := newTestServer(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	// The fake user home carries a hand-configured ~/.claude.json with two
 	// servers — one with a literal secret that must never reach the browser.

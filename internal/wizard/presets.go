@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/goccy/go-yaml"
+	"github.com/AxeForging/loadout/internal/domain"
 )
 
 //go:embed presets/*.yaml
@@ -33,7 +33,7 @@ func LoadPreset(name string) (Answers, error) {
 		return nil, fmt.Errorf("unknown preset %q (available: %s)", name, strings.Join(Presets(), ", "))
 	}
 	var a Answers
-	if err := yaml.Unmarshal(raw, &a); err != nil {
+	if err := domain.UnmarshalYAML(raw, &a); err != nil {
 		return nil, err
 	}
 	return a.validate()

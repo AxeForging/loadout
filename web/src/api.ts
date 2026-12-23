@@ -1,3 +1,5 @@
+import { key } from "./session";
+
 // Typed fetch layer for the loadout API. Server state lives entirely in
 // TanStack Query — no client store needed.
 
@@ -8,12 +10,35 @@ export type Agent = {
   home: string;
 };
 
+/** An item left out because its files in the store are missing or can't be used. */
+export type BrokenItem = {
+  artifact: string;
+  kind: string;
+  reason: string;
+  /** Copies agents still use; unsure says why loadout can't tell what is its part. */
+  active: { agent: string; path: string; edited?: boolean; unsure?: string }[];
+};
+
+/** One thing a change lets run ("runs"), loosens ("allows"), stops protecting ("removes") or sets. Values of secrets are never in it. */
+export type ReviewNotice = {
+  artifact: string;
+  kind: string;
+  agents?: string[];
+  does: "runs" | "allows" | "removes" | "sets";
+  what: string;
+  /** Where a script that is only named in `what` can be read. */
+  read?: string;
+  /** Applies only when the person also chooses to replace something of theirs. */
+  onlyIfReplaced?: boolean;
+};
+
 export type Overview = {
   store: { name: string; root: string; artifacts: number };
   agents: Agent[];
   pending: number;
   conflicts: number;
   states: Record<string, number>;
+  broken: BrokenItem[];
 };
 
 export type StatusRow = {
@@ -26,6 +51,7 @@ export type StatusRow = {
 export type StatusResponse = {
   rows: StatusRow[];
   skips: { agent: string; reason: string }[];
+  broken: BrokenItem[];
 };
 
 export type Artifact = {
@@ -39,14 +65,38 @@ export type Artifact = {
 
 export type ArtifactDetail = { artifact: Artifact; files: Record<string, string> };
 
-export type Change = { op: string; agent: string; artifact: string; relPath: string };
-export type SyncPlan = { token: string; changes: Change[]; conflicts: Change[] };
+export type Change = {
+  op: string;
+  agent: string;
+  artifact: string;
+  relPath: string;
+  /** Settings on disk this write would change. Names only — values can be secrets. */
+  changedKeys?: string[];
+  /** Why a file was left alone at apply time (only on `held` entries). */
+  reason?: string;
+};
+/** `held`: files left alone because they changed after the plan was made. */
+export type SyncResult = { applied: number; held?: Change[] };
+export type SyncPlan = { token: string; changes: Change[]; conflicts: Change[]; broken: BrokenItem[]; review: ReviewNotice[] };
 
-export type Diff = { agent: string; artifact: string; relPath: string; diff: string };
+export type Diff = { agent: string; artifact: string; relPath: string; diff: string; held?: boolean; shared?: boolean };
 
 export type Source = { name: string; url: string; ref?: string; commit: string; subdir?: string };
 export type SourceCheck = { name: string; pinned: string; remote: string; hasUpdate: boolean; error?: string };
-export type SourceAddResult = { ref: Source; added: string[]; skipped: string[] };
+/** A skill name several folders of a source share: neither is imported or updated. */
+export type AmbiguousSkill = { name: string; paths: string[] };
+/** A skill of a source that can't be used: it leaves out only itself. */
+export type LeftOut = { kind: string; name: string; reason: string; problem: string };
+/** A skill of yours whose version in the source can't be used: your copy stays. */
+export type BrokenUpstream = { kind: string; name: string; id: string; state: string; problem: string };
+export type SourceAddResult = {
+  ref: Source;
+  added: string[];
+  skipped: string[];
+  ambiguous: AmbiguousSkill[];
+  leftOut: LeftOut[];
+  review: ReviewNotice[];
+};
 
 export type SourceUpdatePlan = {
   source: string;
@@ -61,6 +111,10 @@ export type SourceUpdatePlan = {
   ownedElsewhere: string[];
   legacyBaseline: string[];
   removed: string[];
+  ambiguous: AmbiguousSkill[];
+  leftOut: LeftOut[];
+  items: BrokenUpstream[];
+  review: ReviewNotice[];
 };
 export type SourceUpdatePlanResponse = { plans: SourceUpdatePlan[]; token: string };
 
@@ -119,6 +173,7 @@ export type BundleImportPlan = {
   identical: string[];
   sources: Source[];
   warnings: string[];
+  review: ReviewNotice[];
 };
 export type BundleImportResult = { applied: string[]; sourcesAdded: number };
 
@@ -143,35 +198,27 @@ async function handleResponse<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    headers: { "Content-Type": "application/json" },
-    ...init,
-  });
-  return handleResponse<T>(res);
+// Every call goes through here: the key is a header, never part of an address.
+function send(path: string, init: RequestInit = {}): Promise<Response> {
+  return fetch(path, { ...init, headers: { ...init.headers, Authorization: `Bearer ${key()}` } });
 }
 
-// Bypasses request()'s fixed JSON header — the browser must set its own
-// multipart boundary in Content-Type for a FormData body.
+const json = { "Content-Type": "application/json" };
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return handleResponse<T>(await send(path, { headers: json, ...init }));
+}
+
+// Without the JSON header — the browser must set its own multipart boundary
+// in Content-Type for a FormData body.
 async function requestUpload<T>(path: string, form: FormData): Promise<T> {
-  const res = await fetch(path, { method: "POST", body: form });
-  return handleResponse<T>(res);
+  return handleResponse<T>(await send(path, { method: "POST", body: form }));
 }
 
 // For endpoints that stream a file back instead of JSON.
 async function requestBlob(path: string, init?: RequestInit): Promise<Blob> {
-  const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...init });
-  if (!res.ok) {
-    let message = `${res.status}`;
-    try {
-      const body = (await res.json()) as { error?: string };
-      if (body.error) message = body.error;
-    } catch {
-      /* keep status text */
-    }
-    throw new Error(message);
-  }
-  return res.blob();
+  const res = await send(path, { headers: json, ...init });
+  return res.ok ? res.blob() : handleResponse<Blob>(res);
 }
 
 export const api = {
@@ -187,7 +234,7 @@ export const api = {
   },
   syncPlan: () => request<SyncPlan>("/api/sync/plan", { method: "POST", body: "{}" }),
   syncApply: (token: string, overwriteConflicts = false) =>
-    request<{ applied: number }>("/api/sync/apply", {
+    request<SyncResult>("/api/sync/apply", {
       method: "POST",
       body: JSON.stringify({ token, overwriteConflicts }),
     }),

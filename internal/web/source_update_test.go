@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,7 +30,7 @@ func commitUpstream(t *testing.T, dir, skill, body string) {
 
 func TestAPI_SourcesUpdate_PlanClassifiesAndApplyRespectsForceDiscard(t *testing.T) {
 	srv := newTestServerWithSources(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 	upstream := makeUpstream(t)
 	if rec, _ := doJSON(t, h, "POST", "/api/sources/add", map[string]string{"name": "team", "url": upstream}); rec.Code != http.StatusOK {
 		t.Fatalf("add = %d: %s", rec.Code, rec.Body)
@@ -88,7 +89,7 @@ func TestAPI_SourcesUpdate_PlanClassifiesAndApplyRespectsForceDiscard(t *testing
 
 func TestAPI_SourcesUpdate_TokenGate(t *testing.T) {
 	srv := newTestServerWithSources(t)
-	h := srv.Handler()
+	h := srv.signedIn()
 
 	rec, _ := doJSON(t, h, "POST", "/api/sources/update/apply", map[string]any{})
 	if rec.Code != http.StatusBadRequest {
@@ -113,5 +114,40 @@ func TestAPI_SourcesUpdate_TokenGate(t *testing.T) {
 	// One-shot: the same token must not apply twice.
 	if rec, _ := doJSON(t, h, "POST", "/api/sources/update/apply", map[string]any{"token": token}); rec.Code != http.StatusConflict {
 		t.Errorf("token reuse = %d, want 409", rec.Code)
+	}
+}
+
+// Two folders of one name: the plan names them and has nothing to write.
+func TestAPI_SourcesUpdate_SameNamedFoldersAreListedNotUpdated(t *testing.T) {
+	srv := newTestServerWithSources(t)
+	h := srv.signedIn()
+	upstream := makeUpstream(t)
+	if rec, _ := doJSON(t, h, "POST", "/api/sources/add", map[string]string{"name": "team", "url": upstream}); rec.Code != http.StatusOK {
+		t.Fatalf("add = %d: %s", rec.Code, rec.Body)
+	}
+	if err := os.MkdirAll(filepath.Join(upstream, "a", "code-review"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	commitUpstream(t, upstream, filepath.Join("a", "code-review"), "another skill")
+
+	rec, _ := doJSON(t, h, "POST", "/api/sources/update/plan", nil)
+	var doc struct {
+		Plans []struct {
+			Changed, Added, Removed []string
+			Ambiguous               []struct {
+				Name  string
+				Paths []string
+			}
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil || len(doc.Plans) != 1 {
+		t.Fatalf("plan = %d %v: %s", rec.Code, err, rec.Body)
+	}
+	p := doc.Plans[0]
+	if len(p.Ambiguous) != 1 || p.Ambiguous[0].Name != "code-review" || len(p.Ambiguous[0].Paths) != 2 {
+		t.Errorf("ambiguous = %+v, want code-review in two folders", p.Ambiguous)
+	}
+	if len(p.Changed)+len(p.Added)+len(p.Removed) != 0 {
+		t.Errorf("the plan writes something: %+v", p)
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/AxeForging/loadout/internal/domain"
+	"github.com/AxeForging/loadout/internal/review"
+	"github.com/AxeForging/loadout/internal/store"
 	"github.com/urfave/cli/v3"
 )
 
@@ -53,12 +55,21 @@ func addCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
+			if at, err := os.Lstat(src); err == nil && at.IsDir() && kind == domain.KindSkill { // a link is refused below
+				content, err := store.ReadTree(src)
+				if err != nil {
+					return err
+				}
+				if err := review.CheckIncoming(domain.Artifact{ID: name, Kind: kind}, content); err != nil {
+					return err
+				}
+			}
 			a, err := s.Adopt(kind, name, src)
 			if err != nil {
 				return err
 			}
-			fmt.Printf("Adopted %s %q into %s\n", a.Kind, a.ID, filepath.Join(s.Root, a.Path))
-			fmt.Println("Run 'loadout status' to see where it will sync.")
+			say("Adopted %s %q into %s\n", a.Kind, a.ID, filepath.Join(s.Root, a.Path))
+			say("Run 'loadout status' to see where it will sync.\n")
 			return nil
 		},
 	}

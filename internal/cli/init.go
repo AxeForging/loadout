@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/AxeForging/loadout/internal/store"
 	"github.com/urfave/cli/v3"
@@ -28,12 +27,12 @@ func initCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("Initialized store %q at %s\n\n", s.Manifest.Name, s.Root)
-			fmt.Println("Next steps:")
-			fmt.Println("  loadout new skill <name>        scaffold a skill")
-			fmt.Println("  loadout new instruction <name>  scaffold shared instructions")
-			fmt.Println("  loadout status                  see what would sync where")
-			fmt.Println("  loadout sync                    install into detected agents")
+			say("Initialized store %q at %s\n\n", s.Manifest.Name, s.Root)
+			say("Next steps:\n")
+			say("  loadout new skill <name>        scaffold a skill\n")
+			say("  loadout new instruction <name>  scaffold shared instructions\n")
+			say("  loadout status                  see what would sync where\n")
+			say("  loadout sync                    install into detected agents\n")
 			return nil
 		},
 	}

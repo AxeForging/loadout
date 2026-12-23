@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/AxeForging/loadout/internal/store"
 	"github.com/pmezard/go-difflib/difflib"
 )
 
@@ -35,6 +36,10 @@ func (m *Manager) UpstreamDiff(ctx context.Context, skillID string) (string, err
 		return "", err
 	}
 	upstreamName := art.UpstreamName()
+	skills, ambiguous := splitAmbiguous(dir, skills)
+	if a, ok := findAmbiguous(ambiguous, upstreamName); ok {
+		return "", fmt.Errorf("source %q: %s", srcName, a.explain())
+	}
 	var upstream *SkillDir
 	for i := range skills {
 		if skills[i].Name == upstreamName {
@@ -50,7 +55,7 @@ func (m *Manager) UpstreamDiff(ctx context.Context, skillID string) (string, err
 	if err != nil {
 		return "", err
 	}
-	upstreamContent, err := dirContent(upstream.Path)
+	upstreamContent, err := store.ReadTree(upstream.Path)
 	if err != nil {
 		return "", err
 	}

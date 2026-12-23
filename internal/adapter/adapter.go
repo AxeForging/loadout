@@ -18,6 +18,10 @@ type Detection struct {
 	// relative to it.
 	Home    string
 	Version string
+	// HomeVar is the environment variable that chose Home, "" when none did.
+	HomeVar string
+	// DefaultHome is where the agent lives without that variable.
+	DefaultHome string
 }
 
 // MergeStrategy tells the engine how a target file combines with what is
@@ -45,6 +49,10 @@ const (
 	// RootUserHome resolves RelPath against the user's home directory —
 	// for agent files that live outside the agent home (e.g. ~/.claude.json).
 	RootUserHome TargetRoot = "user-home"
+	// RootMovedHome resolves RelPath against Detection.Home, for a file that
+	// lives there only while a variable names the folder and elsewhere
+	// otherwise (.claude.json). It keeps the two apart in the install state.
+	RootMovedHome TargetRoot = "moved-home"
 	// RootProject resolves RelPath against the active project root; without
 	// one the target is reported as not applicable, never guessed.
 	RootProject TargetRoot = "project"

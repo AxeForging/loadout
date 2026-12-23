@@ -150,8 +150,9 @@ func TestMCP_Drift_HandEditIsDriftedLocalAndForeignEntriesSurvive(t *testing.T) 
 		}
 	}
 
-	// Hand-edit the managed entry: loadout must report drifted-local, and a
-	// re-sync must restore it while STILL preserving the foreign entry.
+	// Hand-edit the managed entry: loadout must report drifted-local, a
+	// re-sync keeps it, and --force replaces it while STILL preserving the
+	// foreign entry.
 	edited := strings.Replace(string(raw), `"npx"`, `"bunx"`, 1)
 	if edited == string(raw) {
 		t.Fatal("test setup: managed command not found to edit")
@@ -164,9 +165,13 @@ func TestMCP_Drift_HandEditIsDriftedLocalAndForeignEntriesSurvive(t *testing.T) 
 		t.Fatalf("status should show drifted-local after hand edit:\n%s", out)
 	}
 	e.mustRun("sync", "--yes")
+	if got := mustRead(t, path); got != edited {
+		t.Fatalf("sync should keep the edit:\n%s", got)
+	}
+	e.mustRun("sync", "--yes", "--force")
 	raw, _ = os.ReadFile(path)
 	if !strings.Contains(string(raw), `"npx"`) || !strings.Contains(string(raw), `"mine"`) {
-		t.Fatalf("re-sync should restore managed entry and keep foreign one:\n%s", raw)
+		t.Fatalf("sync --force should restore managed entry and keep foreign one:\n%s", raw)
 	}
 }
 
@@ -175,7 +180,7 @@ func TestMCP_LiteralSecret_RefusedByNewEditDoctorAndSync(t *testing.T) {
 	e.mustRun("init")
 	e.mustRun("new", "mcp", "github")
 	e.writeStoreMCP(t, "github",
-		"command: npx\nenv:\n  GITHUB_TOKEN: ghp_liveSecret123\n")
+		"command: npx\nenv:\n  GITHUB_TOKEN: ghp_liveSecret123\n") // gitleaks:allow (the literal secret under test)
 
 	out, err := e.run("", "doctor")
 	if err == nil && !strings.Contains(out, "${") {

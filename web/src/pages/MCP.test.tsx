@@ -1,31 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  RouterProvider,
-  createMemoryHistory,
-  createRootRoute,
-  createRouter,
-} from "@tanstack/react-router";
 import { MCPPage } from "./MCP";
+import { overview, renderWithDock } from "../test/render";
 import { api, type MCPServer } from "../api";
 
 afterEach(cleanup);
 
-vi.mock("../api", async () => {
-  const actual = await vi.importActual<typeof import("../api")>("../api");
-  return {
-    ...actual,
-    api: {
-      ...actual.api,
-      mcpList: vi.fn(),
-      mcpCreate: vi.fn(),
-      mcpAgents: vi.fn(),
-      mcpAdopt: vi.fn(),
-    },
-  };
-});
+vi.mock("../api", async () =>
+  (await import("../test/api")).apiWith(
+    "mcpList",
+    "mcpCreate",
+    "mcpAgents",
+    "mcpAdopt",
+    "overview",
+  ),
+);
 
 const sampleServers: MCPServer[] = [
   {
@@ -48,22 +38,10 @@ const sampleServers: MCPServer[] = [
   },
 ];
 
-function renderPage() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const rootRoute = createRootRoute({ component: MCPPage });
-  const router = createRouter({
-    routeTree: rootRoute,
-    history: createMemoryHistory({ initialEntries: ["/"] }),
-  });
-  return render(
-    <QueryClientProvider client={client}>
-      {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-      <RouterProvider router={router as any} />
-    </QueryClientProvider>,
-  );
-}
+const renderPage = () => renderWithDock(MCPPage);
 
 beforeEach(() => {
+  vi.mocked(api.overview).mockResolvedValue(overview(0));
   vi.mocked(api.mcpList).mockResolvedValue(sampleServers);
   vi.mocked(api.mcpCreate).mockResolvedValue({ id: "github", path: "mcps/github" });
   vi.mocked(api.mcpAgents).mockResolvedValue([]);
@@ -109,7 +87,7 @@ describe("MCPPage", () => {
       args: ["-y", "@modelcontextprotocol/server-github"],
       env: { GH_TOKEN: "${GH_PAT}" },
     });
-    expect(await screen.findByText(/run a sync to install/)).toBeInTheDocument();
+    expect(await screen.findByText(/nothing is in your agents yet/i)).toBeInTheDocument();
   });
 
   it("lists unmanaged agent servers and adopts one with masked secrets", async () => {
@@ -157,5 +135,22 @@ describe("MCPPage", () => {
     await user.click(screen.getByRole("button", { name: "Add to store" }));
 
     expect(await screen.findByText(/literal secret/)).toBeInTheDocument();
+  });
+
+  // Regression: a new MCP server changed what agents need, but the
+  // pending-changes bar kept its old count — the install step the page
+  // promises never showed up until a reload.
+  it("brings up the pending-changes bar right after a server is added", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("context7");
+    expect(screen.queryByRole("button", { name: "Review changes" })).not.toBeInTheDocument();
+
+    vi.mocked(api.overview).mockResolvedValue(overview(3));
+    await user.type(screen.getByPlaceholderText("context7"), "github");
+    await user.type(screen.getByPlaceholderText("npx"), "npx");
+    await user.click(screen.getByRole("button", { name: "Add to store" }));
+
+    expect(await screen.findByRole("button", { name: "Review changes" })).toBeInTheDocument();
   });
 });

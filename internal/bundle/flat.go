@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -156,17 +157,53 @@ func ExportFlat(s *store.Store, createdBy string, sel Selection) ([]byte, error)
 	return yaml.Marshal(cfg)
 }
 
+// validateFlat checks every name in the document that unpackFlat turns into a
+// path, and returns the artifacts it lists. It writes nothing.
+func validateFlat(cfg FlatConfig) ([]domain.Artifact, error) {
+	artifacts := make([]domain.Artifact, 0, len(cfg.Artifacts))
+	for _, fa := range cfg.Artifacts {
+		artifacts = append(artifacts, domain.Artifact{
+			ID: fa.ID, Kind: domain.ArtifactKind(fa.Kind), Path: fa.Path,
+			Targets: fa.Targets, Origin: fa.Origin, Tags: fa.Tags,
+		})
+	}
+	if err := store.ValidateIncoming(artifacts); err != nil {
+		return nil, err
+	}
+	for _, fa := range cfg.Artifacts {
+		for rel := range fa.Files {
+			if err := store.ValidateFileKey(rel); err != nil {
+				return nil, fmt.Errorf("artifact %q: %w", fa.ID, err)
+			}
+		}
+	}
+	for _, p := range cfg.Profiles {
+		if err := store.ValidateProfileName(p.Name); err != nil {
+			return nil, err
+		}
+	}
+	return artifacts, nil
+}
+
+// errNotFlat: the content isn't a flat export at all.
+var errNotFlat = errors.New("not a loadout bundle")
+
 // unpackFlat writes a flat config document into a temp directory shaped
 // like a normal bundle (bundle.yaml + loadout.yaml + skills/<id>/... from
 // the inlined Files), so PlanImport can read it exactly like any other
 // bundle — no separate diff/merge logic for the flat format.
 func unpackFlat(raw []byte) (root string, cleanup func(), err error) {
 	var cfg FlatConfig
-	if err := yaml.Unmarshal(raw, &cfg); err != nil {
-		return "", nil, fmt.Errorf("parse flat config: %w", err)
+	if err := domain.UnmarshalYAML(raw, &cfg); err != nil {
+		return "", nil, fmt.Errorf("%w: parse flat config: %w", errNotFlat, err)
 	}
 	if cfg.APIVersion != FlatAPIVersion {
-		return "", nil, fmt.Errorf("not a loadout bundle (unrecognized apiVersion %q)", cfg.APIVersion)
+		return "", nil, fmt.Errorf("%w (unrecognized apiVersion %q)", errNotFlat, cfg.APIVersion)
+	}
+
+	artifacts, err := validateFlat(cfg)
+	if err != nil {
+		return "", nil, fmt.Errorf("bundle not imported: %w", err)
 	}
 
 	tmp, err := os.MkdirTemp("", "loadout-flat-*")
@@ -179,7 +216,6 @@ func unpackFlat(raw []byte) (root string, cleanup func(), err error) {
 		return "", nil, err
 	}
 
-	artifacts := make([]domain.Artifact, 0, len(cfg.Artifacts))
 	for _, fa := range cfg.Artifacts {
 		for rel, content := range fa.Files {
 			dest := filepath.Join(tmp, filepath.FromSlash(fa.Path), filepath.FromSlash(rel))
@@ -190,10 +226,6 @@ func unpackFlat(raw []byte) (root string, cleanup func(), err error) {
 				return fail(err)
 			}
 		}
-		artifacts = append(artifacts, domain.Artifact{
-			ID: fa.ID, Kind: domain.ArtifactKind(fa.Kind), Path: fa.Path,
-			Targets: fa.Targets, Origin: fa.Origin, Tags: fa.Tags,
-		})
 	}
 	manifest := domain.Manifest{APIVersion: domain.APIVersion, Name: cfg.Name, Artifacts: artifacts}
 	manifestRaw, err := yaml.Marshal(manifest)

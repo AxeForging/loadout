@@ -1,0 +1,34 @@
+{
+  "sources": [
+    {
+      "name": "team",
+      "url": "https://github.com/acme/skills.git",
+      "ref": "main",
+      "pinned": "1111111111111111111111111111111111111111",
+      "subdir": "",
+      "held": true,
+      "heldAt": "v1.0.0",
+      "previous": "3333333333333333333333333333333333333333",
+      "skills": {
+        "edited": 1,
+        "legacy": 0,
+        "ok": 1
+      }
+    },
+    {
+      "name": "tools",
+      "url": "/srv/git/tools",
+      "ref": "",
+      "pinned": "2222222222222222222222222222222222222222",
+      "subdir": "skills",
+      "held": false,
+      "heldAt": "",
+      "previous": "",
+      "skills": {
+        "edited": 0,
+        "legacy": 0,
+        "ok": 0
+      }
+    }
+  ]
+}

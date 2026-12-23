@@ -8,7 +8,7 @@ Your agentic gear kit. loadout keeps AI-agent configs — skills, instructions, 
 
 Skills use the open [Agent Skills](https://agentskills.io) standard (`SKILL.md`), so the canonical format is the native format: loadout places them, tracks them, and keeps them in sync everywhere.
 
-**Current release: v0.1.0** — first public release: canonical store, sync engine with drift detection, all five agent adapters, external git sources, shareable bundles, builder wizard with crash-safe SDD, AI drafting via your logged-in agents, TUI and embedded web UI ([ROADMAP.md](ROADMAP.md)). Pre-1.0: minor versions may still move things around.
+**Current release: v0.2.0** — safer sources, stores, bundles and web UI; `sync` keeps your hand edits and shows what a change can run; new `loadout lint`, `loadout adopt` and `loadout source pin` ([ROADMAP.md](ROADMAP.md)). Please update from v0.1.0: it has known security problems. Pre-1.0: minor versions may still move things around.
 
 **New here? Read [EXAMPLES.md](EXAMPLES.md)** — a hands-on walkthrough ending with a real Claude session using loadout-installed `/spec` and `/handoff`.
 
@@ -33,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/AxeForging/loadout/main/install.sh 
 
 The installer resolves the latest release, downloads the binary for your
 platform and verifies its SHA-256 checksum before installing. Set
-`LOADOUT_VERSION=v0.1.0` to pin a release or `LOADOUT_INSTALL_DIR=~/.local/bin`
+`LOADOUT_VERSION=v0.2.0` to pin a release or `LOADOUT_INSTALL_DIR=~/.local/bin`
 to choose the destination. Installing from a private fork? Export a
 `GITHUB_TOKEN` with repo read access — the installer switches to the GitHub
 REST API automatically (private release assets are not served on the plain
@@ -62,17 +62,19 @@ loadout sync                     # install into detected agents (asks first)
 | Command | Purpose |
 |---------|---------|
 | `loadout init` | Create the canonical store (git-friendly directory with a starter manifest) |
-| `loadout status [artifact...]` | Drift matrix: every artifact's sync state per agent |
-| `loadout diff [artifact...]` | Unified diffs of what sync would change — or `loadout diff <skill> --upstream` to diff a sourced skill against its upstream repo |
-| `loadout sync [artifact...]` | Install/update artifacts in agent homes — always asks before writing (`--dry-run`, `--yes`, `--agent`, `--force`, `--project` for project-scoped MCP configs) |
+| `loadout status [artifact...]` | Drift matrix: every artifact's sync state per agent (`--json`) |
+| `loadout diff [artifact...]` | Unified diffs of what sync would change, including held-back conflicts and local edits — or `loadout diff <skill> --upstream` to diff a sourced skill against its upstream repo |
+| `loadout sync [artifact...]` | Install/update artifacts in agent homes — always asks before writing; files you edited by hand are kept unless you pass `--force` (`--dry-run`, `--yes`, `--agent`, `--force`, `--project` for project-scoped MCP configs) |
 | `loadout install <agent>` | First-time full install into one agent (`--force`) |
-| `loadout restore [snapshot-id]` | List pre-write snapshots, or restore one (`--yes`) — recover files an overwrite replaced, including store files a `source-update` or `bundle-import` rewrote |
+| `loadout adopt <artifact> --agent <agent>` | Copy your local edits of an installed artifact back into the store (shows the store diff, asks first; `--dry-run`, `--yes`). Refuses when the agent stores the artifact in its own format |
+| `loadout restore [snapshot-id]` | List pre-write snapshots, or restore one (`--yes`, `--force`) — recover files an overwrite replaced, including store files a `source-update`, `bundle-import` or `lint-fix` rewrote |
 | `loadout new <kind> <name>` | Scaffold a `skill`, `instruction`, `command`, `hook` or `mcp` — or draft a skill with `--ai "description"` via your logged-in agent |
 | `loadout add <path>` | Adopt an existing native artifact (skill/hook/mcp dir, command/instruction file) into the store |
 | `loadout rm <artifact>...` | Remove artifacts: uninstall from every agent (files deleted, managed blocks stripped, merged JSON entries removed) and delete from the store — always asks first (`--dry-run`, `--yes`, `--force` for targets you edited since install, `--keep-store` to only uninstall) |
-| `loadout source add\|list\|remove\|import` | Track skills from external git repos (pinned in `sources.lock.yaml`); `add --alias <upstream>=<local>` and `import <source> <skill> --as <local>` import under a different local name that still tracks the real upstream skill; `list` shows an offline STATE column (`ok`/`edited`/`legacy`) |
-| `loadout check` | Check sources for updates — `git ls-remote` only, nothing fetched or applied |
-| `loadout update [source]` | Fetch updates and classify every skill three-way (upstream-changed / locally-edited / conflict), apply after confirmation — your local edits are never discarded unless you pass `--force-discard` (`--yes` alone never does) |
+| `loadout source add\|list\|remove\|import` | Track skills from external git repos (pinned in `sources.lock.yaml`); `add --alias <upstream>=<local>` and `import <source> <skill> --as <local>` import under a different local name that still tracks the real upstream skill; `list` shows an offline STATE column (`ok`/`edited`/`legacy`) and the hold (`--json`) |
+| `loadout source versions\|pin\|unpin <name>` | List a source's tags and recent commits; move it to a tag, commit or branch (forwards or back, `--previous` for the pin before the last update) through the update plan, and hold it there; `unpin` lets `update` follow it again — see [Versions, pin and go back](#versions-pin-and-go-back) |
+| `loadout check` | Check sources for updates — `git ls-remote` only, nothing fetched or applied; names what a held source is held at and the newer tag (`--json`) |
+| `loadout update [source]` | Fetch updates and classify every skill three-way (upstream-changed / locally-edited / conflict), apply after confirmation — your local edits are never discarded unless you pass `--force-discard` (`--yes` alone never does); skips held sources; `--dry-run` prints the plan and writes nothing (`--dry-run --json`) |
 | `loadout bundle export [--archive\|--flat]` | Export the store as a shareable directory, `.loadout.tar.gz`, or a single self-contained `.loadout.yaml` document (`--flat`) — everything by default, or exactly `--artifacts`/`--profiles`/`--library` (repeatable) plus `--sources` |
 | `loadout bundle import <path>` | Validate a bundle (directory, `.tar.gz`, or flat YAML — auto-detected), show the merge plan (`--on-conflict skip\|overwrite`), apply after confirmation |
 | `loadout spec init\|list\|status\|check\|uncheck\|sync` | Spec-driven development: numbered specs whose checklists live in the files or in one GitHub issue per spec (`--backend github`, via your `gh` CLI). `check` is the agents' completion loop; `status --require-complete` is a CI gate |
@@ -82,7 +84,8 @@ loadout sync                     # install into detected agents (asks first)
 | `loadout tui` (alias `dash`) | Interactive dashboard: drift matrix, store browser with preview, sources, diff view, gated sync |
 | `loadout serve` | Local web UI on `127.0.0.1:4600` — overview, store browser, drift matrix with diffs, sources, the Builder, bundle export/import |
 | `loadout agents` | List supported agents and whether they are installed |
-| `loadout doctor` | Verify the store, agent homes, managed-block markers and install state |
+| `loadout lint [artifact...]` | Check skills (and commands' frontmatter) before they reach an agent: stable rule IDs, `file:line`, exit 1 on errors (`--strict` on warnings too, `--json`, `--path <dir>` for a skills folder that is not a store, `--fix` for mechanical fixes after a diff and a prompt, `--include-upstream`) — see [Linting skills](#linting-skills) |
+| `loadout doctor` | Verify the store, agent homes, managed-block markers and install state; names installed copies of items that can't be used any more, and agent files other users can read; one line summarises `loadout lint` (only lint errors count as problems) |
 | `loadout version` | Print build version information |
 | `loadout completion <shell>` | Shell completion scripts (bash, zsh, fish) |
 
@@ -104,6 +107,8 @@ store/
 ```
 
 Machine-local install state (content hashes per artifact × agent) lives separately in the platform data dir — the store repo stays shareable.
+
+A file in the store may be a link to another file in the store: agents get its content. A link to a folder, a broken link, or one that leaves the store stops `sync`, `status` and `diff` with an error naming the file; replace it with a real copy or delete it. The store itself may sit behind a link.
 
 ### Sync states
 
@@ -127,6 +132,61 @@ Instructions render into agents' global instruction files (e.g. `~/.claude/CLAUD
 ```
 
 Everything outside the markers is preserved byte-for-byte. Hooks and settings fragments deep-merge into `settings.json` instead of replacing it.
+
+## Linting skills
+
+A skill whose description never says when to use it, that links to a file that isn't there, or that still says `TODO` installs fine and then silently never gets picked up. `loadout lint` catches that before `sync` does:
+
+```bash
+loadout lint                       # every skill and command in the store
+loadout lint go-fmt --strict       # one skill; warnings fail too
+loadout lint --path ./skills       # a source repo's skills folder (CI), no store needed
+loadout lint --json                # stable document for editors and CI
+loadout lint --fix                 # mechanical fixes only: shows the diff, asks first (--yes skips)
+```
+
+```
+go-fmt (skill, local)
+  name-mismatch          error   name "gofmt" differs from the skill folder "go-fmt"  (SKILL.md:3)
+  description-no-trigger warn    description never says when to use the skill (a heuristic: …)  (SKILL.md:2)
+  broken-reference       error   guide.md is not in the skill folder  (SKILL.md:8)
+```
+
+| Rule | Severity | Fails when |
+|---|---|---|
+| `frontmatter-missing` | error | no `---` block, or one that never closes |
+| `frontmatter-invalid` | error | the `---` block is not a YAML mapping; the message gives the line and, for an unquoted value holding `: `, says to quote it |
+| `name-format` | error | `name` is missing or not 1–64 chars of `a-z0-9-` (no leading, trailing or doubled hyphen) |
+| `name-mismatch` | error | `name` differs from the folder / artifact ID (an aliased source skill: from its upstream name) |
+| `description-missing` | error | no description, or an empty one |
+| `description-todo` | error | the description still starts with the scaffold's `TODO` |
+| `description-length` | error / warn | over 1024 characters / under 40 |
+| `description-no-trigger` | warn | the description never says *when* ("when", "use this", "use for", "whenever", "before", "after") — a heuristic |
+| `body-empty` | error | nothing after the frontmatter |
+| `body-long` | warn | `SKILL.md` over 500 lines |
+| `broken-reference` | error / warn | error: a relative markdown link (or a backticked `./path`) names a file that isn't there, or climbs out of the folder. warn: a backticked path under one of the skill's folders (or `scripts/`, `references/`, `assets/`, …) that isn't there — a guess, since it may describe your project's layout. Links inside code spans and fenced blocks are examples, never checked. A link to a sibling skill (`../other-skill/SKILL.md`) is fine when that skill is linted too (in the store, or beside it under `--path`), a warning when it isn't here. A severity override applies to every kind |
+| `unreferenced-file` | warn | files nothing points an agent to: `SKILL.md` never mentions them, nor their folder, nor any file reached from it. Mentions are followed all the way (markdown and scripts alike; each file read once, at most 500 per skill): a path, a base name, a folder, or a script's import (`require('./x')` / `import … from './x'` without an extension, Python `import pkg.mod` / `from pkg import mod`). One finding per skill, naming the first few (`evals/` is exempt) |
+| `secret-looking-file` | error | `.env*` (not the `.env.example`, `.sample`, `.template`, `.dist` placeholders), `credentials*`, `*.pem`, `*.key`, SSH private keys in the skill folder |
+| `duplicate-description` | warn | two skills with the same description (case and spacing ignored); an exact copy (same `SKILL.md`) is reported once, as "identical to …", not also as `near-duplicate` |
+| `near-duplicate` | warn | two skills whose bodies share at least 80% of their words — a heuristic |
+| `reserved-name` | warn | the name shadows a built-in agent command |
+
+Commands get `frontmatter-missing`, `frontmatter-invalid`, `description-missing`, `description-todo`, `body-empty` and `reserved-name`.
+
+- Under `--path`, two skills with the same folder name in different folders are each named by their path from the root (in the text, `id` and messages), so a finding names the other copy.
+- Exit code: 1 when there is an error, 0 otherwise; `--strict` also fails on warnings.
+- `--json`: `{"artifacts":[{"id","kind","origin","findings":[{"rule","severity","message","file","line","fixable"}]}],"errors":N,"warnings":N}`. Every artifact checked is listed (an empty `findings` means clean); `line` is 0 and `file` may be empty when there is no position; `errors`/`warnings` count what counts toward the exit code.
+- Source-owned skills (origin `source:*`) are linted but their findings are marked `upstream`, don't count unless `--include-upstream`, and are never fixed — editing them would turn every later `loadout update` into a conflict. Fix them upstream.
+- `--fix` only does mechanical edits to `SKILL.md` (or the command file): `name` and `description` first in the frontmatter, `name` set to the artifact ID for `name-mismatch`, CRLF to LF, one final newline. It never rewrites prose and leaves trailing whitespace alone (two spaces are a markdown line break; YAML block scalars keep them). A pre-write snapshot is taken (`loadout restore` lists it as `lint-fix`).
+
+Tune it per store in `loadout.yaml` (an unknown rule name is an error):
+
+```yaml
+lint:
+  disable: [near-duplicate]
+  severity: { description-no-trigger: error }
+  limits: { bodyLines: 300, descriptionMin: 60 }
+```
 
 ## MCP servers — one definition, every agent
 
@@ -155,42 +215,124 @@ Where it lands (always deep-merged — only the `mcpServers.<name>` entry loadou
 
 | Agent | `scope: user` | `scope: project` |
 |-------|---------------|------------------|
-| Claude Code | `~/.claude.json` | `<project>/.mcp.json` |
+| Claude Code | `~/.claude.json` (inside `CLAUDE_CONFIG_DIR` when set) | `<project>/.mcp.json` |
 | Gemini CLI | `~/.gemini/settings.json` | `<project>/.gemini/settings.json` |
 | Cursor | `~/.cursor/mcp.json` | `<project>/.cursor/mcp.json` |
 | Codex / Antigravity | `n/a` for now (see ROADMAP) | — |
 
-Project scope resolves against `--project <dir>`, or the current directory when it contains a `.git` (no walk-up, no guessing — without a project root the artifact reports `n/a`).
+Project scope resolves against `--project <dir>`, or the current directory when it contains a `.git` (no walk-up, no guessing — without a project root the artifact reports `n/a`). A project someone else made can't send loadout elsewhere: when its file is a link that leads out of the project (or into its `.git`), a pipe or another special file, that server is left out, the reason is shown and nothing is read or written there; the rest goes on. `loadout spec` has the same rule for spec files. Links inside the project work.
 
-**Secrets never enter the store.** Env and header values under secret-looking keys (`*_KEY`, `*_TOKEN`, `*_SECRET`, `*password*`, `Authorization`) must be `${VAR}` placeholders — they are written to agent configs verbatim and resolve from your environment at agent runtime. Literal values are rejected at `new`/`add`, by `loadout doctor`, at bundle import, and again at sync render time. `loadout rm` removes the merged `mcpServers.<name>` entry (and hook settings fragments) surgically — your other servers and settings keep their exact bytes, and values you edited by hand are left in place unless you pass `--force`.
+**Secrets never enter the store.** Values under secret-looking names (`*_KEY`, `*_TOKEN`, `*_SECRET`, `*password*`, `PGPASS`, `Authorization`) must be `${VAR}` placeholders, wherever they are: env, headers, arguments (`--token x`, `KEY=x`), the command and the URL (`user:password@`, `?api_key=x`). So must values with a known token format (`ghp_…`, `sk-…`, private keys), whatever their name. The error names the place, never the value. Paths, `--max-tokens 100`, commit ids and digests are left alone — they are written to agent configs verbatim and resolve from your environment at agent runtime. Adopting from an agent also replaces long random-looking text (a personal URL, say); put it back by hand if it is no secret. Literal values are rejected at `new`/`add`, by `loadout doctor`, at bundle import, and again at sync render time. `loadout rm` removes the merged `mcpServers.<name>` entry (and hook settings fragments) surgically — your other servers and settings keep their exact bytes, and values you edited by hand are left in place unless you pass `--force`.
 
 ## Safety: conflicts and snapshots
 
-loadout will never silently destroy config you already had. Two guards protect a newcomer who imports someone else's bundle and syncs:
+loadout will never silently destroy config you already had. Three guards protect you when you sync:
 
-- **Conflicts are skipped by default.** A whole-file artifact (skill, command, hook script) whose target already exists on disk but was *never installed by loadout* is reported as a `conflict` and left untouched. `sync` tells you what it skipped and stops there. Re-run with `--force` to overwrite them on purpose — for example when a store's `plan` command collides with a `~/.claude/commands/plan.md` you wrote yourself. Files loadout provably installed (`drifted-local`) still re-converge on a normal sync; only genuinely-unowned files need `--force`.
+- **Conflicts are skipped by default.** A whole-file artifact (skill, command, hook script) whose target already exists on disk but was *never installed by loadout* is reported as a `conflict` and left untouched. `sync` tells you what it skipped and stops there. Re-run with `--force` to overwrite them on purpose — for example when a store's `plan` command collides with a `~/.claude/commands/plan.md` you wrote yourself.
 
-- **A snapshot is taken before any overwrite or delete.** Right before `sync`, a loadout `switch`, an `rm`, or a `--force` write touches an existing file, loadout copies the originals into a timestamped snapshot under the machine-local data dir (`<data>/loadout/backups/<timestamp>/`). An `rm` snapshot also captures the artifact's store files (manifest entry + content), so restoring it resurrects the artifact even in a store that isn't git-tracked. Recover them any time:
+- **Files you edited by hand are kept.** `--force` replaces them with the store's version; a copy is saved first, and `loadout restore` brings it back. If you hand-edit a skill, command or managed instruction block that loadout installed (`drifted-local`, or `conflict` when the store moved too), `sync` does not quietly put the store version back. The plan marks it `! keep` and tells you how to resolve it:
+
+  ```
+  Plan: 1 change(s)
+    create claude-code: skills/other/SKILL.md  (other)
+    ! keep   claude-code: CLAUDE.md  (conventions) — edited locally since install; not overwritten
+
+  1 file(s) have local edits that are not in the store — kept as-is.
+    inspect:  loadout diff conventions --agent claude-code
+    keep:     loadout adopt conventions --agent claude-code   (copies the edits into the store)
+    discard:  re-run with --force           (a snapshot is taken first)
+  ```
+
+  With `--force` the line becomes `! overwrite-local` and the edit is snapshotted before it is replaced.
+
+  In settings and MCP files, which you, the agent and loadout share, the same goes for each value. loadout remembers what it last wrote per key. A value you changed or took out stays that way; everything else keeps following the store, also in the same file and the same MCP server:
+
+  ```
+    update claude-code: settings.json  (team)
+           changes on disk: env.LOG_LEVEL
+    ! keep   claude-code: settings.json  (team) — yours is kept: model, permissions.allow
+  ```
+
+  - Lists (such as `permissions.allow`) are compared entry by entry, except the arguments of an MCP server, which are one value.
+  - What the store no longer sets is taken out again, unless you changed it or another artifact sets it too.
+  - A value that was there before loadout came is yours: `! skip … already set: model`. So is a whole MCP server with the same name.
+  - After an update from an older loadout, which didn't remember the values, a difference nobody can explain counts as yours. It stays until `loadout sync <artifact> --force`.
+  - An entry you *edited* in a list or a hook can't be told from one of your own any more, so `--force` adds the store's next to it. Delete yours if you don't want both.
+  - The plan names keys, never values (they can be secrets). `loadout diff` shows the lines.
+
+  `rm`, `loadouts switch` and `restore` follow the same rule.
+
+- **What you didn't get to see is not touched.** `sync`, `rm` and `loadouts switch` start from the files as they are when you answer, so anything else written to `CLAUDE.md` or `~/.claude.json` while the question was open stays. If the artifact's own part changed in the meantime, or its file appeared, it is left alone, also with `--force`, and listed as `! kept`; run the command again to see the new plan.
+
+- **You see what can run.** Before every question (`sync`, `bundle import`, `update`, `source pin`, `loadouts switch`, `restore`, the TUI and the web reviews), and also with `--yes`, loadout lists what the change newly lets run or allows. `source add` and `source import` don't ask, so they list it afterwards; nothing runs until you sync.
+
+  ```text
+  What this can run or allow — check it before you agree:
+    ! runs    hook guard (claude-code): hook: ~/.claude/hooks/loadout-guard.sh on PreToolUse, for Bash — read it first: ~/.local/share/loadout/store/hooks/guard/check.sh
+    ! runs    mcp db (claude-code, cursor): MCP server db starts npx db-server; gets DB_TOKEN
+    ! allows  settings team (claude-code): permissions.allow: Bash(git:*)
+    ! runs    skill tool (claude-code): runs when it is used: `git status`
+    ! removes settings team (claude-code): protection that goes away: permissions.deny: Read(.env)
+  ```
+
+  Nothing is left out silently: a hook with more than a command, other hook types, arguments, variables and unknown settings are shown as they are, padding is counted (`[900 spaces or empty lines]`), and what can't be read for sure says "can't tell" and shows the text as it is: a skill's header is only quiet when all of it is plain text under names like `name` and `description`. A script is named with the place where you can read it before you answer. In commands, arguments and shell blocks nothing is hidden but a single token of a known shape, and the line then says so; elsewhere `***` stands for a value that is a secret. Settings with a secret in any other form are refused, with the advice to use a variable. Plain text adds no line.
+- **Some content is refused, whatever you answer.** A skill that is also a plugin (`.claude-plugin/`, `.codex-plugin/`, `hooks/hooks.json`, `.mcp.json` and the like in its folder) would start hooks or servers without anyone using it: install it as a plugin in the agent, or take those files out. The same goes for an instruction with loadout's own block marks in its text, and for two files whose names differ in upper and lower case only, and `add`, sources and bundles bring in nothing with a private key in it. `add`, `source import` and `bundle import` stop; `source add`, `update` and `sync` leave that one item out, say why, and do the rest. If a copy of it is already installed, the agent goes on using it: `status`, `sync`, `diff`, `doctor` and the web UI say where it is and which command removes it, and `sync` offers to remove it with a question of its own that `--yes` never answers.
+- **Permissions are yours.** An existing file keeps its mode, so a private `~/.claude.json` stays private; hook scripts only gain the execute bits they need. Settings and MCP files that loadout creates are `0600`, and `doctor` names those that other users of the machine can read.
+
+- **A snapshot is taken before any overwrite or delete.** Right before `sync`, a loadout `switch`, an `rm`, or a `--force` write touches an existing file, loadout copies the originals into a timestamped snapshot under the machine-local data dir (`<data>/loadout/backups/<timestamp>/`), which only you can open. An `rm` snapshot also captures the artifact's store files (manifest entry + content), so restoring it resurrects the artifact even in a store that isn't git-tracked. Recover them any time:
 
   ```
   loadout restore                 # list snapshots, newest first
   loadout restore 20260709-150257 # restore that snapshot (asks first)
   ```
 
+  A settings or MCP file is only put back where loadout's write had changed it. What the agent or you wrote since stays and is named; `--force` puts the whole file back. What you restore counts as yours, so the next `sync` keeps it.
+
   Restores are themselves snapshotted, so they're undoable too. loadout keeps the most recent snapshots and prunes older ones — configure the count with `backups.keep` in `~/.config/loadout/config.yaml` (default 10; a negative value keeps all). Snapshots never touch install state, so `loadout status` stays honest after a restore.
+
+### What a manifest may say
+
+A store or bundle can come from someone else, so loadout checks every entry before it uses it — when it opens a store, and before a bundle of any format is unpacked or planned:
+
+- `path` is inside the folder of its kind (`skills/…`, `commands/…`), without `..`. It doesn't have to match the `id`, so an artifact you renamed by hand keeps working.
+- `id` is a single name: no slashes, no leading dot. Prefer lowercase letters, digits and dashes; `loadout new` and `add` insist on them.
+- An `id` appears once per kind, and no two ids or paths differ in upper and lower case only. A bundle can't reuse a path that a different artifact of yours already has.
+
+An entry that breaks a rule stops the command before anything is written, and the error names it: fix or remove it in `loadout.yaml`. Deleting never reaches outside the store or the agent's own skills folder, not even through a link, and files that a second artifact still uses are kept.
+
+Links are followed only while they stay inside the store or bundle and out of its `.git`. Import and every form of `bundle export` stop at any other link and name the file; `loadout add` refuses a path that is itself a link, so add the real path instead.
 
 ## External sources
 
 Track skill repos (yours, your team's, public collections) and stay pinned:
 
 ```bash
-loadout source add git@github.com:acme/team-skills.git
+loadout source add git@github.com:acme/team-skills.git   # or acme/team-skills, or a tree link
 loadout check            # ls-remote only — never fetches or applies
 loadout update           # shows changelog + per-skill diff, asks, applies to the STORE
 loadout sync             # then rolls the store out to your agents (asks again)
 ```
 
-Pins live in `sources.lock.yaml` inside the store, so a shared store reproduces the exact same skill versions everywhere. Git operations shell out to your system `git` — private repos work through your existing SSH agent or credential helper, and loadout never stores credentials. Skills that disappear upstream are kept and relabeled `local`, never deleted.
+Pins live in `sources.lock.yaml` inside the store, so a shared store reproduces the exact same skill versions everywhere. Git operations shell out to your system `git` — private repos work through your existing SSH agent or credential helper, and loadout never stores credentials. Variables that point git at another repository (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the like, set inside git hooks and by some dotfiles setups) are ignored, so loadout only ever touches its own clones. Skills that disappear upstream are kept and relabeled `local`, never deleted.
+
+Accepted source URLs — anything else is refused before git runs, whether it comes from `source add`, the web UI, a shared `sources.lock.yaml` or a bundle:
+
+| Form | Example |
+|------|---------|
+| `https://` | `https://github.com/acme/team-skills.git` |
+| `ssh://` | `ssh://git@github.com/acme/team-skills.git` |
+| scp-like | `git@github.com:acme/team-skills.git` |
+| `http://` — loopback hosts only | `http://127.0.0.1:8080/skills.git` |
+| local repository — absolute path or `file:///` (`./repo` is made absolute by `source add`; never from a bundle) | `/home/me/skills`, `file:///home/me/skills` |
+| `owner/repo` shorthand — `source add` and the web UI only (an existing local path wins) | `acme/team-skills` → `https://github.com/acme/team-skills` |
+| GitHub page link — `source add` and the web UI only | `https://github.com/acme/team-skills/tree/main/skills` → URL, `--ref main`, `--subdir skills` (`/blob/<ref>/<path>/SKILL.md` → the file's folder) |
+| GitLab page link (groups can nest) — `source add` and the web UI only | `https://gitlab.com/acme/ai/team-skills/-/tree/main/skills` → URL, `--ref main`, `--subdir skills` |
+
+The shorthand and page links are conveniences of `source add`: they are turned into a plain URL (plus ref and subdir) before validation, `source add` prints what it made of them (`adding https://github.com/acme/team-skills, ref main, subdir skills`), explicit `--ref`/`--subdir` win over the link, and the lock stores only the plain URL. A lock file or bundle must already hold a plain URL. A ref with a slash can't be told from a path in a link: the first segment is taken as the ref, and when the source has no such ref the error says to pass the repository URL with `--ref` and `--subdir`. A link's segments are percent-decoded and then checked: one that is empty, `.`/`..`, starts with `-`, or holds a slash, whitespace or a control character refuses the link, as do credentials in it.
+
+Private https sources use git's own credentials. When git fails to authenticate, the error ends with one hint: for `github.com` with `gh` installed, run ``gh auth setup-git`` once so git uses your gh login; otherwise configure a git credential helper or use the ssh form of the URL. loadout never asks `gh` for a token and stores nothing.
+
+Refused: `git://` (plain text, unauthenticated), `http://` to other hosts, a URL with a token or password in it (`https://<token>@host/…`: it would be saved in the lock file your team shares; use a credential helper or the ssh form), `<transport>::` forms such as `ext::`/`fd::` (they run commands), and any URL, `--ref` or `--subdir` that starts with `-`, holds whitespace or control characters, or (for `--subdir`) leaves the repository. git itself only gets `https`, `ssh`, `http` and `file` transports (`GIT_ALLOW_PROTOCOL`). A link inside an upstream skill is copied as content only when it points at a file inside that skill; a link to anything outside it (think `~/.ssh/id_rsa`) refuses the import. A `--subdir` that goes through a link leading outside the repository is refused too; links between folders of the repository are followed.
 
 ### Updates never eat your edits — three-way classification
 
@@ -204,15 +346,73 @@ team-skills: 8131faf923 → 0c6c31bf60
   !! skill plan — conflict: edited locally AND changed upstream; skipped
      (inspect with 'loadout diff plan --upstream', apply with --force-discard)
   . skill lint exists locally with a different origin — not touched
+  . skill sync in the repo can't be used, not taken: skill "sync" is also a plugin: …
+  ! notes: the version in the repo can't be used, yours stays — …
 ```
 
 - **Locally edited** skills (you changed them, upstream didn't) are reported and left alone — forever, until you decide otherwise.
 - **Conflicts** (both sides changed) are skipped by default. `--yes` never discards your edits; only an explicit `loadout update --force-discard` takes upstream's version — and the store is snapshotted first, so `loadout restore` can bring your edits back.
+- A skill is tracked by its folder's name. When **several folders share a name** (`a/lint`, `b/lint`), loadout can't tell which one you mean: it names both and imports or updates neither (one you already imported stays as it is). Pick one with `source add --subdir a`.
 - `loadout diff <skill> --upstream` shows exactly what differs between your copy and upstream before you decide.
 - `loadout source list` shows an offline STATE column per source (`3 ok, 1 edited, 1 legacy`) — `legacy` means the skill was imported before baselines existed; its baseline is reconstructed from the pinned commit on the next update.
 - Stores from older loadout versions migrate automatically: the first `update` backfills missing baselines from the pinned commit (unreachable pins degrade to the old two-way behavior, clearly labeled).
 
+Text that comes from a source (names, tags, commit subjects, `diff --upstream`) is printed with terminal escape sequences and text-direction characters shown as `\x1b` or `\u202e`, so it can't redraw the plan you are asked to confirm. `--json` keeps the original text.
+
 The web UI (`loadout serve` → Sources) has the same flow: plan, review the classification, apply — discarding local edits requires ticking a checkbox that names exactly which skills it would overwrite (`POST /api/sources/update/plan` + `/apply` behind a one-shot plan token, like sync).
+
+### Versions, pin and go back
+
+`update` follows the tracked branch forward. To see what else a source offers, stay on one version, or go back when an update made a skill worse:
+
+```bash
+loadout source versions team-skills        # tags (newest first, semver-aware) + last 20 commits, * marks the pin
+loadout source pin team-skills v1.2.0      # a tag, a commit (full or unique prefix) or a branch
+loadout source pin team-skills --previous  # back to the pin before the last update or pin
+loadout source unpin team-skills           # stop holding; content unchanged
+```
+
+```
+team-skills: 0c6c31bf60 → 8131faf923 (tag v1.2.0, going back 2 commit(s))
+    0c6c31b feat: improve review skill
+    4f1e2aa feat: add lint skill
+  ~ update skill review (upstream changed)
+  = lint not in v1.2.0, kept (still tracked by team-skills; moving forward again updates it)
+Pin "team-skills" at v1.2.0 and hold it there? [y/N]:
+```
+
+`pin` is the update plan with an explicit target: the same three-way classification, the same confirmation, the same `--yes`/`--force-discard` meaning (local edits are kept; conflicts only with `--force-discard`), the same store snapshot. A pinned source is **held**: `loadout update` skips it in one line and `loadout check` says `held at v1.2.0; v1.3.0 is available`, until `loadout source unpin`. The lock records it (all optional, so older lock files keep working and older loadout builds ignore them):
+
+```yaml
+sources:
+  - name: team-skills
+    url: git@github.com:acme/team-skills.git
+    commit: 8131faf923…   # what the store holds
+    held: true
+    heldAt: v1.2.0        # what you asked for
+    previous: 0c6c31bf60… # the pin before the last update or pin (set by both)
+```
+
+Going back is reversible. A skill that doesn't exist at the pin's target (it was added upstream later) stays in the store, unchanged and still owned by the source: the plan lists it as `not in <rev>, kept` (`notAtTarget` in `--json`; one you edited locally is also listed as locally edited, and `--force-discard` never touches it). Pin forward again, or `unpin` and `update`, and it is classified and updated as if the trip back never happened. Only `update` following the tracked ref relabels a skill `local`, because there upstream really removed it. `loadout source import` on a held source imports from the pinned commit, and fails naming the source, skill and pin when the pin doesn't have that skill.
+
+A revision that the source doesn't have fails before anything is written, naming the source and the revision; an ambiguous commit prefix asks for more digits. A full commit hash only ever means that commit, whatever tags or branches the source publishes; a short hash that is also a tag or branch name is refused, asking for the full hash. For the same reason `source add --ref` takes a branch or tag, never a hash: add the source, then `source pin` the commit. Revisions follow the same rules as refs (no leading `-`, no whitespace, control characters or `~ ^ : @{ ..`) and reach git only after `--end-of-options`. The cached clone is a full clone with tags (measured on public skill repos: under a second, a few MB).
+
+### JSON for other tools
+
+`--json` prints one stable document on stdout and nothing else (hints and logs go to stderr); every key is always present and lists are `[]`, never `null`:
+
+| Command | Document |
+|---------|----------|
+| `loadout check --json` | `{"sources":[{"name","pinned","remote","hasUpdate","held","heldAt","newerTag","error"}]}` |
+| `loadout source list --json` | `{"sources":[{"name","url","ref","pinned","subdir","held","heldAt","previous","skills":{"ok","edited","legacy"}}]}` |
+| `loadout source versions <name> --json` | `{"source","ref","pinned","held","heldAt","tags":[{"name","commit","date","subject","current"}],"commits":[{"commit","date","subject","current"}]}` |
+| `loadout status --json` | `{"artifacts":[{"artifact","kind","agent","state"}],"skipped":[{"agent","reason"}],"broken":[{"artifact","kind","reason"}]}` |
+| `loadout update --dry-run --json` | `{"plans":[<plan>]}` |
+| `loadout source pin <name> <rev> --dry-run --json` | `<plan>`: `{"source","from","to","target":{"revision","kind","commit"}\|null,"held","upToDate","back","log","added","changed","locallyEdited","conflicts","removed","notAtTarget","ownedElsewhere","legacyBaseline","ambiguous":[{"name","paths"}]}` |
+
+`broken` names artifacts whose files in the store are missing or can't be used. `status`, `diff` and `sync` leave those out, do the rest, and exit 1.
+
+`--json` on `update`/`source pin` requires `--dry-run`, so a tool can never write by accident. In a plan, `held` is whether the source is held once applied (a held source skipped by `update` has `held: true`, `target: null` and empty lists), `back` counts the commits a pin goes back, `removed` lists skills `update` relabels `local` (gone from the tracked ref) and `notAtTarget` lists skills a pin's target lacks, which stay the source's.
 
 ### Aliases — reuse a skill under your own name
 
@@ -228,7 +428,7 @@ loadout diff team-plan --upstream
 
 ### Write safety
 
-Store metadata (`loadout.yaml`, `sources.lock.yaml`, install state) is written atomically — a crash mid-write can never leave a corrupt half-file. Store mutations take a machine-local lock, so a CLI `update` racing a `loadout serve` apply fails fast with "store is locked by another loadout process (pid N)" instead of interleaving writes. Every update or bundle import that overwrites store files snapshots them first (`loadout restore` lists these under the `source-update` / `bundle-import` triggers) — no snapshot, no write.
+Store metadata (`loadout.yaml`, `sources.lock.yaml`, install state) is written atomically — a crash mid-write can never leave a corrupt half-file. Store mutations take a machine-local lock, and read the store again once they have it, so commands, the dashboard and `loadout serve` can all be used at the same time without losing an entry. The second one waits (up to 20 seconds, then it names the program it waited for); the lock of a program that was killed is gone with it. Every update or bundle import that overwrites store files snapshots them first (`loadout restore` lists these under the `source-update` / `bundle-import` triggers) — no snapshot, no write.
 
 Optional passive checking (off by default) in `~/.config/loadout/config.yaml`:
 
@@ -282,7 +482,7 @@ loadout spec status --require-complete   # CI gate: non-zero while steps are ope
 Where the checklist lives is per-project (`docs/specs/sdd.yaml`):
 
 - **`backend: local`** (default) — state lives in the spec file itself.
-- **`backend: github`** — one tracking issue per spec; `init` opens it (repo auto-detected from `origin`, labels configurable) and `check` updates the issue body. Requires the [`gh` CLI](https://cli.github.com) — loadout shells out to it, so your existing auth just works and loadout never stores a token. `loadout spec sync` reconciles file ↔ issue: structure always flows local → GitHub, while check-state divergence is reported and only resolved with an explicit `--from-local` / `--from-github` — never guessed.
+- **`backend: github`** — one tracking issue per spec; `init` names the repository and asks before it opens one there (`repo:` in `sdd.yaml`, or `origin`; `--yes` skips the question, labels are configurable) and `check` updates the issue body. Requires the [`gh` CLI](https://cli.github.com) — loadout shells out to it, so your existing auth just works and loadout never stores a token. `loadout spec sync` reconciles file ↔ issue: structure always flows local → GitHub, while check-state divergence is reported and only resolved with an explicit `--from-local` / `--from-github` — never guessed.
 
 The `sdd` wizard preset (`loadout wizard --preset sdd`) installs `/spec`, `/plan` and the `sdd-workflow` skill into every agent, all instructing the same loop: scaffold via `spec init`, mark steps with `spec check` the moment they're done, resume from `spec status`. One tested code path instead of four agents hand-editing checkboxes. `loadout spec` only touches project files — never the store or agent homes.
 
@@ -316,7 +516,7 @@ loadout loadouts rm frontend                # delete the definition only, never 
 
 The first time you touch the feature, loadout auto-saves a `default` loadout — a frozen snapshot of everything that was in the manifest at that moment — as a safety net you never have to think to create. `default` can never be saved over or removed, so `loadout loadouts switch default` is always there as a way back. `rm` only ever deletes a saved loadout's *definition*; real removal from agent homes only happens through `switch`, which always shows a plan and asks before writing.
 
-One thing v1 doesn't remove automatically: hooks and settings fragments merged into `settings.json` (multiple artifacts can share that file, so there's no safe way yet to subtract just one artifact's contribution). Switching away from a loadout with hooks/settings leaves those files as-is and just stops tracking them — `loadout status`/`doctor` will flag them as installed-but-unmanaged if you want to clean them up by hand.
+Hooks, settings and MCP servers leave the shared files again when you switch away, except values you edited and values another installed artifact also sets.
 
 ## Context handoff — continue anywhere
 
@@ -329,7 +529,7 @@ Dump from Claude Code, resume in Codex. Or restart tomorrow and pick up exactly 
 
 ## AI drafting — powered by the agents you already pay for
 
-If you're logged into Claude Code, Codex or Gemini CLI, loadout can use them headlessly (`claude -p`, `codex exec` read-only, `gemini -p`) — no API keys, it rides your existing plan:
+If you're logged into Claude Code, Codex, Antigravity or Gemini CLI, loadout can use them headlessly — no API keys, it rides your existing plan:
 
 ```bash
 loadout new skill release-notes --ai "draft release notes from merged PRs since the last tag"
@@ -337,11 +537,44 @@ loadout wizard --preset web-app --ai        # deepens testing/conventions/toolch
 loadout agents                               # HEADLESS column shows what's available
 ```
 
-Reliability model: deterministic templates are always the base (offline, reproducible); AI output is validated (skills must pass the Agent Skills contract) and previewed behind the same confirmation gate as everything else. `--runner claude|codex|gemini` picks the agent explicitly.
+Reliability model: deterministic templates are always the base (offline, reproducible); AI output is validated (a drafted skill with any `loadout lint` error is rejected) and shown in full (as a diff when it replaces a file) before the same question as everything else. `--runner claude|codex|agy|gemini` picks the agent explicitly.
+
+The agent is only meant to answer, so it starts in an empty folder with every limit its program offers. What a program can't switch off, loadout tells you, and asks before starting it (`--yes` prints it too):
+
+| Runner | Tools | Your MCP servers | Your hooks | Saved session |
+|---|---|---|---|---|
+| `claude` | none | off | off | none |
+| `codex` | no shell, read-only; a few built-ins such as sub-agents stay | off | off | none |
+| `gemini` | none | off | **still run** | saved in `~/.gemini` |
+| `agy` | denied by rules, not verified | **still start** | **still run** | may be saved |
+
+Your personal instructions and what your organisation manages centrally can still apply.
 
 ## The web UI
 
-`loadout serve` opens the armory in the browser (embedded in the binary — no separate install), wearing the AxeForge family look (forge flavor): overview with per-agent drift counts, store browser, drift matrix with inline diffs, sources (add a repo and check remotes, same as the CLI), a dedicated **MCP** page for defining MCP servers as store artifacts (transport, `${VAR}`-placeholder env/headers — literal secrets are rejected before anything is written), one-click bundle export and import, the **Builder** — the wizard as a multi-step form where every command/skill name question shows a live "installs as `/name`" preview (namespace prefix applied, built-in shadowing flagged), a dedicated **Library** page for browsing/searching/deleting custom instructions and managing groups, and a dedicated **Export** page for picking exactly what to share. Applying changes is a visible two-step ritual: a docked pending bar → review the exact plan → apply. The apply endpoint only accepts a token minted by the plan you just reviewed, so the no-silent-writes promise holds over HTTP too. The server binds to localhost only.
+`loadout serve` opens the armory in the browser (embedded in the binary — no separate install), wearing the AxeForge family look (forge flavor): overview with per-agent drift counts, store browser, drift matrix with inline diffs, sources (follow a repo; whether it has something new shows by itself, and nothing changes until you take the update), a dedicated **MCP** page for defining MCP servers as store artifacts (transport, `${VAR}`-placeholder env/headers — literal secrets are rejected before anything is written), one-click bundle export and import, the **Builder** — the wizard as a multi-step form where every command/skill name question shows a live "installs as `/name`" preview (namespace prefix applied, built-in shadowing flagged), a dedicated **Library** page for browsing/searching/deleting custom instructions and managing groups, and a dedicated **Share** page for picking exactly what to share. Applying changes is a visible two-step ritual: a docked pending bar → review the exact plan → apply. The apply endpoint only accepts a token minted by the plan you just reviewed, so the no-silent-writes promise holds over HTTP too.
+
+`serve` prints the address to open, for example `http://127.0.0.1:4600/#3f…`. The part after `#` is a key, new on every run; a browser never sends it to a server. The page takes it out of the address bar, keeps it in its own storage, which no other port of your machine can read, and sends it with every call, so new tabs and reloads work until the server stops. There is no cookie. Without the key the API answers nothing, and the page only says to open the printed address, as it does for an old bookmark. Don't share the address while the server runs.
+
+The server listens on `127.0.0.1:4600` (`--addr` or `LOADOUT_ADDR`; port `0` picks a free one). It also refuses:
+
+- requests whose `Host` isn't the address it serves (through an SSH tunnel, use the same port on both sides);
+- writes coming from any other web page;
+- bodies that aren't `Content-Type: application/json` (bundle uploads may also be multipart), or are over 4 MB (50 MB for bundles).
+
+Diffs in the UI show only what loadout changes: other keys of a settings or MCP file are counted, not shown, text outside loadout's block is left out, and secrets read `***`.
+
+Scripts send the same key as a header, and JSON as such:
+
+```bash
+KEY=${ADDRESS#*#}        # of the printed address
+curl -H "Authorization: Bearer $KEY" http://127.0.0.1:4600/api/status
+curl -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:4600/api/sync/plan
+```
+
+With an `--addr` other machines can reach, `serve` prints a warning: nothing is encrypted on the way, so whoever can listen in on the network can read the address and change your store. It then answers to its IP address, or to the name you gave in `--addr`.
+
+UI development: run `loadout serve --dev` next to `pnpm dev` in `web/`, and open the second address it prints. `--dev` also accepts pages served from other localhost ports.
 
 ## Bundles — share your whole setup
 
@@ -369,7 +602,7 @@ loadout bundle export --flat --artifacts demo --profiles acme-backend -o config.
 loadout bundle import config.yaml --yes   # same merge plan/apply path as any other bundle
 ```
 
-`bundle import` auto-detects the input shape (directory, `.tar.gz`, or flat YAML) from content, not the file extension, so there's no separate import command to remember.
+A bundle that unpacks to more than 256 MB or 20,000 files is refused. `bundle import` auto-detects the input shape (directory, `.tar.gz`, or flat YAML) from content, not the file extension, so there's no separate import command to remember.
 
 The web UI covers the same import flow: from the dashboard's "share" section, either upload a bundle file (`.loadout.tar.gz` **or** `.loadout.yaml`) or paste a flat YAML document directly into a textarea, review the plan (new / conflicting / identical artifacts, new sources, plus any reserved-name warnings), toggle skip-vs-overwrite for conflicts, and confirm — then run a sync to install into your agents. Directory bundles (the non-`--archive` export) are import-able from the CLI only. For picking exactly what to share instead of exporting everything, the dashboard's share section links to a dedicated **Export** page: chip-select artifacts (grouped by kind, with per-kind and select-all shortcuts), profiles, and library entries or whole groups, then either download a `.loadout.tar.gz` or render a copyable/downloadable flat YAML document.
 
@@ -385,17 +618,61 @@ The web UI covers the same import flow: from the dashboard's "share" section, ei
 
 Commands render "as skill" on agents whose slash commands are backed by the Agent Skills standard. Unsupported cells show as `n/a` in `loadout status` — nothing is silently skipped.
 
+### Agents with a moved folder
+
+loadout uses the folder the agent itself uses in your shell:
+
+| Variable | Agent folder |
+|----------|--------------|
+| `CLAUDE_CONFIG_DIR=/path` | `/path` for everything, including `/path/.claude.json` for MCP servers |
+| `CODEX_HOME=/path` | `/path` |
+| `GEMINI_CLI_HOME=/path` | `/path/.gemini` |
+
+Unset or empty means the default folder. The value must be a full path: agents don't expand a literal `~` and look up a relative path from wherever they are started, so loadout skips the agent and says why. A folder that doesn't exist is reported and not created. `loadout serve` keeps the environment it was started with.
+
+`agents`, `status` and `sync` name the folder when a variable chose it. Install records are kept per folder, so one Claude folder never looks installed or drifted because of another. Installs in a folder that isn't in use are named and left alone:
+
+```
+$ CLAUDE_CONFIG_DIR=$HOME/.claude-personal loadout status
+...
+  ~ claude-code uses /home/you/.claude-personal (set by CLAUDE_CONFIG_DIR)
+  ! claude-code: installed earlier in /home/you/.claude and not used here, left as is: guard, review
+```
+
+To clean up the old folder, uninstall with that folder in use and keep the store: `env -u CLAUDE_CONFIG_DIR loadout rm --keep-store guard review`.
+
 ## Roadmap
 
 See [ROADMAP.md](ROADMAP.md) — all adapters, external skill sources, shareable bundles, a guided builder wizard (including engineering-conventions and spec-driven-development presets), TUI and an embedded web UI.
 
 ## Development
 
+**With Nix (recommended):** install [Nix](https://nixos.org/download) and
+[direnv](https://direnv.net), clone, then `direnv allow` (or `nix develop`
+without direnv). The flake's dev shell brings the exact toolchain CI uses (Go,
+golangci-lint, gofumpt, goimports, Node, pnpm, lefthook, structlint, dupehound,
+gauntlet, gitleaks, shellcheck, actionlint, goreleaser, gh) and installs the git
+hooks. Versions are pinned in `flake.lock` (Go itself in `flake.nix`, the same as `toolchain` in `go.mod`); bump them with `nix flake update` in a PR
+of its own. The shell covers Linux (x86_64, arm64) and Apple Silicon Macs;
+nixpkgs no longer builds for Intel Macs, which use the plain-Go path below.
+
+**With only Go:** `make build` and `make test` need nothing else. Hooks
+(`go install github.com/evilmartians/lefthook@latest && lefthook install`) skip,
+with a one-line note, any check whose tool is missing; CI still runs it.
+`make build-web` needs Node and pnpm.
+
+The pre-push hook and CI fail on duplicated code that isn't in `.dupehound-baseline.json`
+(what existed when it was written). Fix the copy, or accept it by rewriting the file:
+`dupehound scan --write-baseline .dupehound-baseline.json`.
+
 ```bash
 make build              # build bin/loadout
 make test               # unit tests (race)
 make test-integration   # end-to-end CLI tests against a temp HOME
 make ci                 # tidy + lint + test + build
+make gauntlet           # the PR's quality gates against origin/main (Nix shell)
+make vuln               # govulncheck: fails on a vulnerable dependency loadout calls; lists
+                        # Go standard-library findings (fixed by a newer Go: raise it in flake.nix and go.mod)
 ```
 
 ## License

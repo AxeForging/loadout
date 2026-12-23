@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/AxeForging/loadout/internal/config"
@@ -31,7 +30,7 @@ func maybeUpdateHint(ctx context.Context, cmd *cli.Command) {
 
 	if cache, ok := config.LoadUpdateCache(); ok && time.Since(cache.CheckedAt) < interval {
 		if cache.Updates > 0 {
-			fmt.Printf("\nhint: %d source(s) have updates — run 'loadout update' (or 'loadout check' for details)\n", cache.Updates)
+			say("\nhint: %d source(s) have updates — run 'loadout update' (or 'loadout check' for details)\n", cache.Updates)
 		}
 		return
 	}
@@ -46,14 +45,9 @@ func maybeUpdateHint(ctx context.Context, cmd *cli.Command) {
 	if err != nil {
 		return
 	}
-	updates := 0
-	for _, r := range results {
-		if r.HasUpdate {
-			updates++
-		}
-	}
+	updates := countUpdates(results)
 	saveUpdateCache(updates)
 	if updates > 0 {
-		fmt.Printf("\nhint: %d source(s) have updates — run 'loadout update' (or 'loadout check' for details)\n", updates)
+		say("\nhint: %d source(s) have updates — run 'loadout update' (or 'loadout check' for details)\n", updates)
 	}
 }

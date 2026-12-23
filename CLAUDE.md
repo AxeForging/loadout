@@ -15,8 +15,10 @@ loadout is a Go CLI tool ("dotfiles manager + package manager for AI-agent confi
 
 1. **The engine is the ONLY package that writes into agent homes.** Adapters are pure translators (artifact in → target files out); CLI/TUI/web orchestrate.
 2. **Nothing is written without confirmation.** `engine.Apply` requires a confirm callback returning true; nil or false writes nothing. The integration suite has a permanent invariant test for this — never weaken it.
-3. **User content is never touched.** Instructions go into sentinel-marked managed blocks (`<!-- loadout:begin <id> -->`); settings and hooks deep-merge into JSON, never replace files. Content outside markers is preserved byte-for-byte.
+3. **User content is never touched.** Instructions go into sentinel-marked managed blocks (`<!-- loadout:begin <id> -->`); settings and hooks deep-merge into JSON, never replace files, and a value in there that is not the one loadout last installed is the user's (`internal/engine/keys.go`). Content outside markers is preserved byte-for-byte.
 4. **The store stays shareable.** Machine-local state (install hashes) lives in the platform data dir, never inside the store repo. No secrets in the store.
+5. **Manifests and bundles are untrusted input.** IDs, paths and file names are checked in `internal/store/placement.go`, for every kind and bundle format, before the first write (temp folders included). A recursive delete of a path that came from a manifest goes through `store.RemoveInside`. Folders come in through `ReadTree`, `CopyIncoming` or `CopyArtifact`, which leave out any `.git`; YAML is read with `domain.UnmarshalYAML`, which refuses aliases that grow out of hand.
+6. **Everything printed is cleaned.** Commands print with `say`, `warn`, `table`, `writeJSON` and `ask` from `internal/cli/say.go`, never with `fmt` or `os.Stdout`; the TUI with `sprintf` and `style.Render` from `view.go`.
 
 ---
 
@@ -39,7 +41,10 @@ loadout/
 │   ├── tui/                    # Bubble Tea dashboard (model.go state/keys, view.go rendering; sync gated by confirm modal)
 │   ├── runner/                 # Headless logged-in agents (claude -p / codex exec / agy -p / gemini -p): draft + enrich, validated output
 │   ├── web/                    # Localhost JSON API + embedded SPA (embed all:dist); two-phase sync gate (plan token → apply)
+│   ├── gitcmd/                 # The one place that starts git (a test checks it)
 │   ├── config/                 # loadout's own config + platform paths
+│   ├── review/                 # What a change lets run or allows (hooks, MCP, settings, scripts, !`…`); shown before every question
+│   ├── safetext/               # Escapes terminal/bidi control characters in text loadout did not write; print it with cli.say
 │   ├── build/info.go           # Version info injected at build time
 │   └── logging/logging.go      # Zerolog setup
 ├── web/                        # SPA source (React 19 + Vite + Tailwind v4 + TanStack Router/Query; NO Zustand)
@@ -52,9 +57,9 @@ Frontend rule: `internal/web/dist` is COMMITTED (single-binary `go install` ship
 ```
 ```
 
-Import direction: `domain` imports nothing local; `store` and `adapter/*` import `domain` only; adapters never import `engine`, `store` or each other; `engine` imports `domain`/`store`/`adapter`; `source` imports `domain`/`store`; `cli` orchestrates everything; nothing imports `cli`.
+Import direction: `domain` imports nothing local; `store` and `adapter/*` import `domain` only; adapters never import `engine`, `store` or each other; `engine` imports `domain`/`store`/`adapter`; `source` imports `domain`/`store`; `review` imports `domain`/`safetext` and is used by `engine`, `bundle`, `source` and `cli`; every entrance to the store and every plan calls `review.Check`; a file in a project or store is opened after `store.CheckFile` (or through `store.ReadInside`); `cli` orchestrates everything; nothing imports `cli`.
 
-Git rule: all git invocations shell out to the system `git` (never go-git) so user credentials (SSH agent, credential helpers) just work and loadout never stores secrets. Always pass `GIT_TERMINAL_PROMPT=0`.
+Git rule: all git invocations shell out to the system `git` (never go-git) through `internal/gitcmd`, so user credentials (SSH agent, credential helpers) just work and loadout never stores secrets. It never uses the settings of the folder the person stands in.
 
 ---
 
@@ -63,7 +68,7 @@ Git rule: all git invocations shell out to the system `git` (never go-git) so us
 1. **README stays in sync** — any flag/command/output change updates README.md in the same PR.
 2. **Tests are mandatory** — behavior-named unit tests alongside every file with logic; integration tests (build tag `integration`) drive the real binary against a temp HOME with fake agent homes. No coverage theater.
 3. **Adding a new command**: `internal/cli/<name>.go` with `<name>Cmd() *cli.Command`, register in root.go, README section, update completion scripts and `.structlint.yaml` if structurally required.
-4. **Adding a new agent adapter**: `internal/adapter/<agent>/`, implement the `adapter.Adapter` interface with agent paths kept in data (not scattered logic), register in `internal/cli/helpers.go`, add render unit tests (golden files for tricky formats) and an integration scenario with a fake home.
+4. **Adding a new agent adapter**: `internal/adapter/<agent>/`, implement the `adapter.Adapter` interface with agent paths kept in data (not scattered logic; `adapter.HomeRule` finds the folder, including the variable that moves it), register in `internal/cli/helpers.go`, add render unit tests (golden files for tricky formats) and an integration scenario with a fake home.
 5. **PR titles** — Conventional Commits (`feat|fix|docs|style|refactor|test|chore|build|ci|perf|revert`), enforced by CI.
 6. **Run before pushing:** `make ci` and `make test-integration`.
 

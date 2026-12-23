@@ -7,21 +7,16 @@ import { api, type LibraryEntry, type LibraryGroup } from "../api";
 
 afterEach(cleanup);
 
-vi.mock("../api", async () => {
-  const actual = await vi.importActual<typeof import("../api")>("../api");
-  return {
-    ...actual,
-    api: {
-      ...actual.api,
-      libraryInstructions: vi.fn(),
-      libraryAdd: vi.fn(),
-      libraryRemove: vi.fn(),
-      libraryGroups: vi.fn(),
-      libraryGroupSave: vi.fn(),
-      libraryGroupRemove: vi.fn(),
-    },
-  };
-});
+vi.mock("../api", async () =>
+  (await import("../test/api")).apiWith(
+    "libraryInstructions",
+    "libraryAdd",
+    "libraryRemove",
+    "libraryGroups",
+    "libraryGroupSave",
+    "libraryGroupRemove",
+  ),
+);
 
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

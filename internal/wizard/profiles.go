@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/store"
 	"github.com/goccy/go-yaml"
 )
@@ -20,18 +21,20 @@ const profilesDir = "profiles"
 // versioned and shareable the same way as everything else in the store
 // (git, or a bundle).
 func SaveProfile(s *store.Store, name string, a Answers) error {
-	if err := store.ValidateName(name); err != nil {
-		return err
-	}
-	dir := filepath.Join(s.Root, profilesDir)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	raw, err := yaml.Marshal(a)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, name+".yaml"), raw, 0o644)
+	return s.Change(func() error {
+		if err := store.ValidateName(name); err != nil {
+			return err
+		}
+		dir := filepath.Join(s.Root, profilesDir)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		raw, err := yaml.Marshal(a)
+		if err != nil {
+			return err
+		}
+		return store.WriteFileAtomic(filepath.Join(dir, name+".yaml"), raw, 0o644)
+	})
 }
 
 // LoadProfile reads a saved profile's answers from the store.
@@ -39,7 +42,7 @@ func LoadProfile(s *store.Store, name string) (Answers, error) {
 	if err := store.ValidateName(name); err != nil {
 		return nil, err
 	}
-	raw, err := os.ReadFile(filepath.Join(s.Root, profilesDir, name+".yaml"))
+	raw, _, err := store.ReadInside(s.Root, profilesDir+"/"+name+".yaml")
 	if err != nil {
 		if os.IsNotExist(err) {
 			names, _ := ListProfiles(s)
@@ -48,7 +51,7 @@ func LoadProfile(s *store.Store, name string) (Answers, error) {
 		return nil, err
 	}
 	var a Answers
-	if err := yaml.Unmarshal(raw, &a); err != nil {
+	if err := domain.UnmarshalYAML(raw, &a); err != nil {
 		return nil, fmt.Errorf("parse profile %q: %w", name, err)
 	}
 	return a.validate()
@@ -75,12 +78,5 @@ func ListProfiles(s *store.Store) ([]string, error) {
 
 // RemoveProfile deletes a saved profile from the store.
 func RemoveProfile(s *store.Store, name string) error {
-	if err := store.ValidateName(name); err != nil {
-		return err
-	}
-	path := filepath.Join(s.Root, profilesDir, name+".yaml")
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return fmt.Errorf("unknown profile %q", name)
-	}
-	return os.Remove(path)
+	return s.RemoveDefinition(profilesDir, name, "profile")
 }

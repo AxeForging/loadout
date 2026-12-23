@@ -4,12 +4,21 @@ package store
 
 import (
 	"errors"
+	"os"
 	"syscall"
 )
 
-// processAlive probes a PID with signal 0 — no signal is delivered, only
-// existence is checked. EPERM means the process exists under another user.
-func processAlive(pid int) bool {
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+// tryLock reports whether f's lock is ours now; closing f gives it back.
+func tryLock(f *os.File) (bool, error) {
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		switch {
+		case err == nil:
+			return true, nil
+		case errors.Is(err, syscall.EWOULDBLOCK):
+			return false, nil
+		case !errors.Is(err, syscall.EINTR):
+			return false, err
+		}
+	}
 }

@@ -1,0 +1,14 @@
+# Exact findings in this branch's history that are made-up test values, each looked at.
+# Only full fingerprints (commit:file:rule:line); never a file, a rule or a value.
+# New fixtures: mark the line itself with an inline gitleaks:allow instead.
+
+# "tok-abcdef12", the plan token of the web UI's review tests
+f533a31b5de52a367855425814d1e393543bfea2:web/src/components/SyncDock.test.tsx:generic-api-key:118
+489c45b13e029430603e148e9e5fb323ea8efbf9:web/src/components/SyncDock.test.tsx:generic-api-key:141
+a313e22848593534ba4b622fd801c8c9b2b930b2:web/src/components/SyncDock.test.tsx:generic-api-key:67
+493f14648c40aec0f30e2be755815b52b50fc217:web/src/components/SyncDock.test.tsx:generic-api-key:291
+acc125bc8803bb8fc83091183e43c67348de584c:web/src/components/SyncDock.test.tsx:generic-api-key:56
+e5b77fbd0938d74cb37211a389393c7438addf73:web/src/components/SyncDock.test.tsx:generic-api-key:41
+
+# the invented literal the "secrets are refused" MCP test feeds in
+655f0c6d60a7c71e36f2450ac6dc53daac5374dd:integration/mcp_test.go:generic-api-key:178

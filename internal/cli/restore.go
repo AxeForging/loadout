@@ -1,11 +1,9 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -21,6 +19,7 @@ func restoreCmd() *cli.Command {
 		ArgsUsage: "[snapshot-id]",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Restore without the interactive confirmation prompt"},
+			&cli.BoolFlag{Name: "force", Usage: "Put shared settings and MCP files back whole, also over values changed since the snapshot"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			backupDir, err := config.BackupsDir()
@@ -46,14 +45,14 @@ func listSnapshots(backupDir string) error {
 		return err
 	}
 	if len(snaps) == 0 {
-		fmt.Println("No snapshots yet — loadout takes one automatically before it overwrites any existing file.")
+		say("No snapshots yet — loadout takes one automatically before it overwrites any existing file.\n")
 		return nil
 	}
-	fmt.Printf("%d snapshot(s), newest first:\n", len(snaps))
+	say("%d snapshot(s), newest first:\n", len(snaps))
 	for _, s := range snaps {
-		fmt.Printf("  %s  %-9s  %-7s  %d file(s)\n", s.ID, relativeTime(s.CreatedAt), s.Trigger, len(s.Entries))
+		say("  %s  %-9s  %-7s  %d file(s)\n", s.ID, relativeTime(s.CreatedAt), s.Trigger, len(s.Entries))
 	}
-	fmt.Println("\nRestore one with: loadout restore <snapshot-id>")
+	say("\nRestore one with: loadout restore <snapshot-id>\n")
 	return nil
 }
 
@@ -62,21 +61,39 @@ func restoreSnapshot(ctx context.Context, cmd *cli.Command, eng *engine.Engine, 
 	if err != nil {
 		return fmt.Errorf("no snapshot %q (run 'loadout restore' to list): %w", id, err)
 	}
-	fmt.Printf("Snapshot %s (%s, %s) would restore %d file(s):\n", snap.ID, snap.Trigger, relativeTime(snap.CreatedAt), len(snap.Entries))
+	say("Snapshot %s (%s, %s) would restore %d file(s):\n", snap.ID, snap.Trigger, relativeTime(snap.CreatedAt), len(snap.Entries))
 	for _, e := range snap.Entries {
-		fmt.Printf("  restore %s: %s\n", e.Agent, e.RelPath)
+		say("  restore %s: %s\n", e.Agent, e.RelPath)
 	}
+
+	snap.Force = cmd.Bool("force")
+	kept, err := snap.RestoreKeeps()
+	if err != nil {
+		return err
+	}
+	for _, k := range kept {
+		say("  ! keep   %s: %s — yours is kept: %s\n", k.Entry.Agent, k.Entry.RelPath, strings.Join(k.Keys, ", "))
+	}
+	if len(kept) > 0 {
+		say("Changed since that snapshot, so left as it is; --force puts the whole file back.\n")
+	}
+
+	notices, err := eng.ReviewRestore(snap)
+	if err != nil {
+		return err
+	}
+	printReview(notices, true)
 
 	n, err := eng.ApplyRestore(ctx, snap, confirmRestore(cmd))
 	if errors.Is(err, engine.ErrNotConfirmed) {
-		fmt.Println("Aborted — nothing restored.")
+		say("Aborted — nothing restored.\n")
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Restored %d file(s).\n", n)
-	fmt.Println("Note: 'loadout status' may now show drift — run 'loadout sync' to re-converge, or leave it as-is.")
+	say("Restored %d file(s).\n", n)
+	say("Note: 'loadout status' may now show drift — what you restored is kept; 'loadout sync --force' goes back to the store's version.\n")
 	return nil
 }
 
@@ -87,14 +104,7 @@ func confirmRestore(cmd *cli.Command) func(*engine.Snapshot) bool {
 		if cmd.Bool("yes") {
 			return true
 		}
-		fmt.Printf("\nRestore %d file(s)? [y/N]: ", len(s.Entries))
-		reader := bufio.NewReader(os.Stdin)
-		answer, err := reader.ReadString('\n')
-		if err != nil {
-			return false
-		}
-		answer = strings.ToLower(strings.TrimSpace(answer))
-		return answer == "y" || answer == "yes"
+		return ask("\nRestore %d file(s)?", len(s.Entries))
 	}
 }
 

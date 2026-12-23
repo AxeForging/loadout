@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AxeForging/loadout/internal/adapter"
 	"github.com/AxeForging/loadout/internal/config"
 	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/engine"
@@ -44,6 +45,7 @@ type agentInfo struct {
 
 // Messages produced by commands.
 type snapshotMsg struct {
+	engine  *engine.Engine // with the store these were read from
 	rows    []engine.StatusRow
 	plan    *engine.Plan
 	agents  []agentInfo
@@ -61,6 +63,7 @@ type checkMsg struct {
 
 type appliedMsg struct {
 	applied int
+	held    []engine.Held
 	err     error
 }
 
@@ -82,10 +85,11 @@ type Model struct {
 	agentCursor  int
 	sourceCursor int
 
-	diffLines  []string
-	diffOffset int
+	diffLines     []string
+	diffOffset    int
+	confirmOffset int // first visible row of the sync question
 
-	logLines   []string
+	logLines   []screen
 	loading    bool
 	checking   bool
 	updateHint int
@@ -103,7 +107,12 @@ func (m *Model) loadSnapshot() tea.Cmd {
 	deps := m.deps
 	return func() tea.Msg {
 		ctx := context.Background()
-		rows, plan, err := deps.Engine.Status(ctx, engine.Filter{})
+		eng, err := deps.Engine.Fresh()
+		if err != nil {
+			return snapshotMsg{err: err}
+		}
+		deps.Engine = eng
+		rows, plan, err := eng.Status(ctx, engine.Filter{})
 		if err != nil {
 			return snapshotMsg{err: err}
 		}
@@ -121,7 +130,7 @@ func (m *Model) loadSnapshot() tea.Cmd {
 		if cache, ok := config.LoadUpdateCache(); ok {
 			hint = cache.Updates
 		}
-		return snapshotMsg{rows: rows, plan: plan, agents: agents, sources: sources, updateHint: hint}
+		return snapshotMsg{engine: eng, rows: rows, plan: plan, agents: agents, sources: sources, updateHint: hint}
 	}
 }
 
@@ -140,7 +149,7 @@ func (m *Model) applyPlan(plan *engine.Plan) tea.Cmd {
 	deps := m.deps
 	return func() tea.Msg {
 		n, err := deps.Engine.Apply(context.Background(), plan, func(*engine.Plan) bool { return true })
-		return appliedMsg{applied: n, err: err}
+		return appliedMsg{applied: n, held: plan.Held, err: err}
 	}
 }
 
@@ -154,6 +163,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loading = false
 		m.err = msg.err
 		if msg.err == nil {
+			m.deps.Engine = msg.engine
 			m.rows, m.plan, m.agents, m.sources = msg.rows, msg.plan, msg.agents, msg.sources
 			m.updateHint = msg.updateHint
 			m.clampCursors()
@@ -178,6 +188,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.log("sync failed: %v", msg.err)
 		} else {
 			m.log("applied %d change(s)", msg.applied)
+			for _, h := range msg.held {
+				m.log("kept %s: %s (%s): %s", h.Item.Agent, h.Item.RelPath, h.Item.Artifact.ID, h.Reason)
+			}
 		}
 		m.loading = true
 		return m, m.loadSnapshot()
@@ -208,8 +221,16 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case modeConfirm:
+		_, end := m.confirmRows()
 		switch key {
+		case "j", "down", "pgdown", " ":
+			m.confirmOffset = min(m.confirmOffset+1, end)
+		case "k", "up", "pgup":
+			m.confirmOffset = max(m.confirmOffset-1, 0)
 		case "y", "Y":
+			if m.confirmOffset < end {
+				return m, nil // not all of it was on the screen yet
+			}
 			m.mode = modeNormal
 			plan := m.plan
 			m.log("confirmed — applying %d change(s)", len(plan.Changes()))
@@ -243,11 +264,29 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "s":
 		if (m.tab == tabAgents || m.tab == tabOverview) && m.plan != nil {
-			if c := len(m.plan.Conflicts()); c > 0 {
-				m.log("%d conflicting file(s) skipped — never installed by loadout; run 'loadout sync --force' to overwrite (snapshotted first)", c)
+			files, unowned := 0, 0
+			for _, it := range m.plan.Conflicts() {
+				switch {
+				case it.Merge == adapter.MergeJSON:
+					why := "yours is kept"
+					if it.Conflict {
+						why = "already set, left as it is"
+					}
+					m.log("%s %s (%s) — %s: %s; 'loadout sync --force' uses the store's (snapshotted first)", it.Agent, it.RelPath, it.Artifact.ID, why, strings.Join(it.ChangedKeys, ", "))
+				case it.LocalEdit:
+					files++
+				default:
+					unowned++
+				}
+			}
+			if files > 0 {
+				m.log("%d locally edited file(s) kept — 'loadout diff' to inspect, 'loadout adopt <artifact> --agent <agent>' to keep in the store, 'loadout sync --force' to discard (snapshotted first)", files)
+			}
+			if unowned > 0 {
+				m.log("%d conflicting file(s) skipped — never installed by loadout; run 'loadout sync --force' to overwrite (snapshotted first)", unowned)
 			}
 			if len(m.plan.Changes()) > 0 {
-				m.mode = modeConfirm
+				m.mode, m.confirmOffset = modeConfirm, 0
 			}
 		}
 	case "c":
@@ -304,7 +343,7 @@ func (m *Model) openDiff() {
 }
 
 func (m *Model) log(format string, args ...any) {
-	line := fmt.Sprintf("%s  %s", time.Now().Format("15:04:05"), fmt.Sprintf(format, args...))
+	line := sprintf("%s  %s", time.Now().Format("15:04:05"), sprintf(format, args...))
 	m.logLines = append(m.logLines, line)
 	if len(m.logLines) > 200 {
 		m.logLines = m.logLines[len(m.logLines)-200:]

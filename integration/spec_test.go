@@ -127,7 +127,7 @@ func TestSpec_GitHubBackend_IssueLifecycleViaStubbedGH(t *testing.T) {
 	project := newProject(t)
 	ghBin, ghState := stubGH(t)
 
-	out, err := e.runIn(project, ghBin, "", "spec", "init", "checkout-flow", "--backend", "github", "--label", "spec")
+	out, err := e.runIn(project, ghBin, "", "spec", "init", "checkout-flow", "--backend", "github", "--label", "spec", "--yes")
 	if err != nil {
 		t.Fatalf("init github: %v\n%s", err, out)
 	}

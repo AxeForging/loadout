@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/AxeForging/loadout/internal/safetext"
 	"github.com/AxeForging/loadout/internal/wizard"
 	"github.com/charmbracelet/huh"
 )
@@ -31,7 +32,7 @@ func collectAnswers() (wizard.Answers, error) {
 				}
 				strVals[q.ID] = v
 				fields = append(fields, huh.NewSelect[string]().
-					Title(q.Prompt).
+					Title(safetext.Line(q.Prompt)).
 					Options(toOptions(q)...).
 					Value(v))
 			case wizard.TypeMulti:
@@ -41,7 +42,7 @@ func collectAnswers() (wizard.Answers, error) {
 				}
 				listVals[q.ID] = v
 				fields = append(fields, huh.NewMultiSelect[string]().
-					Title(q.Prompt).
+					Title(safetext.Line(q.Prompt)).
 					Options(toOptions(q)...).
 					Value(v))
 			case wizard.TypeText:
@@ -51,7 +52,7 @@ func collectAnswers() (wizard.Answers, error) {
 				}
 				strVals[q.ID] = v
 				fields = append(fields, huh.NewInput().
-					Title(q.Prompt).
+					Title(safetext.Line(q.Prompt)).
 					Value(v))
 			case wizard.TypeBool:
 				v := new(bool)
@@ -60,7 +61,7 @@ func collectAnswers() (wizard.Answers, error) {
 				}
 				boolVals[q.ID] = v
 				fields = append(fields, huh.NewConfirm().
-					Title(q.Prompt).
+					Title(safetext.Line(q.Prompt)).
 					Value(v))
 			case wizard.TypeList:
 				v := new(string)
@@ -69,12 +70,12 @@ func collectAnswers() (wizard.Answers, error) {
 				}
 				textListVals[q.ID] = v
 				fields = append(fields, huh.NewText().
-					Title(q.Prompt).
+					Title(safetext.Line(q.Prompt)).
 					Placeholder("one instruction per line").
 					Value(v))
 			}
 		}
-		groups = append(groups, huh.NewGroup(fields...).Title(section.Title))
+		groups = append(groups, huh.NewGroup(fields...).Title(safetext.Line(section.Title)))
 	}
 
 	if err := huh.NewForm(groups...).Run(); err != nil {
@@ -106,7 +107,7 @@ func toOptions(q wizard.Question) []huh.Option[string] {
 		}
 	}
 	for _, o := range q.Options {
-		opt := huh.NewOption(o.Label, o.Value)
+		opt := huh.NewOption(safetext.Line(o.Label), o.Value)
 		if defaults[o.Value] {
 			opt = opt.Selected(true)
 		}

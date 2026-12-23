@@ -11,67 +11,64 @@ import (
 // New scaffolds a fresh artifact of the given kind in the store and registers
 // it in the manifest.
 func (s *Store) New(kind domain.ArtifactKind, name string) (domain.Artifact, error) {
-	if err := ValidateName(name); err != nil {
-		return domain.Artifact{}, err
-	}
-	dir, ok := kindDirs[kind]
-	if !ok {
-		return domain.Artifact{}, fmt.Errorf("unknown artifact kind %q", kind)
-	}
-	if _, exists := s.Artifact(name); exists {
-		return domain.Artifact{}, fmt.Errorf("artifact %q already exists", name)
-	}
-
-	var relPath string
-	files := map[string]scaffoldFile{}
-	switch kind {
-	case domain.KindSkill:
-		relPath = filepath.Join(dir, name)
-		files["SKILL.md"] = scaffoldFile{content: skillTemplate(name)}
-	case domain.KindInstruction:
-		relPath = filepath.Join(dir, name+".md")
-		files[""] = scaffoldFile{content: instructionTemplate(name)}
-	case domain.KindCommand:
-		relPath = filepath.Join(dir, name+".md")
-		files[""] = scaffoldFile{content: commandTemplate(name)}
-	case domain.KindHook:
-		relPath = filepath.Join(dir, name)
-		files["hook.yaml"] = scaffoldFile{content: hookYAMLTemplate()}
-		files["run.sh"] = scaffoldFile{content: hookScriptTemplate(name), mode: 0o755}
-	case domain.KindMCP:
-		relPath = filepath.Join(dir, name)
-		files["mcp.yaml"] = scaffoldFile{content: mcpYAMLTemplate(name)}
-	case domain.KindSettings:
-		return domain.Artifact{}, fmt.Errorf("settings fragments are created per agent: add settings/<agent>.yaml manually")
-	}
-
-	for rel, f := range files {
-		abs := filepath.Join(s.Root, relPath, rel)
-		if rel == "" {
-			abs = filepath.Join(s.Root, relPath)
+	return s.adding(kind, name, func(dir string) (domain.Artifact, error) {
+		var relPath string
+		files := map[string]scaffoldFile{}
+		switch kind {
+		case domain.KindSkill:
+			relPath = filepath.Join(dir, name)
+			files["SKILL.md"] = scaffoldFile{content: skillTemplate(name)}
+		case domain.KindInstruction:
+			relPath = filepath.Join(dir, name+".md")
+			files[""] = scaffoldFile{content: instructionTemplate(name)}
+		case domain.KindCommand:
+			relPath = filepath.Join(dir, name+".md")
+			files[""] = scaffoldFile{content: commandTemplate(name)}
+		case domain.KindHook:
+			relPath = filepath.Join(dir, name)
+			files["hook.yaml"] = scaffoldFile{content: hookYAMLTemplate()}
+			files["run.sh"] = scaffoldFile{content: hookScriptTemplate(name), mode: 0o755}
+		case domain.KindMCP:
+			relPath = filepath.Join(dir, name)
+			files["mcp.yaml"] = scaffoldFile{content: mcpYAMLTemplate(name)}
+		case domain.KindSettings:
+			return domain.Artifact{}, fmt.Errorf("settings fragments are created per agent: add settings/<agent>.yaml manually")
 		}
-		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+
+		for rel, f := range files {
+			mode := f.mode
+			if mode == 0 {
+				mode = 0o644
+			}
+			if err := s.Put(filepath.Join(relPath, rel), []byte(f.content), mode); err != nil {
+				return domain.Artifact{}, err
+			}
+		}
+
+		a := domain.Artifact{
+			ID:     name,
+			Kind:   kind,
+			Path:   filepath.ToSlash(relPath),
+			Origin: "local",
+		}
+		if err := s.AddArtifact(a); err != nil {
 			return domain.Artifact{}, err
 		}
-		mode := f.mode
-		if mode == 0 {
-			mode = 0o644
-		}
-		if err := os.WriteFile(abs, []byte(f.content), mode); err != nil {
-			return domain.Artifact{}, err
-		}
-	}
+		return a, nil
+	})
+}
 
-	a := domain.Artifact{
-		ID:     name,
-		Kind:   kind,
-		Path:   filepath.ToSlash(relPath),
-		Origin: "local",
+// Put writes a new file of the store; no link in it can take the file
+// somewhere else.
+func (s *Store) Put(rel string, raw []byte, mode os.FileMode) error {
+	abs := filepath.Join(s.Root, rel)
+	if err := CheckFile(s.Root, abs); err != nil {
+		return err
 	}
-	if err := s.AddArtifact(a); err != nil {
-		return domain.Artifact{}, err
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		return err
 	}
-	return a, nil
+	return os.WriteFile(abs, raw, mode)
 }
 
 type scaffoldFile struct {
@@ -79,28 +76,28 @@ type scaffoldFile struct {
 	mode    os.FileMode
 }
 
+// adding calls add with the store folder for a new artifact, when its name is
+// good and free.
+func (s *Store) adding(kind domain.ArtifactKind, name string, add func(dir string) (domain.Artifact, error)) (domain.Artifact, error) {
+	return Changed(s, func() (domain.Artifact, error) {
+		if err := ValidateName(name); err != nil {
+			return domain.Artifact{}, err
+		}
+		dir, ok := kindDirs[kind]
+		if !ok {
+			return domain.Artifact{}, fmt.Errorf("unknown artifact kind %q", kind)
+		}
+		if _, exists := s.Artifact(name); exists {
+			return domain.Artifact{}, fmt.Errorf("artifact %q already exists", name)
+		}
+		return add(dir)
+	})
+}
+
 // CreateSkill writes a skill with the given SKILL.md content (e.g. an
 // AI-drafted one that already passed validation) and registers it.
 func (s *Store) CreateSkill(name string, skillMD []byte) (domain.Artifact, error) {
-	if err := ValidateName(name); err != nil {
-		return domain.Artifact{}, err
-	}
-	if _, exists := s.Artifact(name); exists {
-		return domain.Artifact{}, fmt.Errorf("artifact %q already exists", name)
-	}
-	relPath := filepath.Join(kindDirs[domain.KindSkill], name)
-	abs := filepath.Join(s.Root, relPath, "SKILL.md")
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-		return domain.Artifact{}, err
-	}
-	if err := os.WriteFile(abs, skillMD, 0o644); err != nil {
-		return domain.Artifact{}, err
-	}
-	a := domain.Artifact{ID: name, Kind: domain.KindSkill, Path: filepath.ToSlash(relPath), Origin: "local"}
-	if err := s.AddArtifact(a); err != nil {
-		return domain.Artifact{}, err
-	}
-	return a, nil
+	return s.create(domain.KindSkill, name, "SKILL.md", skillMD)
 }
 
 // CreateMCP writes an MCP server definition with the given mcp.yaml content
@@ -108,28 +105,35 @@ func (s *Store) CreateSkill(name string, skillMD []byte) (domain.Artifact, error
 // domain.ParseMCPSpec — transport shape and the no-literal-secrets rule —
 // before anything touches disk.
 func (s *Store) CreateMCP(name string, mcpYAML []byte) (domain.Artifact, error) {
-	if err := ValidateName(name); err != nil {
-		return domain.Artifact{}, err
-	}
 	if _, err := domain.ParseMCPSpec(mcpYAML); err != nil {
 		return domain.Artifact{}, err
 	}
-	if _, exists := s.Artifact(name); exists {
-		return domain.Artifact{}, fmt.Errorf("artifact %q already exists", name)
-	}
-	relPath := filepath.Join(kindDirs[domain.KindMCP], name)
-	abs := filepath.Join(s.Root, relPath, "mcp.yaml")
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-		return domain.Artifact{}, err
-	}
-	if err := os.WriteFile(abs, mcpYAML, 0o644); err != nil {
-		return domain.Artifact{}, err
-	}
-	a := domain.Artifact{ID: name, Kind: domain.KindMCP, Path: filepath.ToSlash(relPath), Origin: "local"}
-	if err := s.AddArtifact(a); err != nil {
-		return domain.Artifact{}, err
-	}
-	return a, nil
+	return s.create(domain.KindMCP, name, "mcp.yaml", mcpYAML)
+}
+
+func (s *Store) create(kind domain.ArtifactKind, name, file string, raw []byte) (domain.Artifact, error) {
+	return s.adding(kind, name, func(dir string) (domain.Artifact, error) {
+		rel := filepath.Join(dir, name)
+		if err := s.Put(filepath.Join(rel, file), raw, 0o644); err != nil {
+			return domain.Artifact{}, err
+		}
+		a := domain.Artifact{ID: name, Kind: kind, Path: filepath.ToSlash(rel), Origin: "local"}
+		return a, s.AddArtifact(a)
+	})
+}
+
+// RemoveDefinition deletes a saved <dir>/<name>.yaml; what names its kind.
+func (s *Store) RemoveDefinition(dir, name, what string) error {
+	return s.Change(func() error {
+		if err := ValidateName(name); err != nil {
+			return err
+		}
+		file := filepath.Join(s.Root, dir, name+".yaml")
+		if _, err := os.Stat(file); os.IsNotExist(err) {
+			return fmt.Errorf("unknown %s %q", what, name)
+		}
+		return RemoveInside(s.Root, file)
+	})
 }
 
 func skillTemplate(name string) string {

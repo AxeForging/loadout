@@ -2,13 +2,12 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"text/tabwriter"
 
 	"github.com/AxeForging/loadout/internal/sdd"
+	"github.com/AxeForging/loadout/internal/store"
 	"github.com/urfave/cli/v3"
 )
 
@@ -20,7 +19,8 @@ func specCmd() *cli.Command {
 		Commands: []*cli.Command{
 			specSubCmd("init", "Scaffold the next free NNN-<name>.md spec (and its tracking issue on the github backend)", "<short-name>", specInitAction,
 				&cli.StringFlag{Name: "backend", Usage: "Persist the checklist backend for this project: local or github"},
-				&cli.StringSliceFlag{Name: "label", Usage: "Label for created issues (github backend); repeatable"}),
+				&cli.StringSliceFlag{Name: "label", Usage: "Label for created issues (github backend); repeatable"},
+				yesToIssue()),
 			specSubCmd("list", "List specs with checklist progress", "", specListAction),
 			specSubCmd("status", "Show checklist progress (all specs, or one)", "[spec]", specStatusAction,
 				&cli.BoolFlag{Name: "json", Usage: "Machine-readable output"},
@@ -31,7 +31,8 @@ func specCmd() *cli.Command {
 				func(ctx context.Context, cmd *cli.Command) error { return specSetAction(ctx, cmd, false) }),
 			specSubCmd("sync", "Reconcile a spec's checklist with its GitHub issue (github backend)", "<spec>", specSyncAction,
 				&cli.BoolFlag{Name: "from-local", Usage: "Resolve check-state divergence from the local file"},
-				&cli.BoolFlag{Name: "from-github", Usage: "Resolve check-state divergence from the issue"}),
+				&cli.BoolFlag{Name: "from-github", Usage: "Resolve check-state divergence from the issue"},
+				yesToIssue()),
 		},
 	}
 }
@@ -65,6 +66,11 @@ func specSetup(cmd *cli.Command) (*specEnv, error) {
 		return nil, err
 	}
 	dir := filepath.Join(root, cmd.String("dir"))
+	if inside, err := filepath.Rel(root, dir); err == nil && filepath.IsLocal(inside) {
+		if err := store.CheckFile(root, filepath.Join(dir, sdd.ConfigFile)); err != nil {
+			return nil, err
+		}
+	}
 	cfg, err := sdd.LoadConfig(dir)
 	if err != nil {
 		return nil, err
@@ -120,22 +126,43 @@ func specInitAction(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Created %s\n", spec.Path)
+	say("Created %s\n", spec.Path)
 
 	if env.cfg.Backend == sdd.BackendGitHub {
-		body, err := os.ReadFile(spec.Path)
+		body, err := sdd.ReadSpec(spec)
 		if err != nil {
 			return err
 		}
-		gb := &sdd.GitHubBackend{Dir: env.dir, ProjectRoot: env.root, Config: &env.cfg}
-		issue, err := gb.CreateIssue(ctx, spec, body)
+		issue, err := openIssue(ctx, cmd, env, spec, body)
 		if err != nil {
 			return fmt.Errorf("spec file created, but issue creation failed: %w", err)
 		}
-		fmt.Printf("Opened tracking issue #%d (%s)\n", issue, env.cfg.Repo)
+		if issue > 0 {
+			say("Opened tracking issue #%d (%s)\n", issue, env.cfg.Repo)
+		}
 	}
-	fmt.Println("Fill in the sections, then track steps with 'loadout spec check'.")
+	say("Fill in the sections, then track steps with 'loadout spec check'.\n")
 	return nil
+}
+
+func yesToIssue() cli.Flag {
+	return &cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Open the GitHub issue without asking"}
+}
+
+// openIssue opens a spec's tracking issue after a yes. The project's sdd.yaml
+// says in which repository, and a project can come from anyone, so the question
+// names it. 0 means the answer was no.
+func openIssue(ctx context.Context, cmd *cli.Command, env *specEnv, spec sdd.SpecInfo, body []byte) (int, error) {
+	gb := &sdd.GitHubBackend{Dir: env.dir, ProjectRoot: env.root, Config: &env.cfg}
+	repo, err := gb.Repo(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !cmd.Bool("yes") && !ask("Open an issue with the text of %s in the GitHub repository %s, with your account?", spec.Name, repo) {
+		say("No issue opened. Later: 'loadout spec sync %d' (--yes doesn't ask).\n", spec.Number)
+		return 0, nil
+	}
+	return gb.CreateIssue(ctx, spec, body)
 }
 
 func specListAction(ctx context.Context, cmd *cli.Command) error {
@@ -148,11 +175,11 @@ func specListAction(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	if len(specs) == 0 {
-		fmt.Printf("No specs in %s yet — start one with 'loadout spec init <short-name>'.\n", env.dir)
+		say("No specs in %s yet — start one with 'loadout spec init <short-name>'.\n", env.dir)
 		return nil
 	}
-	w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "SPEC\tSTEPS\tBACKEND")
+	w := table()
+	sayTo(w, "SPEC\tSTEPS\tBACKEND\n")
 	for _, s := range specs {
 		done, total, err := stepCounts(ctx, env, s)
 		progress := fmt.Sprintf("%d/%d", done, total)
@@ -163,7 +190,7 @@ func specListAction(ctx context.Context, cmd *cli.Command) error {
 		if s.Issue > 0 {
 			where = fmt.Sprintf("github #%d", s.Issue)
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\n", s.Name, progress, where)
+		sayTo(w, "%s\t%s\t%s\n", s.Name, progress, where)
 	}
 	return w.Flush()
 }
@@ -221,20 +248,18 @@ func specStatusAction(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	if cmd.Bool("json") {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(rows); err != nil {
+		if err := writeJSON(rows); err != nil {
 			return err
 		}
 	} else {
 		for _, r := range rows {
-			fmt.Printf("%s — %d/%d done\n", r.Spec, r.Done, r.Total)
+			say("%s — %d/%d done\n", r.Spec, r.Done, r.Total)
 			for _, st := range r.Steps {
 				box := "[ ]"
 				if st.Done {
 					box = "[x]"
 				}
-				fmt.Printf("  %s %s  (%s)\n", box, st.Text, st.ID)
+				say("  %s %s  (%s)\n", box, st.Text, st.ID)
 			}
 		}
 	}
@@ -266,9 +291,9 @@ func specSetAction(ctx context.Context, cmd *cli.Command, done bool) error {
 		state = "done"
 	}
 	if changed {
-		fmt.Printf("%s: %s → %s\n", spec.Name, stepID, state)
+		say("%s: %s → %s\n", spec.Name, stepID, state)
 	} else {
-		fmt.Printf("%s: %s already %s\n", spec.Name, stepID, state)
+		say("%s: %s already %s\n", spec.Name, stepID, state)
 	}
 	return nil
 }
@@ -290,7 +315,7 @@ func specSyncAction(ctx context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("pick one direction: --from-local or --from-github")
 	}
 
-	body, err := os.ReadFile(spec.Path)
+	body, err := sdd.ReadSpec(spec)
 	if err != nil {
 		return err
 	}
@@ -301,11 +326,11 @@ func specSyncAction(ctx context.Context, cmd *cli.Command) error {
 	gb := &sdd.GitHubBackend{Dir: env.dir, ProjectRoot: env.root, Config: &env.cfg}
 
 	if spec.Issue == 0 {
-		issue, err := gb.CreateIssue(ctx, spec, body)
-		if err != nil {
+		issue, err := openIssue(ctx, cmd, env, spec, body)
+		if err != nil || issue == 0 {
 			return err
 		}
-		fmt.Printf("Linked %s to new tracking issue #%d\n", spec.Name, issue)
+		say("Linked %s to new tracking issue #%d\n", spec.Name, issue)
 		return nil
 	}
 
@@ -315,7 +340,7 @@ func specSyncAction(ctx context.Context, cmd *cli.Command) error {
 	}
 	rep := sdd.Compare(localSteps, remoteSteps)
 	if rep.InSync() {
-		fmt.Printf("%s is in sync with issue #%d\n", spec.Name, spec.Issue)
+		say("%s is in sync with issue #%d\n", spec.Name, spec.Issue)
 		return nil
 	}
 
@@ -324,7 +349,7 @@ func specSyncAction(ctx context.Context, cmd *cli.Command) error {
 		if _, err := gb.SetBody(ctx, spec, body); err != nil {
 			return err
 		}
-		fmt.Printf("Pushed local spec (structure + state) to issue #%d\n", spec.Issue)
+		say("Pushed local spec (structure + state) to issue #%d\n", spec.Issue)
 	case fromGitHub:
 		lb := &sdd.LocalBackend{Dir: env.dir}
 		for _, d := range rep.StateDiffs {
@@ -332,18 +357,18 @@ func specSyncAction(ctx context.Context, cmd *cli.Command) error {
 				return err
 			}
 		}
-		fmt.Printf("Pulled %d step state(s) from issue #%d into %s\n", len(rep.StateDiffs), spec.Issue, spec.Path)
+		say("Pulled %d step state(s) from issue #%d into %s\n", len(rep.StateDiffs), spec.Issue, spec.Path)
 	case len(rep.StateDiffs) > 0:
-		fmt.Println("Check-state divergence — loadout will not guess a direction:")
+		say("Check-state divergence — loadout will not guess a direction:\n")
 		for _, d := range rep.StateDiffs {
-			fmt.Printf("  %s\n", d.Describe())
+			say("  %s\n", d.Describe())
 		}
 		return fmt.Errorf("re-run with --from-local or --from-github")
 	default: // structure changed, states agree: structure always flows local → github
 		if _, err := gb.SetBody(ctx, spec, body); err != nil {
 			return err
 		}
-		fmt.Printf("Pushed checklist structure to issue #%d\n", spec.Issue)
+		say("Pushed checklist structure to issue #%d\n", spec.Issue)
 	}
 	return nil
 }

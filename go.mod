@@ -2,7 +2,7 @@ module github.com/AxeForging/loadout
 
 go 1.25.0
 
-toolchain go1.25.10
+toolchain go1.27.5
 
 require (
 	github.com/charmbracelet/bubbletea v1.3.10
@@ -14,6 +14,7 @@ require (
 	github.com/tidwall/gjson v1.19.0
 	github.com/tidwall/sjson v1.2.5
 	github.com/urfave/cli/v3 v3.10.1
+	golang.org/x/sys v0.44.0
 )
 
 require (
@@ -41,6 +42,5 @@ require (
 	github.com/tidwall/match v1.1.1 // indirect
 	github.com/tidwall/pretty v1.2.0 // indirect
 	github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e // indirect
-	golang.org/x/sys v0.36.0 // indirect
 	golang.org/x/text v0.23.0 // indirect
 )
