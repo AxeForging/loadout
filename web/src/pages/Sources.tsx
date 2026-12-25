@@ -217,8 +217,8 @@ function CheckSwitch({ on }: { on: boolean }) {
           className="mt-0.5 h-4 w-4 flex-none"
         />
         <span>
-          <span className="text-ink">Check for updates by itself.</span> At most once a day when you open loadout, and when
-          you open this page. It contacts only the repos you follow, and takes nothing.
+          <span className="text-ink">Check for updates by itself.</span> At most once a day when you open loadout or its
+          panel in Grove shows, and when you open this page. It contacts only the repos you follow, and takes nothing.
         </span>
       </label>
       {set.isError ? (

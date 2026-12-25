@@ -10,7 +10,7 @@
                   "id": "check"
                 }
               ],
-              "text": "Last checked today at 09:14. This panel shows what loadout wrote down then; it doesn't ask the repos itself.",
+              "text": "Last checked today at 09:14. This panel asks the repos at most once a day, and takes nothing by itself. To switch that off: loadout serve, on the Sources page.",
               "tone": "info",
               "type": "notice"
             },
@@ -104,6 +104,17 @@
               ],
               "folded": true,
               "title": "Stay on a version, or go back to one",
+              "type": "section"
+            },
+            {
+              "blocks": [
+                {
+                  "action": "source-add",
+                  "type": "form"
+                }
+              ],
+              "folded": true,
+              "title": "Follow another repo",
               "type": "section"
             }
           ],
@@ -277,10 +288,57 @@
             }
           ],
           "title": "Sync"
+        },
+        {
+          "blocks": [
+            {
+              "text": "Pick an item and a git repo that you may write to. loadout shows everything that would go out and who can read it, and asks before it sends.",
+              "tone": "info",
+              "type": "notice"
+            },
+            {
+              "action": "share",
+              "options": {
+                "item": [
+                  {
+                    "label": "command release-notes",
+                    "value": "command/release-notes"
+                  },
+                  {
+                    "label": "skill commit-style (from a repo you follow)",
+                    "value": "skill/commit-style"
+                  },
+                  {
+                    "label": "skill review-checklist (from a repo you follow)",
+                    "value": "skill/review-checklist"
+                  },
+                  {
+                    "label": "skill naming (from a repo you follow)",
+                    "value": "skill/naming"
+                  },
+                  {
+                    "label": "skill note-taking (from a repo you follow)",
+                    "value": "skill/note-taking"
+                  },
+                  {
+                    "label": "skill old-habits (from a repo you follow)",
+                    "value": "skill/old-habits"
+                  }
+                ]
+              },
+              "title": "With another repo",
+              "type": "form"
+            }
+          ],
+          "title": "Share"
         }
       ],
       "type": "tabs"
     }
   ],
+  "count": {
+    "label": "update ready",
+    "value": 1
+  },
   "format": 1
 }

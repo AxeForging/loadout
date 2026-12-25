@@ -1,6 +1,7 @@
 package gitcmd
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -125,5 +126,25 @@ func TestIn_DoesNotSearchAboveARelativeFolder(t *testing.T) {
 	t.Chdir(above)
 	if out, err := In(t.Context(), filepath.Join("cache", "clone"), "rev-parse", "--git-dir"); err == nil {
 		t.Errorf("git used %s, a repository above", out)
+	}
+}
+
+// ssh asks the terminal itself, past git's settings, unless it is told to use
+// a program for it.
+func TestUnattended_SSHHasNobodyToAsk(t *testing.T) {
+	t.Setenv("SSH_ASKPASS", "made-up-window")
+	t.Setenv("GIT_ASKPASS", "made-up-window")
+	ask := func(ctx context.Context) string {
+		out, err := Anywhere(ctx, "-c", `alias.asks=!echo "$GIT_ASKPASS,$SSH_ASKPASS,$SSH_ASKPASS_REQUIRE"`, "asks")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if got := ask(Unattended(t.Context())); got != ",false,force" {
+		t.Errorf("nobody there: %q", got)
+	}
+	if got := ask(t.Context()); !strings.HasPrefix(got, "made-up-window,made-up-window,") {
+		t.Errorf("a person there keeps theirs: %q", got)
 	}
 }

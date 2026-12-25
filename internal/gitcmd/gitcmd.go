@@ -142,6 +142,18 @@ func OriginOf(ctx context.Context, dir string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+type unattended struct{}
+
+// Unattended is a context for calls nobody asked for just now: git and ssh
+// fail where they would open a window, or ask in the terminal, for a password.
+func Unattended(ctx context.Context) context.Context {
+	return context.WithValue(ctx, unattended{}, true)
+}
+
+// neverAsk: an empty GIT_ASKPASS also covers core.askPass. ssh is made to ask
+// a program that says no, or it would ask the terminal itself.
+var neverAsk = []string{"GIT_ASKPASS=", "SSH_ASKPASS=false", "SSH_ASKPASS_REQUIRE=force", "GCM_INTERACTIVE=never"}
+
 // run pins what every call may do: no credential prompts, and only these
 // transports (never ext::, fd:: or another command-running remote helper).
 // URLs are validated before they get here (store.ValidateSourceURL); this is
@@ -158,6 +170,9 @@ func run(ctx context.Context, dir string, env, args []string) ([]byte, error) {
 	cmd.Stdout = &out
 	cmd.Stderr = &errBuf
 	cmd.Env = append(withoutRepo(os.Environ()), "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=https:ssh:http:file", "LC_ALL=C")
+	if ctx.Value(unattended{}) != nil {
+		cmd.Env = append(cmd.Env, neverAsk...)
+	}
 	cmd.Env = append(cmd.Env, env...)
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(errBuf.String()))

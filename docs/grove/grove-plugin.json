@@ -2,36 +2,59 @@
   "manifest": 1,
   "id": "loadout",
   "name": "loadout",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "panels": [
     {
       "id": "sources",
       "title": "Sources and sync",
       "scope": "machine",
-      "command": ["loadout", "panel", "--json"]
+      "command": [
+        "loadout",
+        "panel",
+        "--json",
+        "--check"
+      ],
+      "background": true
     }
   ],
   "actions": [
     {
       "id": "check",
       "title": "Check for updates",
-      "command": ["loadout", "check"]
+      "command": [
+        "loadout",
+        "check"
+      ]
     },
     {
       "id": "update",
       "title": "Update",
       "style": "primary",
-      "command": ["loadout", "update", "{source}"]
+      "command": [
+        "loadout",
+        "update",
+        "{source}"
+      ]
     },
     {
       "id": "update-all",
       "title": "Update all",
-      "command": ["loadout", "update"]
+      "command": [
+        "loadout",
+        "update"
+      ]
     },
     {
       "id": "pin",
       "title": "Pin to this version",
-      "command": ["loadout", "source", "pin", "{source}", "{revision}"],
+      "command": [
+        "loadout",
+        "source",
+        "pin",
+        "--",
+        "{source}",
+        "{revision}"
+      ],
       "fields": [
         {
           "name": "source",
@@ -52,23 +75,124 @@
     {
       "id": "previous",
       "title": "Go back one",
-      "command": ["loadout", "source", "pin", "{source}", "--previous"]
+      "command": [
+        "loadout",
+        "source",
+        "pin",
+        "--previous",
+        "--",
+        "{source}"
+      ]
     },
     {
       "id": "unpin",
       "title": "Follow updates again",
-      "command": ["loadout", "source", "unpin", "{source}"]
+      "command": [
+        "loadout",
+        "source",
+        "unpin",
+        "{source}"
+      ]
     },
     {
       "id": "sync-plan",
       "title": "Show the plan",
-      "command": ["loadout", "sync", "--dry-run"]
+      "command": [
+        "loadout",
+        "sync",
+        "--dry-run"
+      ]
     },
     {
       "id": "sync",
       "title": "Sync",
       "style": "primary",
-      "command": ["loadout", "sync"]
+      "command": [
+        "loadout",
+        "sync"
+      ]
+    },
+    {
+      "id": "source-add",
+      "title": "Follow this repo",
+      "command": [
+        "loadout",
+        "source",
+        "add",
+        "{name}",
+        "--",
+        "{address}"
+      ],
+      "fields": [
+        {
+          "name": "address",
+          "type": "text",
+          "label": "Repo",
+          "help": "owner/repo on GitHub, or the address of any git repo.",
+          "required": true,
+          "max_length": 1000
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "label": "Name",
+          "flag": "--name",
+          "help": "What to call it here: lowercase letters, digits and dashes. Left empty, the repo's own name.",
+          "max_length": 100
+        }
+      ]
+    },
+    {
+      "id": "share-again",
+      "title": "Show what would be shared",
+      "command": [
+        "loadout",
+        "share",
+        "--",
+        "{address}",
+        "{item}"
+      ],
+      "fields": [
+        {
+          "name": "address",
+          "type": "select",
+          "label": "Repo",
+          "required": true
+        },
+        {
+          "name": "item",
+          "type": "select",
+          "label": "Item",
+          "help": "Left empty: what the repo has of yours is brought up to date."
+        }
+      ]
+    },
+    {
+      "id": "share",
+      "title": "Show what would be shared",
+      "command": [
+        "loadout",
+        "share",
+        "--",
+        "{address}",
+        "{item}"
+      ],
+      "fields": [
+        {
+          "name": "item",
+          "type": "select",
+          "label": "Item",
+          "required": true
+        },
+        {
+          "name": "address",
+          "type": "text",
+          "label": "Repo",
+          "help": "owner/repo on GitHub, or the address of any git repo you may write to.",
+          "required": true,
+          "max_length": 1000
+        }
+      ]
     }
   ]
 }
