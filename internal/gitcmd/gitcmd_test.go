@@ -8,8 +8,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Every call has to go through this package, or it misses what run pins.
@@ -147,4 +149,51 @@ func TestUnattended_SSHHasNobodyToAsk(t *testing.T) {
 	if got := ask(t.Context()); !strings.HasPrefix(got, "made-up-window,made-up-window,") {
 		t.Errorf("a person there keeps theirs: %q", got)
 	}
+}
+
+// A git that is killed at once leaves its lock files, and the next one refuses
+// to work. So it is asked to end first, and killed only if it doesn't.
+func TestIn_AStoppedGitCanTidyUp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a program can't be asked to end there")
+	}
+	for name, script := range map[string]string{
+		"it ends when asked": "touch lock\ntrap 'rm lock; kill $child; exit 1' TERM\nsleep 60 &\nchild=$!\ntouch started\nwait\n",
+		"it doesn't listen":  "trap '' TERM\ntouch started\nexec sleep 60\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, bin := t.TempDir(), t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			ended := make(chan error, 1)
+			go func() {
+				_, err := In(ctx, dir, "fetch")
+				ended <- err
+			}()
+			for !isThere(filepath.Join(dir, "started")) {
+				time.Sleep(5 * time.Millisecond)
+			}
+			stop()
+			select {
+			case err := <-ended:
+				if err == nil {
+					t.Error("ended as if all went well")
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("it goes on")
+			}
+			if isThere(filepath.Join(dir, "lock")) {
+				t.Error("the lock file stays")
+			}
+		})
+	}
+}
+
+func isThere(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }

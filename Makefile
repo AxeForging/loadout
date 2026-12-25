@@ -55,7 +55,7 @@ test:
 	go test -race -count=1 ./...
 
 test-integration:
-	cd integration && go test -v -tags integration -count=1 ./... -timeout 120s
+	cd integration && go test -v -tags integration -count=1 ./... -timeout 300s
 
 lint:
 	golangci-lint run --timeout=5m

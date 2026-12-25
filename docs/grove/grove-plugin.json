@@ -128,7 +128,7 @@
           "name": "address",
           "type": "text",
           "label": "Repo",
-          "help": "owner/repo on GitHub, or the address of any git repo.",
+          "help": "owner/repo on GitHub, or the address of any git repo. Its items go into your store at once; your agents get them with the next sync.",
           "required": true,
           "max_length": 1000
         },
@@ -144,7 +144,7 @@
     },
     {
       "id": "share-again",
-      "title": "Show what would be shared",
+      "title": "Share again… (asks before it sends)",
       "command": [
         "loadout",
         "share",
@@ -169,7 +169,7 @@
     },
     {
       "id": "share",
-      "title": "Show what would be shared",
+      "title": "Share… (asks before it sends)",
       "command": [
         "loadout",
         "share",

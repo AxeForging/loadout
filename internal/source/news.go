@@ -37,6 +37,7 @@ type lookResult struct {
 	URL       string    `yaml:"url"`
 	CheckedAt time.Time `yaml:"checkedAt,omitempty"` // the last one that worked
 	FailedAt  time.Time `yaml:"failedAt,omitempty"`  // since then
+	Slow      bool      `yaml:"slow,omitempty"`      // because the time ran out
 	Commit    string    `yaml:"commit,omitempty"`
 	// Items are yours that the source has in another version, or no longer.
 	Items []seenItem `yaml:"items,omitempty"`
@@ -146,9 +147,10 @@ type Seen struct {
 	// Err says why the entry can't be used; its address may hold anything then.
 	Err error
 	// CheckedAt is the last check that worked, zero before any; Failed: one
-	// since then didn't.
+	// since then didn't; Slow: because the time for it ran out.
 	CheckedAt time.Time
 	Failed    bool
+	Slow      bool
 	Items     int    // in the store
 	Updates   int    // of them with an update ready
 	New       int    // items you could take
@@ -173,7 +175,7 @@ func (m *Manager) Seen(now time.Time) ([]Seen, error) {
 			if seen.Held && !ref.Held {
 				seen.CheckedAt = time.Time{} // it says nothing about the newest
 			}
-			s.CheckedAt, s.Failed = seen.CheckedAt, !seen.FailedAt.IsZero()
+			s.CheckedAt, s.Failed, s.Slow = seen.CheckedAt, !seen.FailedAt.IsZero(), seen.Slow
 			if !seen.CheckedAt.IsZero() {
 				s.Updates, s.New = m.stillNews(ref, seen)
 			}
@@ -258,10 +260,11 @@ func (m *Manager) remember(p *UpdatePlan, newer string) {
 	m.writeNews(p.Ref, seen)
 }
 
-// rememberFailure keeps what was known and notes that it couldn't be renewed.
-func (m *Manager) rememberFailure(ref domain.SourceRef) {
+// rememberFailure keeps what was known and notes that it couldn't be renewed,
+// slow when the time ran out.
+func (m *Manager) rememberFailure(ref domain.SourceRef, slow bool) {
 	seen := m.recall(ref)
-	seen.FailedAt = time.Now()
+	seen.FailedAt, seen.Slow = time.Now(), slow
 	m.writeNews(ref, seen)
 }
 

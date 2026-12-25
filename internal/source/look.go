@@ -37,7 +37,7 @@ func (m *Manager) checkItems(ctx context.Context, ref domain.SourceRef) CheckRes
 		res.ItemsErr = explainCheck(ctx, m.look(ctx, ref, &res))
 	}
 	if (res.Err != nil || res.ItemsErr != nil) && !errors.Is(ctx.Err(), context.Canceled) {
-		m.rememberFailure(ref)
+		m.rememberFailure(ref, errors.Is(ctx.Err(), context.DeadlineExceeded))
 	}
 	res.Err = explainCheck(ctx, res.Err)
 	return res
@@ -136,6 +136,10 @@ func (m *Manager) look(ctx context.Context, ref domain.SourceRef, res *CheckResu
 // cloneHolding makes sure the cached clone at dir has commit, fetching only
 // when it doesn't, and returns that commit. It never moves what is checked
 // out there: an update someone is reviewing reads its files from it.
+//
+// A fetch that was cut off can leave a commit without its files. Git moves a
+// branch or tag only when everything arrived, so only what one of them holds
+// is known to be whole.
 func cloneHolding(ctx context.Context, ref domain.SourceRef, dir, commit string) (string, error) {
 	if !store.IsCommitHash(commit) {
 		return "", fmt.Errorf("source %q: %q is not a commit", ref.Name, commit)
@@ -147,7 +151,9 @@ func cloneHolding(ctx context.Context, ref domain.SourceRef, dir, commit string)
 		}
 	}
 	if hash, ok := revParseCommit(ctx, dir, commit); ok {
-		return hash, nil
+		if on, err := git(ctx, dir, "for-each-ref", "--count=1", "--contains="+hash); err == nil && on != "" {
+			return hash, nil
+		}
 	}
 	args := []string{"fetch", "--quiet", "--prune", "--tags", "--force"}
 	if shallow, err := git(ctx, dir, "rev-parse", "--is-shallow-repository"); err == nil && shallow == "true" {
@@ -158,6 +164,7 @@ func cloneHolding(ctx context.Context, ref domain.SourceRef, dir, commit string)
 	if _, err := git(ctx, dir, args...); err != nil {
 		return "", Explain(ctx, err, ref.URL)
 	}
+	// On no branch any more: a pin can outlive the one it was on.
 	if hash, ok := revParseCommit(ctx, dir, commit); ok {
 		return hash, nil
 	}

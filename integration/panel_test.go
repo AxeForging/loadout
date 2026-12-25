@@ -271,10 +271,18 @@ func TestPanel_EveryButtonOfTheManifestWorksAndAsks(t *testing.T) {
 	if got := strings.Join(m.Panels[0].Command, " "); got != "loadout panel --json --check" {
 		t.Errorf("the panel's command is %q", got)
 	}
+	titles := map[string]string{}
 	runs := map[string]func(stdin string, values map[string]string) string{}
 	for _, a := range m.Actions {
 		if utf8.RuneCountInString(a.Title) > 40 {
 			t.Errorf("%s: the title is too long", a.ID)
+		}
+		if other := titles[a.Title]; other != "" {
+			t.Errorf("%s and %s have the same title", a.ID, other)
+		}
+		titles[a.Title] = a.ID
+		if strings.HasPrefix(a.ID, "share") && !strings.Contains(a.Title, "asks before it sends") {
+			t.Errorf("%s: %q sounds as if it sends at once", a.ID, a.Title)
 		}
 		for _, arg := range a.Command {
 			if arg == "-y" || strings.HasPrefix(arg, "--yes") || strings.HasPrefix(arg, "--force") || strings.HasPrefix(arg, "--push") || strings.HasPrefix(arg, "--not-secret") || strings.HasPrefix(arg, "--allow") {

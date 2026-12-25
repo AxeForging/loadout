@@ -265,7 +265,10 @@ func sourceRow(s source.Seen) block {
 		about = append(about, counted(s.New, "new item"))
 	}
 	waits := s.Updates+s.New > 0
-	if s.Failed && waits {
+	switch {
+	case s.Failed && s.Slow:
+		about = append(about, "takes too long to look at here: run loadout check")
+	case s.Failed && waits:
 		about = append(about, "could not be reached since")
 	}
 	row["detail"] = plain(strings.Join(about, " · "))
@@ -284,6 +287,8 @@ func sourceRow(s source.Seen) block {
 	row["actions"] = actions
 
 	switch {
+	case s.Failed && s.Slow && !waits:
+		row["badge"] = badge("takes too long", "warn")
 	case s.Failed && !waits: // else the last known state is worth more
 		row["badge"] = badge("could not be reached", "error")
 	case ref.Held:

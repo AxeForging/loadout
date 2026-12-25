@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/AxeForging/loadout/internal/tempdir"
@@ -165,7 +166,13 @@ var neverAsk = []string{"GIT_ASKPASS=", "SSH_ASKPASS=false", "SSH_ASKPASS_REQUIR
 func run(ctx context.Context, dir string, env, args []string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", append(settings[:len(settings):len(settings)], args...)...)
 	cmd.Dir = dir
-	cmd.WaitDelay = 2 * time.Second // a helper left behind by a stopped git can't hold us
+	cmd.Cancel = func() error { // asked first, so that it removes its lock files
+		if cmd.Process.Signal(syscall.SIGTERM) == nil {
+			return nil
+		}
+		return cmd.Process.Kill() // Windows can't ask
+	}
+	cmd.WaitDelay = 2 * time.Second // then it is killed; a helper it leaves behind can't hold us either
 	var out, errBuf bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errBuf
