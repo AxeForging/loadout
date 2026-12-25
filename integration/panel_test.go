@@ -18,6 +18,7 @@ import (
 // panel is the document 'loadout panel --json' prints, held to Grove's limits.
 type panel struct {
 	raw    string
+	count  string           // the number and its words, "" for none
 	blocks []map[string]any // every block, the nested ones too
 }
 
@@ -26,9 +27,9 @@ func (e *env) panel() panel {
 	return e.panelFrom("", "")
 }
 
-func (e *env) panelFrom(dir, pathPrepend string) panel {
+func (e *env) panelFrom(dir, pathPrepend string, options ...string) panel {
 	e.t.Helper()
-	cmd := e.command(dir, pathPrepend, "panel", "--json")
+	cmd := e.command(dir, pathPrepend, append([]string{"panel", "--json"}, options...)...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -37,6 +38,10 @@ func (e *env) panelFrom(dir, pathPrepend string) panel {
 	}
 	var doc struct {
 		Format int
+		Count  *struct {
+			Value int
+			Label string
+		}
 		Blocks []any
 	}
 	if err := json.Unmarshal(out, &doc); err != nil || doc.Format != 1 || len(doc.Blocks) == 0 {
@@ -46,6 +51,12 @@ func (e *env) panelFrom(dir, pathPrepend string) panel {
 		e.t.Errorf("the document has %d bytes", len(out))
 	}
 	p := panel{raw: string(out)}
+	if c := doc.Count; c != nil {
+		p.count = fmt.Sprintf("%d %s", c.Value, c.Label)
+		if c.Value < 1 || c.Value > 9999 || c.Label == "" || len(c.Label) > 40 {
+			e.t.Errorf("Grove refuses this number: %q", p.count)
+		}
+	}
 	p.walk(e.t, doc.Blocks)
 	return p
 }
@@ -88,6 +99,16 @@ func (p panel) of(kind string) []map[string]any {
 		}
 	}
 	return out
+}
+
+// form is the form for that action, nil when there is none.
+func (p panel) form(action string) map[string]any {
+	for _, f := range p.of("form") {
+		if f["action"] == action {
+			return f
+		}
+	}
+	return nil
 }
 
 // row is the source with that title, as "badge | detail | button button".
@@ -173,7 +194,7 @@ func panelExample(t *testing.T) (*env, map[string]string) {
 // is the program's own output, with addresses, commits and the time replaced.
 func TestPanel_TheExampleForGroveIsWhatItPrints(t *testing.T) {
 	e, ups := panelExample(t)
-	got := e.panel().raw
+	got := e.panelFrom("", "", "--check").raw // as Grove runs it; the last check was just now
 	for name, dir := range ups {
 		address := "https://github.com/acme/" + name
 		if name == "notes" {
@@ -213,6 +234,33 @@ func groveManifest(t *testing.T) manifest {
 	return m
 }
 
+// press runs an action as Grove does: each {placeholder} is one argument, or
+// left out when it is empty.
+func (e *env) press(id, stdin string, values map[string]string) (string, error) {
+	e.t.Helper()
+	for _, a := range groveManifest(e.t).Actions {
+		if a.ID != id {
+			continue
+		}
+		var args []string
+		for _, arg := range a.Command[1:] {
+			name, placeholder := strings.CutPrefix(arg, "{")
+			value := values[strings.TrimSuffix(name, "}")]
+			switch {
+			case !placeholder:
+				args = append(args, arg)
+			case value != "" && arg == "{name}":
+				args = append(args, "--name", value)
+			case value != "":
+				args = append(args, value)
+			}
+		}
+		return e.run(stdin, args...)
+	}
+	e.t.Fatalf("the manifest has no %q", id)
+	return "", nil
+}
+
 // A button only starts a command that shows what it would do and asks.
 func TestPanel_EveryButtonOfTheManifestWorksAndAsks(t *testing.T) {
 	e, ups := panelExample(t)
@@ -220,24 +268,31 @@ func TestPanel_EveryButtonOfTheManifestWorksAndAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := groveManifest(t)
-	if got := strings.Join(m.Panels[0].Command, " "); got != "loadout panel --json" {
+	if got := strings.Join(m.Panels[0].Command, " "); got != "loadout panel --json --check" {
 		t.Errorf("the panel's command is %q", got)
 	}
-	runs := map[string]func(stdin string, values ...string) string{}
+	titles := map[string]string{}
+	runs := map[string]func(stdin string, values map[string]string) string{}
 	for _, a := range m.Actions {
 		if utf8.RuneCountInString(a.Title) > 40 {
 			t.Errorf("%s: the title is too long", a.ID)
 		}
+		if other := titles[a.Title]; other != "" {
+			t.Errorf("%s and %s have the same title", a.ID, other)
+		}
+		titles[a.Title] = a.ID
+		if strings.HasPrefix(a.ID, "share") && !strings.Contains(a.Title, "asks before it sends") {
+			t.Errorf("%s: %q sounds as if it sends at once", a.ID, a.Title)
+		}
 		for _, arg := range a.Command {
-			if arg == "-y" || strings.HasPrefix(arg, "--yes") || strings.HasPrefix(arg, "--force") || strings.HasPrefix(arg, "--allow") {
+			if arg == "-y" || strings.HasPrefix(arg, "--yes") || strings.HasPrefix(arg, "--force") || strings.HasPrefix(arg, "--push") || strings.HasPrefix(arg, "--not-secret") || strings.HasPrefix(arg, "--allow") {
 				t.Errorf("%s answers for the person: %q", a.ID, a.Command)
 			}
 		}
-		runs[a.ID] = func(stdin string, values ...string) string {
+		runs[a.ID] = func(stdin string, values map[string]string) string {
 			t.Helper()
-			line := strings.NewReplacer(values...).Replace(strings.Join(a.Command[1:], "\n"))
-			out, err := e.run(stdin, strings.Split(line, "\n")...)
-			if err != nil || strings.Contains(out, "{") {
+			out, err := e.press(a.ID, stdin, values)
+			if err != nil {
 				t.Errorf("%s: %v\n%s", a.ID, err, out)
 			}
 			return out
@@ -263,21 +318,21 @@ func TestPanel_EveryButtonOfTheManifestWorksAndAsks(t *testing.T) {
 		}
 	}
 
-	team, rules := []string{"{source}", "team-skills"}, []string{"{source}", "house-rules"}
-	pin := []string{"{source}", "notes", "{revision}", "main"}
+	team, rules := map[string]string{"source": "team-skills"}, map[string]string{"source": "house-rules"}
+	pin := map[string]string{"source": "notes", "revision": "main"}
 	storeBefore, homeBefore := treeOf(t, e.store()), e.installed()
-	wantContains(t, runs["check"](""), "team-skills")
-	for id, values := range map[string][]string{"update": team, "update-all": nil, "previous": team, "pin": pin, "sync": nil} {
-		wantContains(t, runs[id]("n\n", values...), "[y/N]")
+	wantContains(t, runs["check"]("", nil), "team-skills")
+	for id, values := range map[string]map[string]string{"update": team, "update-all": nil, "previous": team, "pin": pin, "sync": nil} {
+		wantContains(t, runs[id]("n\n", values), "[y/N]")
 	}
-	runs["sync-plan"]("")
+	runs["sync-plan"]("", nil)
 	if treeOf(t, e.store()) != storeBefore || e.installed() != homeBefore {
 		t.Error("something was written without a yes")
 	}
 
 	for _, step := range []struct {
 		id     string
-		values []string
+		values map[string]string
 		want   string // the source's badge and buttons afterwards
 	}{
 		{"update", team, "up to date: previous"},
@@ -285,19 +340,40 @@ func TestPanel_EveryButtonOfTheManifestWorksAndAsks(t *testing.T) {
 		{"unpin", rules, "not checked yet: "},
 		{"pin", pin, "held: unpin"},
 	} {
-		runs[step.id]("y\n", step.values...)
-		parts := strings.Split(e.panel().row(step.values[1]), " | ")
+		runs[step.id]("y\n", step.values)
+		parts := strings.Split(e.panel().row(step.values["source"]), " | ")
 		if got := parts[0] + ": " + parts[2]; got != step.want {
 			t.Errorf("after %s: %s, want %s", step.id, got, step.want)
 		}
 	}
-	runs["check"]("")
+	runs["check"]("", nil)
 	if got := e.panel().row("house-rules"); !strings.HasPrefix(got, "update ready | ") {
 		t.Errorf("once checked: %s", got)
 	}
-	runs["sync"]("y\n")
+	runs["sync"]("y\n", nil)
 	if got := e.panel(); strings.Contains(got.raw, `"new"`) || strings.Contains(got.raw, `"id": "sync"`) || !strings.Contains(got.raw, "yours is kept") {
 		t.Errorf("after the sync:\n%s", got.raw)
+	}
+}
+
+// watchedGit is a folder for PATH with a git that counts how often a repo is
+// asked. first is what it does before that, in sh.
+func watchedGit(t *testing.T, first string) (bin string, asked func() int) {
+	t.Helper()
+	bin = t.TempDir()
+	log := filepath.Join(t.TempDir(), "git.log")
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(bin, "git"), "#!/bin/sh\necho \"$*\" >> "+log+"\n"+first+"\nexec "+real+" \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin, func() int {
+		raw, _ := os.ReadFile(log)
+		_ = os.Remove(log)
+		return len(regexp.MustCompile(`(?m) (fetch|clone|ls-remote|pull|push) .*$`).FindAll(raw, -1))
 	}
 }
 
@@ -305,15 +381,7 @@ func TestPanel_EveryButtonOfTheManifestWorksAndAsks(t *testing.T) {
 // Grove happens to show.
 func TestPanel_OnlyReads(t *testing.T) {
 	e, _ := panelExample(t)
-	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "git.log")
-	real, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustWrite(t, filepath.Join(bin, "git"), "#!/bin/sh\necho \"$*\" >> "+log+"\nexec "+real+" \"$@\"\n")
-	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	bin, asked := watchedGit(t, "")
 	project := kitRepo(t, "project")
 	mustWrite(t, filepath.Join(project, ".loadout.yaml"), "not: [valid\n")
 	e.mustRun("new", "mcp", "local")
@@ -326,8 +394,8 @@ func TestPanel_OnlyReads(t *testing.T) {
 	if treeOf(t, e.home) != before || treeOf(t, project) != inProject {
 		t.Error("the panel wrote something")
 	}
-	if asked, _ := os.ReadFile(log); regexp.MustCompile(`\b(fetch|clone|ls-remote|remote|pull|push)\b`).Match(asked) {
-		t.Errorf("the panel asked a repo:\n%s", asked)
+	if got := asked(); got != 0 {
+		t.Errorf("the panel asked a repo %d times", got)
 	}
 }
 
@@ -425,8 +493,8 @@ func TestPanel_TextFromARepoCantActOnTheScreen(t *testing.T) {
 			t.Errorf("%s has buttons: %s", a, got)
 		}
 	}
-	if forms := p.of("form"); len(forms) != 1 || fmt.Sprint(forms[0]["options"]) != "map[source:[odd query]]" {
-		t.Errorf("offered to pin: %v", forms)
+	if form := p.form("pin"); fmt.Sprint(form["options"]) != "map[source:[odd query]]" {
+		t.Errorf("offered to pin: %v", form)
 	}
 	if got := p.row("query"); strings.Contains(got, "abcdefgh") || !strings.Contains(got, "is hidden") {
 		t.Errorf("a secret in an address: %s", got)

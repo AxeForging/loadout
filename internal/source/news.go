@@ -1,6 +1,7 @@
 package source
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/AxeForging/loadout/internal/domain"
+	"github.com/AxeForging/loadout/internal/gitcmd"
 	"github.com/AxeForging/loadout/internal/store"
 	"github.com/goccy/go-yaml"
 )
@@ -23,8 +25,8 @@ import (
 // what you took, refused or removed meanwhile is not news any more.
 
 const (
-	// checkEvery is how long the web UI leaves a source alone, and retryAfter
-	// how long after a try that failed.
+	// checkEvery is how long a check by itself (web UI, panel) leaves a source
+	// alone, and retryAfter how long after a try that failed.
 	checkEvery = 24 * time.Hour
 	retryAfter = time.Hour
 )
@@ -35,6 +37,7 @@ type lookResult struct {
 	URL       string    `yaml:"url"`
 	CheckedAt time.Time `yaml:"checkedAt,omitempty"` // the last one that worked
 	FailedAt  time.Time `yaml:"failedAt,omitempty"`  // since then
+	Slow      bool      `yaml:"slow,omitempty"`      // because the time ran out
 	Commit    string    `yaml:"commit,omitempty"`
 	// Items are yours that the source has in another version, or no longer.
 	Items []seenItem `yaml:"items,omitempty"`
@@ -83,9 +86,7 @@ func (m *Manager) News(now time.Time) News {
 	n.Sources = len(refs)
 	for i, ref := range refs {
 		seen := fresh.recallAt(ref, now)
-		if now.Sub(seen.CheckedAt) >= checkEvery && (now.Sub(seen.FailedAt) >= retryAfter || seen.FailedAt.After(now)) {
-			n.Due = true
-		}
+		n.Due = n.Due || seen.due(now)
 		tried := seen.CheckedAt
 		if seen.FailedAt.After(tried) && !seen.FailedAt.After(now) {
 			tried = seen.FailedAt
@@ -109,15 +110,47 @@ func (m *Manager) News(now time.Time) News {
 	return n
 }
 
+// due reports whether it is time to check the source by itself again.
+func (seen lookResult) due(now time.Time) bool {
+	return now.Sub(seen.CheckedAt) >= checkEvery && (now.Sub(seen.FailedAt) >= retryAfter || seen.FailedAt.After(now))
+}
+
+// CheckDue checks, by itself, the sources that weren't checked for a day,
+// unless the person switched that off. It takes at most that long and asks
+// nobody for a password; what it doesn't get to is still due the next time.
+// Like CheckItems it changes nothing in the store. What it finds, or that a
+// source can't be reached, is remembered for Seen and News.
+func (m *Manager) CheckDue(ctx context.Context, now time.Time, most time.Duration) error {
+	if !m.ChecksByItself() {
+		return nil
+	}
+	refs, err := m.Lock()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(gitcmd.Unattended(ctx), most)
+	defer cancel()
+	for _, ref := range refs {
+		if ctx.Err() != nil {
+			break
+		}
+		if store.ValidateSourceRef(ref) == nil && m.recallAt(ref, now).due(now) {
+			m.checkItems(ctx, ref)
+		}
+	}
+	return nil
+}
+
 // Seen is what is known about one source without asking the network.
 type Seen struct {
 	Ref domain.SourceRef
 	// Err says why the entry can't be used; its address may hold anything then.
 	Err error
 	// CheckedAt is the last check that worked, zero before any; Failed: one
-	// since then didn't.
+	// since then didn't; Slow: because the time for it ran out.
 	CheckedAt time.Time
 	Failed    bool
+	Slow      bool
 	Items     int    // in the store
 	Updates   int    // of them with an update ready
 	New       int    // items you could take
@@ -142,7 +175,7 @@ func (m *Manager) Seen(now time.Time) ([]Seen, error) {
 			if seen.Held && !ref.Held {
 				seen.CheckedAt = time.Time{} // it says nothing about the newest
 			}
-			s.CheckedAt, s.Failed = seen.CheckedAt, !seen.FailedAt.IsZero()
+			s.CheckedAt, s.Failed, s.Slow = seen.CheckedAt, !seen.FailedAt.IsZero(), seen.Slow
 			if !seen.CheckedAt.IsZero() {
 				s.Updates, s.New = m.stillNews(ref, seen)
 			}
@@ -227,10 +260,11 @@ func (m *Manager) remember(p *UpdatePlan, newer string) {
 	m.writeNews(p.Ref, seen)
 }
 
-// rememberFailure keeps what was known and notes that it couldn't be renewed.
-func (m *Manager) rememberFailure(ref domain.SourceRef) {
+// rememberFailure keeps what was known and notes that it couldn't be renewed,
+// slow when the time ran out.
+func (m *Manager) rememberFailure(ref domain.SourceRef, slow bool) {
 	seen := m.recall(ref)
-	seen.FailedAt = time.Now()
+	seen.FailedAt, seen.Slow = time.Now(), slow
 	m.writeNews(ref, seen)
 }
 
@@ -309,11 +343,11 @@ func (m *Manager) newsFile(source string) string {
 
 func digest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 
-// The switch for the check the web UI makes by itself is a file of its own:
+// The switch for the check that the web UI and the panel make by themselves is a file of its own:
 // its presence means off, so nothing damaged can turn it on again.
 func (m *Manager) switchFile() string { return filepath.Join(m.NewsDir, "off") }
 
-// ChecksByItself reports whether the web UI may check without being asked.
+// ChecksByItself reports whether the web UI and the panel may check without being asked.
 func (m *Manager) ChecksByItself() bool {
 	if m.NewsDir == "" {
 		return false
@@ -333,5 +367,5 @@ func (m *Manager) SetChecksByItself(on bool) error {
 	if err := os.MkdirAll(m.NewsDir, 0o755); err != nil {
 		return err
 	}
-	return store.WriteFileAtomic(m.switchFile(), []byte("The web UI doesn't check your sources by itself.\n"), 0o644)
+	return store.WriteFileAtomic(m.switchFile(), []byte("loadout doesn't check your sources by itself: not in the web UI, not in a panel.\n"), 0o644)
 }

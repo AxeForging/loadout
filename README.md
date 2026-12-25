@@ -77,7 +77,7 @@ loadout sync                     # install into detected agents (asks first)
 | `loadout source undo <source> <item>` | Go back one version for one item (shows the difference, asks) and keep it there until the repo changes it again |
 | `loadout source keep-back <source> <item>...` | Say no to the version the repo has now; nothing you have changes |
 | `loadout source versions\|pin\|unpin <name>` | List a source's tags and recent commits; move it to a tag, commit or branch (forwards or back, `--previous` for the pin before the last update) through the update plan, and hold it there; `unpin` lets `update` follow it again — see [Versions, pin and go back](#versions-pin-and-go-back) |
-| `loadout panel --json` | The state of your sources and of a sync, for a panel in Grove; reads only, see [In Grove](#in-grove) |
+| `loadout panel --json` | The state of your sources and of a sync, for a panel in Grove; `--check` asks the repos at most once a day, see [In Grove](#in-grove) |
 | `loadout check` (also `source check`) | Check the repos you follow: how each item you have compares, and what each holds that you don't have, by kind and name. Downloads new commits into loadout's own copy and changes nothing in your store; no hooks, filters, submodules or LFS of the repo or your git config run (`--json`) |
 | `loadout update [source [item...]]` | Fetch updates (with items, only those) and classify every skill three-way (upstream-changed / locally-edited / conflict), apply after confirmation — your local edits are never discarded unless you pass `--force-discard` (`--yes` alone never does); skips held sources; `--dry-run` prints the plan and writes nothing (`--dry-run --json`) |
 | `loadout share <url> [item...]` | Put items of your store into a git repo others follow: shows every line that would go out, commits on this machine, and asks again before it sends (`--all`, `--remove <item>`, `--dry-run`, `--yes`, `--push`, `--json`) |
@@ -647,7 +647,7 @@ loadout remembers what the last check of your sources found, on this machine onl
 
 - **In a terminal**, `loadout status` and `loadout sync` end with one line, like `2 updates from your sources (checked 3 h ago): loadout update`. After a week it only says how long ago the last check was. They don't ask the network for it unless you switch that on (below), and `--json` and piped output don't have the line.
 - **In the web UI**, *Sources* in the menu shows how many updates wait, or a quiet "new" when there are only new items.
-- **Opening the web UI can check your sources**: at most once a day in the background, and when you open the Sources page. It contacts only the repos you follow and takes nothing. The switch for it is on the Sources page; it holds for this machine.
+- **Opening the web UI can check your sources**: at most once a day in the background, and when you open the Sources page. It contacts only the repos you follow and takes nothing. The switch for it is on the Sources page; it holds for this machine, and for [the panel in Grove](#in-grove) too.
 
 To have `status` and `sync` check by themselves, switch it on in `~/.config/loadout/config.yaml` (off by default):
 
@@ -661,10 +661,16 @@ That check may take 5 seconds, takes nothing, and says nothing when you are offl
 
 ### In Grove
 
-Grove can show loadout in a panel: the repos you follow, whether an update is ready, and what a sync would do. The plugin file for it is [`docs/grove/grove-plugin.json`](docs/grove/grove-plugin.json), an example of what the panel gets is [`docs/grove/panel.json`](docs/grove/panel.json).
+Grove can show loadout in a panel: the repos you follow, whether an update is ready, what a sync would do, and forms to follow a repo and to share. How many updates wait stands beside the panel's name in Grove, also before you open it. The plugin file for it is [`docs/grove/grove-plugin.json`](docs/grove/grove-plugin.json), an example of what the panel gets is [`docs/grove/panel.json`](docs/grove/panel.json).
 
-- `loadout panel --json` only reads what is on this machine. It asks no repo, writes nothing, and ends with exit code 0 also when something is wrong: the panel then says what, and which command tells more.
-- A button starts a normal loadout command in a terminal. What writes shows its plan and asks there, as always; no button answers for you.
+- **It asks your repos once a day.** The plugin file runs `loadout panel --json --check`, which asks the repos you follow what is new: at most once a day, together with the check of the web UI, and after a failed try not again for an hour. It takes about 5 seconds at most, and changes nothing in your store or your agents. When you are offline, the last known state shows.
+- **When a repo says "takes too long to look at here"**, 5 seconds were not enough, often because the repo is large. Run `loadout check` once (the button *Check for updates*): it takes more time for it, and afterwards only what is new has to be downloaded.
+- **It never asks for a password.** Git and ssh are told to fail instead. Other programs they use can still open a window of their own: a locked keyring, an SSH agent that asks each time, or a security key. A repo that only your SSH agent opens can't be reached this way: *Check for updates* does it in a terminal.
+- **To switch that off:** `loadout serve`, *Sources*, *Check for updates by itself*. It is one switch for the web UI and the panel, on this machine.
+- **Follow a repo:** its address, and a name if you like. This runs `loadout source add` in a terminal, which takes its items into your store at once. Your agents get them with the next sync, which asks.
+- **Share:** pick an item and a repo, or one you shared with before. This runs `loadout share`, which shows everything that would go out and asks before it commits and again before it sends.
+- Without `--check`, `loadout panel --json` only reads what is on this machine. It asks no repo, writes nothing, and ends with exit code 0 also when something is wrong: the panel then says what, and which command tells more.
+- A button starts a normal loadout command in a terminal. What changes your agents or a repo shows its plan and asks there, as always; no button answers for you. The plugin file needs a Grove that knows the number beside a panel's name; Grove 0.2.7 and older have no plugins.
 
 ## The wizard — conventions in, artifacts out
 

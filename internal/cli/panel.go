@@ -12,7 +12,9 @@ import (
 
 	"github.com/AxeForging/loadout/internal/domain"
 	"github.com/AxeForging/loadout/internal/engine"
+	"github.com/AxeForging/loadout/internal/review"
 	"github.com/AxeForging/loadout/internal/safetext"
+	"github.com/AxeForging/loadout/internal/share"
 	"github.com/AxeForging/loadout/internal/source"
 	"github.com/AxeForging/loadout/internal/store"
 	"github.com/urfave/cli/v3"
@@ -25,15 +27,21 @@ const (
 	panelRows  = 200
 	panelText  = 500 // characters
 	panelBytes = 256 * 1024
+	panelValue = 1024 // bytes of a value that goes into a command
+	panelCount = 9999
 )
 
 func panelCmd() *cli.Command {
 	return &cli.Command{
 		Name:  "panel",
 		Usage: "Print the state of your sources and of a sync for a panel in Grove (--json)",
-		Description: "Reads what is on this machine: it asks no repo and changes nothing. What is wrong\n" +
-			"is said in the document, so --json always ends with exit code 0.",
-		Flags: []cli.Flag{jsonFlag()},
+		Description: "Reads what is on this machine: it asks no repo and changes nothing. With --check it first asks the\n" +
+			"repos you follow what is new, at most once a day and for a few seconds; it still takes nothing. What is\n" +
+			"wrong is said in the document, so --json always ends with exit code 0.",
+		Flags: []cli.Flag{
+			jsonFlag(),
+			&cli.BoolFlag{Name: "check", Usage: "Ask the repos what is new, at most once a day (off when the web UI's Sources page has that switched off)"},
+		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if !cmd.Bool("json") {
 				return cli.Exit("'loadout panel --json' is for Grove, which draws it as a panel. To look yourself: loadout status, loadout check or loadout serve", 2)
@@ -41,6 +49,9 @@ func panelCmd() *cli.Command {
 			view := lookForPanel(ctx, cmd, time.Now())
 			for rows := panelRows; ; rows /= 2 {
 				doc := block{"format": 1, "blocks": view.blocks(rows)}
+				if n := view.waiting(); n != nil {
+					doc["count"] = n
+				}
 				var out bytes.Buffer
 				if err := writeJSONTo(&out, doc); err != nil {
 					return err
@@ -64,6 +75,10 @@ type panelView struct {
 
 	sources    []source.Seen
 	sourcesErr error
+	asks       asking
+
+	own, others []domain.Artifact // what can be shared: yours, and from repos
+	shared      []string          // addresses shared with before
 
 	store   string
 	agents  []string
@@ -87,7 +102,17 @@ func lookForPanel(ctx context.Context, cmd *cli.Command, now time.Time) panelVie
 		return v
 	}
 	eng.ProjectRoot = "" // the folder Grove stands in says nothing
-	v.sources, v.sourcesErr = mgr.Seen(now)
+	if cmd.Bool("check") {
+		v.asks = asksNever
+		if mgr.ChecksByItself() {
+			v.asks = asksDaily
+			_ = mgr.CheckDue(ctx, now, checkOnRunTimeout) // Seen says what is wrong
+			v.now = time.Now()
+		}
+	}
+	v.sources, v.sourcesErr = mgr.Seen(v.now)
+	v.own, v.others = shareable(mgr.Store.Manifest.Artifacts)
+	v.shared = sharedBefore(ctx, share.For(mgr))
 	// What needs doing comes first, so it is never what is cut off.
 	slices.SortStableFunc(v.sources, func(a, b source.Seen) int {
 		return btoi(b.Updates+b.New > 0) - btoi(a.Updates+a.New > 0)
@@ -116,7 +141,40 @@ func (v panelView) blocks(rows int) []block {
 	return []block{{"type": "tabs", "tabs": []block{
 		{"title": "Sources", "blocks": v.sourcesTab(rows)},
 		{"title": "Sync", "blocks": v.syncTab(rows)},
+		{"title": "Share", "blocks": v.shareTab(rows)},
 	}}}
+}
+
+// asking says whether the panel asks the repos, for the line that says so.
+type asking int
+
+const (
+	asksOnlyYou asking = iota // without --check
+	asksDaily
+	asksNever // --check, and switched off
+)
+
+var asksWords = map[asking]string{
+	asksOnlyYou: "This panel shows what loadout wrote down then; it doesn't ask the repos itself.",
+	asksDaily:   "This panel asks the repos at most once a day, and takes nothing by itself. To switch that off: loadout serve, on the Sources page.",
+	asksNever:   "Checking by itself is switched off (loadout serve, on the Sources page).",
+}
+
+// waiting is the number Grove shows beside the panel's name: the updates that
+// the sources have for items of yours. nil when there are none.
+func (v panelView) waiting() block {
+	n := 0
+	for _, s := range v.sources {
+		n += s.Updates
+	}
+	if n == 0 {
+		return nil
+	}
+	label := "updates ready"
+	if n == 1 {
+		label = "update ready"
+	}
+	return block{"value": min(n, panelCount), "label": label}
 }
 
 // ---- sources ----
@@ -126,7 +184,10 @@ func (v panelView) sourcesTab(rows int) []block {
 		return []block{trouble("loadout can't read the list of repos you follow", v.sourcesErr, "loadout check")}
 	}
 	if len(v.sources) == 0 {
-		return []block{{"type": "empty", "title": "You follow no repo yet", "text": "Follow your team's, or a public one, in a terminal: loadout source add <address>"}}
+		return []block{
+			{"type": "empty", "title": "You follow no repo yet", "text": "Follow your team's, or a public one: give its address here. loadout takes its items into your store; a sync, which asks first, installs them."},
+			{"type": "form", "action": "source-add"},
+		}
 	}
 	var checked time.Time
 	ready := false
@@ -149,7 +210,7 @@ func (v panelView) sourcesTab(rows int) []block {
 		return block{"title": fmt.Sprintf("and %d more", n), "detail": "All of them: loadout source list", "actions": []block{}}
 	})
 	out := []block{
-		withActions(notice("info", "", last+" This panel shows what loadout wrote down then; it doesn't ask the repos itself."), block{"id": "check"}),
+		withActions(notice("info", "", last+" "+asksWords[v.asks]), block{"id": "check"}),
 		{"type": "list", "title": "Repos you follow", "rows": list},
 	}
 	if ready {
@@ -162,7 +223,10 @@ func (v panelView) sourcesTab(rows int) []block {
 			"blocks": []block{{"type": "form", "action": "pin", "options": block{"source": names}, "defaults": block{"source": names[0]}}},
 		})
 	}
-	return out
+	return append(out, block{
+		"type": "section", "title": "Follow another repo", "folded": true,
+		"blocks": []block{{"type": "form", "action": "source-add"}},
+	})
 }
 
 func sourceRow(s source.Seen) block {
@@ -200,11 +264,18 @@ func sourceRow(s source.Seen) block {
 	if s.New > 0 {
 		about = append(about, counted(s.New, "new item"))
 	}
+	waits := s.Updates+s.New > 0
+	switch {
+	case s.Failed && s.Slow:
+		about = append(about, "takes too long to look at here: run loadout check")
+	case s.Failed && waits:
+		about = append(about, "could not be reached since")
+	}
 	row["detail"] = plain(strings.Join(about, " · "))
 
 	actions := []block{}
 	do := func(id string) { actions = append(actions, block{"id": id, "values": block{"source": ref.Name}}) }
-	if s.Updates+s.New > 0 {
+	if waits {
 		do("update")
 	}
 	if ref.Held {
@@ -216,7 +287,9 @@ func sourceRow(s source.Seen) block {
 	row["actions"] = actions
 
 	switch {
-	case s.Failed:
+	case s.Failed && s.Slow && !waits:
+		row["badge"] = badge("takes too long", "warn")
+	case s.Failed && !waits: // else the last known state is worth more
 		row["badge"] = badge("could not be reached", "error")
 	case ref.Held:
 		row["badge"] = badge("held", "info")
@@ -230,6 +303,65 @@ func sourceRow(s source.Seen) block {
 		row["badge"] = badge("up to date", "ok")
 	}
 	return row
+}
+
+// ---- share ----
+
+// shareTab only fills in 'loadout share', which shows everything that would go
+// out and asks before it commits, and again before it sends.
+func (v panelView) shareTab(rows int) []block {
+	items := []block{}
+	add := func(arts []domain.Artifact, note string) {
+		for _, a := range arts {
+			items = append(items, block{"value": string(a.Kind) + "/" + a.ID, "label": plain(source.KindWord(a.Kind) + " " + a.ID + note)})
+		}
+	}
+	add(v.own, "")
+	add(v.others, " (from a repo you follow)")
+	if len(items) == 0 {
+		return []block{{"type": "empty", "title": "Nothing to share yet", "text": "Put something into your store in a terminal: loadout new skill <name>, or loadout add <folder>"}}
+	}
+	intro := "Pick an item and a git repo that you may write to. loadout shows everything that would go out and who can read it, and asks before it sends."
+	if n := len(items); n > rows {
+		items = items[:rows]
+		intro += fmt.Sprintf(" %d more items don't fit here; in a terminal: loadout share <address> <item>", n-rows)
+	}
+	options := block{"item": items}
+	out := []block{notice("info", "", intro)}
+	if len(v.shared) > 0 {
+		known := v.shared[:min(len(v.shared), rows)]
+		out = append(out, block{
+			"type": "form", "title": "With a repo you shared with before", "action": "share-again",
+			"options": block{"item": items, "address": known}, "defaults": block{"address": known[0]},
+		})
+	}
+	return append(out, block{"type": "form", "title": "With another repo", "action": "share", "options": options})
+}
+
+// shareable splits the store's items into yours and those from repos. What
+// can't be used under its name isn't offered: Grove would drop the whole form.
+func shareable(arts []domain.Artifact) (own, others []domain.Artifact) {
+	for _, a := range arts {
+		if store.ValidateArtifact(a) != nil || review.CheckName(a) != nil {
+			continue
+		}
+		if from, _ := a.CameFrom(); from == "" {
+			own = append(own, a)
+		} else {
+			others = append(others, a)
+		}
+	}
+	return own, others
+}
+
+// sharedBefore lists the addresses that can be offered: none with something
+// in it that looks like a secret, or that Grove wouldn't pass on.
+func sharedBefore(ctx context.Context, sharer *share.Sharer) []string {
+	known, _ := sharer.Known(ctx) // without them there is still the other form
+	return slices.DeleteFunc(known, func(address string) bool {
+		_, hidden := domain.MaskAddress(address)
+		return hidden || store.ValidateSourceURL(address) != nil || plain(address) != address || len(address) > panelValue
+	})
 }
 
 // ---- sync ----
